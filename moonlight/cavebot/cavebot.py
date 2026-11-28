@@ -151,7 +151,7 @@ import random
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -239,6 +239,18 @@ _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
 #: Seconds the route holds after a hand action (a wait: its label).
+#: The longest a ``deposit`` waits for its drop round.
+DROP_BEFORE_DEPOSIT_SECONDS = 60.0
+
+
+class DropAll(Protocol):
+    """What the cavebot needs of DropItems."""
+
+    dropping_all: bool
+
+    def drop_all(self) -> None: ...
+
+
 _HAND_HOLD = {"say": 1.0, "key": 1.0, "drag": 1.0, "script": 0.0, "step": 0.5, "deposit": 1.0}
 
 #: Floor change each tile action causes (0 = sky, 15 = deepest).
@@ -526,6 +538,9 @@ class Cavebot:
         self._depot_stand: Waypoint | None = None  # the tile next to it
         self._depot_looked = float("-inf")
         self._depot_wait_since: float | None = None
+        #: Drops the throwaway items before a ``deposit`` (the loop wires it).
+        self.drop_items: DropAll | None = None
+        self._drop_asked_at: float | None = None  # this deposit's drop round
         self._backpack = backpack
         #: ``deposit``: (backpack, stash) frame pixels once both are on screen.
         self._deposit_drag: tuple[tuple[int, int], tuple[int, int]] | None = None
@@ -914,6 +929,8 @@ class Cavebot:
             return
 
         wp = self.route.waypoints[self.route.current]
+        if wp.action != "deposit":
+            self._drop_asked_at = None  # the next deposit drops again
         exit_ = self._floor_exit
         if exit_ is not None and (pos.z != exit_.z or (pos.x, pos.y) == (exit_.x, exit_.y)):
             if pos.z != exit_.z:
@@ -1272,11 +1289,27 @@ class Cavebot:
         keys = [wp.label] if wp.action in ("key", "step") else say_keys(wp.label)
         return [functools.partial(send.press_combo, k) for k in keys]
 
+    def _drop_first(self, now: float) -> bool:
+        """True while the throwaway items drop before this deposit (at most
+        DROP_BEFORE_DEPOSIT_SECONDS)."""
+        drop = self.drop_items
+        if drop is None or self._clicker.busy:
+            return False
+        if self._drop_asked_at is None:
+            self._drop_asked_at = now
+            drop.drop_all()
+            logger.info("cavebot: deposit: dropping the throwaway items first")
+            return True
+        return drop.dropping_all and now - self._drop_asked_at < DROP_BEFORE_DEPOSIT_SECONDS
+
     # doc: docs/prs/refill.md#say-key-waypoints
     def _hand_action(self, wp: Waypoint, now: float) -> None:
         """Send the next command of a hand action, then hold before moving on."""
         self._last_move = now  # standing still here is not being stuck
         if wp.action == "deposit" and self._deposit_drag is None:
+            if self._drop_first(now):
+                self.release_walk_key()
+                return
             if self._clicker.busy:
                 self._clicker.step()  # the right-click on the locker
             else:
