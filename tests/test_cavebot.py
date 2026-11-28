@@ -2209,3 +2209,17 @@ def test_walking_waypoint_keeps_drops_walking_to_a_stand_until_a_tile_off() -> N
     sim.bot.route.current = 1
     sim.pos = Position(100, 100, 7)
     assert not sim.bot.walking_waypoint  # a step needs the exact tile
+
+
+def test_the_same_waypoint_unreachable_3_times_in_5_min_halts_the_route() -> None:
+    """2026-11-28: a closed door kept YalaharElves looping 209 -> 217 -> 218 for 10 min."""
+    sim = Sim([walk(100, 101), walk(100, 105)], Position(100, 100, 7))
+    sim.bot.start()
+    assert not sim.bot._unreachable_again(1)
+    sim.now += 100
+    assert not sim.bot._unreachable_again(1)
+    sim.now += 250  # the first is over 5 min old now
+    assert not sim.bot._unreachable_again(1)
+    sim.now += 10
+    assert sim.bot._unreachable_again(1)
+    assert sim.bot.alarm == "unreachable_loop" and not sim.bot.is_active()
