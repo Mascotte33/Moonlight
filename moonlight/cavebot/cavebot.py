@@ -231,6 +231,10 @@ _NO_DROP_TILES = 6
 _NO_DROP_LOOKAHEAD = 4
 #: Drops walk on to a ``stand`` waypoint until this many tiles from it.
 _STAND_DROP_TILES = 1
+#: A waypoint skipped as unreachable this many times ...
+UNREACHABLE_LOOP_TIMES = 3
+#: ... within this many seconds halts the route with an alarm: the skip only loops.
+UNREACHABLE_LOOP_SECONDS = 300.0
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -508,6 +512,8 @@ class Cavebot:
         #: Bumped tiles a scan saw a creature on: free again once it walks off.
         self._bumped_into_creature: set[tuple[int, int, int]] = set()
         self._clock = clock if clock is not None else time.monotonic
+        #: Waypoint index -> when it was skipped as unreachable (loop guard).
+        self._unreachable_skips: dict[int, list[float]] = {}
         self._callback = on_waypoint_reached
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
@@ -1474,6 +1480,31 @@ class Cavebot:
         return tiles
 
     # doc: docs/prs/walking.md#skip-unreachable
+    def _unreachable_again(self, index: int) -> bool:
+        """Count a skip of waypoint *index*; halt the route on the
+        ``UNREACHABLE_LOOP_TIMES``-th within ``UNREACHABLE_LOOP_SECONDS``.
+
+        A closed door on YalaharElves made waypoint 218 unreachable: the skip
+        went back to 209, the route walked round to 217 and was stuck at 218
+        again, 10 min in a loop (2026-11-28).
+        """
+        now = self._clock()
+        recent = self._unreachable_skips.get(index, [])
+        times = [t for t in recent if now - t < UNREACHABLE_LOOP_SECONDS]
+        times.append(now)
+        self._unreachable_skips[index] = times
+        if len(times) < UNREACHABLE_LOOP_TIMES:
+            return False
+        logger.warning(
+            "cavebot: [stuck: unreachable-loop] waypoint %d unreachable %d times in %g s",
+            index,
+            len(times),
+            UNREACHABLE_LOOP_SECONDS,
+        )
+        self._unreachable_skips.pop(index, None)
+        self._halt("unreachable_loop")
+        return True
+
     def _skip_unreachable(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> None:
         """Move on to the next waypoint with a path over *walkable*.
 
@@ -1498,6 +1529,8 @@ class Cavebot:
             if wp.z == pos.z and same_floor is None:
                 same_floor = index
             if wp.z == pos.z and next_step(start, goal, walkable) is not None:
+                if self._unreachable_again(self.route.current):
+                    return
                 logger.info(
                     "cavebot: [stuck: unreachable] waypoint %d unreachable, skipping to %d",
                     self.route.current,
