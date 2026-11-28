@@ -229,6 +229,9 @@ def free_drop_slots(
 class DropItems:
     """Drops the picked items, one wire command per :meth:`step`."""
 
+    #: :meth:`drop_all` asked for a round that runs even while the route stands.
+    dropping_all = False
+
     def __init__(
         self,
         input: InputBackend,
@@ -318,7 +321,7 @@ class DropItems:
             return False
         if self.mid_drag:
             return True
-        if hand.moving and not hand.walking_on:
+        if hand.moving and not hand.walking_on and not self.dropping_all:
             return False  # the walk would stop: the round waits
         return not hand.near_floor_change
 
@@ -446,8 +449,16 @@ class DropItems:
         """Start a round as soon as no monster is in the battle list (``bot.drop_items``)."""
         self._next_round_at = self._clock()
 
+    def drop_all(self) -> None:
+        """A round now that runs while the cavebot waits (``deposit``: owner
+        2026-11-28, drop the throwaway items before depositing);
+        :attr:`dropping_all` stays True until it ends."""
+        self.dropping_all = True
+        self.start_now()
+
     def _end_round(self, now: float, wait: bool = True) -> None:
         self.in_round = False
+        self.dropping_all = False
         self._fight_round_done = True
         self._next_round_at = now + (self._rng.uniform(*ROUND_EVERY_SECONDS) if wait else 0.0)
 

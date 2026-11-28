@@ -2223,3 +2223,26 @@ def test_the_same_waypoint_unreachable_3_times_in_5_min_halts_the_route() -> Non
     sim.now += 10
     assert sim.bot._unreachable_again(1)
     assert sim.bot.alarm == "unreachable_loop" and not sim.bot.is_active()
+
+
+def test_deposit_drops_the_throwaway_items_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # owner 2026-11-28: remove the throwaway items before depositing.
+    class Drop:
+        dropping_all, asked = False, 0
+
+        def drop_all(self) -> None:
+            self.dropping_all, self.asked = True, self.asked + 1
+
+    seen: dict[str, tuple[int, int]] = {}
+    drop = Drop()
+    sim = _deposit_sim(monkeypatch, tmp_path, seen)
+    sim.bot.drop_items = drop
+    for _ in range(3):
+        sim.step()
+    assert drop.asked == 1 and sim.clicker.clicks == []  # the locker waits
+    drop.dropping_all = False  # the round ended
+    sim.step()
+    sim.step()
+    assert drop.asked == 1 and [s for _, s in sim.clicker.clicks] == [ClickSide.RIGHT]

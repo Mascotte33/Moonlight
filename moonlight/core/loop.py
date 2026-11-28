@@ -426,6 +426,7 @@ class GameLoop:
         self.all_modules = value
         if value.cavebot is not None:
             value.cavebot.inputs = self.hand.inputs
+            value.cavebot.drop_items = value.drop_items
         if value.drop_items is not None:
             value.drop_items.hand = self.hand
         if value.scripts is not None:

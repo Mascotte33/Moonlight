@@ -138,3 +138,10 @@ def test_a_battle_list_click_holds_the_fight_until_it_answers() -> None:
     assert not gl._wants_attack(WorldState())
     gl._select_click = (2, 1.0)
     assert gl._wants_attack(WorldState())
+
+
+def test_drop_all_runs_while_the_route_stands_at_the_depot() -> None:
+    d = drop(FakeHand(moving=True), in_round=True)
+    assert not d.wants(SNAP)
+    d.dropping_all = True  # the deposit asked for it
+    assert d.wants(SNAP)
