@@ -8,10 +8,10 @@ and no creature stands on it (a live amazon's outfit sparkles the same
 blue, loot shots 2026-11-04), ``loot_hotkey`` is pressed, any time, also
 mid-fight. The client's quick loot takes every corpse in that 3x3 at once.
 Then the bot stands ``wait_ms`` and until no ring shows around it for
-``RING_GONE_SECONDS`` (owner 2026-11-04: the rings go away once looted,
+``RING_LOOTED_SECONDS`` (owner 2026-11-04: the rings go away once looted,
 then the next target). Rings still there ``RING_GONE_TIMEOUT`` after a
-press get one more press; then they are left (a full backpack) until the
-character moves. A ring farther than the hotkey's reach is looted only when
+press get another press, up to ``RING_PRESSES``; then they are left (a full
+backpack) until the character moves. A ring farther than the hotkey's reach is looted only when
 the character passes by it (owner 2026-11-28: walking to rings was off by
 ``RING_WALK_TILES`` = 1; it walked up to 5 tiles before).
 Below ``min_hp_to_loot`` it holds still and heals instead.
@@ -40,7 +40,8 @@ from moonlight.perception.creatures import PLAYER_SLOT
 
 __all__ = [
     "LootingConfig", "Looting", "RING_CONFIRM_LOOKS", "RING_CONFIRM_SECONDS",
-    "RING_GONE_SECONDS", "RING_GONE_TIMEOUT", "RING_STEP_SECONDS", "RING_WALK_TILES",
+    "RING_GONE_SECONDS", "RING_GONE_TIMEOUT", "RING_LOOTED_SECONDS", "RING_STEP_SECONDS",
+    "RING_WALK_TILES",
 ]
 
 #: A ring is looted only once seen this many times, up to a tile off ...
@@ -50,11 +51,17 @@ RING_CONFIRM_LOOKS = 3
 RING_CONFIRM_SECONDS = 0.4
 #: Sightings older than this are forgotten.
 RING_FORGET_SECONDS = 1.0
-#: The rings around the player are gone once none was seen this long (a
-#: ring's dots hide up to about 0.6 s of each turn) ...
+#: A far ring is still wanted this long after it was last seen (a ring's dots
+#: can hide a moment, 2026-11-28).
 RING_GONE_SECONDS = 0.8
-#: ... and the hotkey is pressed again when one still shows this long after a press.
-RING_GONE_TIMEOUT = 1.5
+#: After a press the rings around the player are looted once none was seen this
+#: long. Recorded at 25 looks/s (2026-11-29): a ring by the player shows on every
+#: look but for gaps of 0.2 s at most, and a press that loots takes it away within
+#: 0.1 s; with 0.8 s here the bot stood 0.9 s after each loot ...
+RING_LOOTED_SECONDS = 0.35
+#: ... and the hotkey is pressed again when one still shows this long after a
+#: press (it would be gone within 0.1 s had it looted; was 1.5 s).
+RING_GONE_TIMEOUT = 0.7
 #: Presses for the same rings before they are left until the character moves.
 RING_PRESSES = 3
 #: Farthest ring walked to (tiles); the hotkey loots up to 1 tile away, so 1: none
@@ -229,11 +236,11 @@ class Looting:
         return len(times) >= RING_CONFIRM_LOOKS and now - times[0] >= self._ring_confirm_seconds
 
     def _rings_around_gone(self, now: float) -> bool:
-        """No ring seen on the player's tile or the 8 around it for ``RING_GONE_SECONDS``."""
+        """No ring seen on the player's tile or the 8 around it for ``RING_LOOTED_SECONDS``."""
         assert self._game_region is not None
         player = slot_ring(self._game_region, PLAYER_SLOT).point
         return not any(
-            self._near(point, player) and now - t < RING_GONE_SECONDS
+            self._near(point, player) and now - t < RING_LOOTED_SECONDS
             for point, t in self._ring_sightings
         )
 
@@ -246,6 +253,13 @@ class Looting:
         if self._rings_around_gone(now):
             log.info("looting: rings around the player gone")
             self._pressed_at, self._presses = None, 0
+            # The looted rings' sightings: kept, they held the next attack up to
+            # RING_FORGET_SECONDS more as a ring "being confirmed" (2026-11-29).
+            assert self._game_region is not None
+            player = slot_ring(self._game_region, PLAYER_SLOT).point
+            self._ring_sightings = [
+                (point, t) for point, t in self._ring_sightings if not self._near(point, player)
+            ]
             return False
         if now - self._pressed_at < RING_GONE_TIMEOUT:
             return True
