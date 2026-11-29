@@ -646,7 +646,15 @@ class ScriptRunner:
 
     def refill_due(self) -> bool:
         """The stamina is low: the account rotation wants the depot."""
-        return self.rotation is not None and self.rotation.refill_due(self.last_stamina_minutes)
+        rotation = self.rotation
+        if rotation is None:
+            return False
+        if rotation.stamina_stale:
+            rotation.stamina_stale = False
+            self._stamina_logged_at = None  # read the new character's now
+            self.last_stamina_minutes = None
+            self.log_stamina()
+        return rotation.refill_due(self.last_stamina_minutes)
 
     # doc: docs/prs/stamina-switch.md#stamina-switch
     @property

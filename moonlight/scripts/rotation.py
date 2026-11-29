@@ -171,6 +171,10 @@ class Rotation:
         self._refocused_at = float("-inf")
         self._refocus_tries = 0
         self._asked = False
+        #: The last stamina read is the account before's: read it again before
+        #: asking for the depot (the next character went to the depot on the
+        #: old one's 2366 min, owner 2026-11-29).
+        self.stamina_stale = False
         #: No client window while the switch restarts Tibia: the loop steps the
         #: script without the focus gate then (nothing is typed meanwhile).
         self.client_closed = False
@@ -261,6 +265,7 @@ class Rotation:
 
     def _logged_in(self, index: int) -> None:
         self.index, self._asked = index, False
+        self.stamina_stale = True
         save_playing(index)
         log.info("rotation: account %d playing", index + 1)
 

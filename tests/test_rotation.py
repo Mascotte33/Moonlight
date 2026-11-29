@@ -271,3 +271,16 @@ def test_refocus_clicks_the_client_when_the_window_manager_ignores_it(tmp_path: 
     clock.now += 30  # focused meanwhile: a new wait asks the window manager first
     rot.refocus(lambda: clicks.append(1))
     assert client.focused == 5 and len(clicks) == 2
+
+
+def test_the_next_character_reads_its_own_stamina_before_the_depot(tmp_path: Path) -> None:
+    # 2026-11-29: account 3 logged in and went to the depot on account 2's
+    # low stamina read, to switch again at once.
+    r, rot, _clock, _client = setup(tmp_path, 100)
+    staminas = iter([100, 2400])
+    r.stamina = lambda: next(staminas)
+    r.log_stamina()
+    assert r.refill_due()  # account 1: low
+    rot._logged_in(1)
+    assert not r.refill_due()  # account 2 read again: 2400 min is fine
+    assert r.last_stamina_minutes == 2400
