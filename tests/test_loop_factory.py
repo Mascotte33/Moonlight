@@ -584,3 +584,36 @@ def test_a_game_logged_in_by_hand_clears_the_failed_login(monkeypatch: pytest.Mo
     cfg: Any = SimpleNamespace(rotation=None)
     loop_factory._login_first(cfg, None, None, lambda _: None)
     assert loop_factory._login_failed is False
+
+
+def test_a_covered_client_is_not_calibrated(tmp_path: Path) -> None:
+    """2026-11-29: the bot window over the client was calibrated as the client."""
+    path = tmp_path / "calibration.json"
+    old = CalibrationProfile(window_size=(1024, 768))
+    for name in REGIONS:
+        old.set_region(name, Region(0, 0, 10, 10))
+    old.save(path)
+    frame = np.zeros((600, 800, 3), dtype=np.uint8)
+    with mock.patch("moonlight.calibration.auto.find_regions") as find, pytest.raises(
+        RuntimeError, match="not in front"
+    ):
+        loop_factory.start_calibration(path, lambda: frame, lambda _l: None, lambda: False)
+    find.assert_not_called()
+    assert CalibrationProfile.load(path).window_size == (1024, 768)
+
+
+def test_a_covered_client_is_no_lasting_layout_change(anchors: Path) -> None:
+    from moonlight.gui.loop_factory import LAYOUT_EVERY, watch_layout
+
+    now = [0.0]
+    front = [False]
+    profile = CalibrationProfile(window_size=(800, 600))
+    covered = np.zeros((500, 800, 3), dtype=np.uint8)
+    watch = watch_layout(profile, lambda: covered, lambda _: None, lambda: now[0], lambda: front[0])
+    now[0] = LAYOUT_EVERY
+    assert not watch()
+    now[0] = 10 * LAYOUT_EVERY
+    assert watch.lost_for() == 0.0  # covered all along
+    front[0] = True
+    now[0] = 11 * LAYOUT_EVERY
+    assert watch.lost_for() == LAYOUT_EVERY  # counted from when it came in front
