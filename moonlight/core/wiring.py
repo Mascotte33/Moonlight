@@ -827,7 +827,9 @@ def build_modules(
                 m.cavebot.start()
                 m.cavebot.route.current = cb.start_index
             else:
-                m.cavebot.start(nearest=True)
+                # an account switch's new character starts the new route at point 0
+                m.cavebot.start(nearest=not m.scripts.from_start)
+                m.scripts.from_start = False
         if config.looting is not None:
             from moonlight.looting.looting import Looting
 

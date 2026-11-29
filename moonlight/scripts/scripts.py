@@ -455,6 +455,11 @@ class ScriptRunner:
         self.targeting_turned_off = False
         #: Account rotation: the ``account_rotate`` script is its switch (docs/prs/rotation.md).
         self.rotation: Rotation | None = None
+        #: An account switch logged another character in: the route starts over
+        #: at point 0 (``cavebot_rotate`` first picks the profile; a new profile's
+        #: cavebot starts at 0 too). The YalaharElves route went on at its
+        #: Yalahar bank from a character in Venore (owner 2026-11-29).
+        self.from_start = False
 
     def start(self, name: str) -> bool:
         """Start script *name* (read fresh from disk); False when it cannot run."""
@@ -522,6 +527,12 @@ class ScriptRunner:
         log.info("script: targeting %s", "on" if on else "off")
 
     def stop(self) -> None:
+        rotation = self.rotation
+        if self.running == "account_rotate" and rotation is not None and rotation.switched:
+            rotation.switched = False
+            self.from_start = True
+            if not self.cavebot_rotate_on:  # no profile pick follows: start over now
+                self.start_route_over()
         if self.running is not None:
             log.info("script %s ended", self.running)
             pause = dict(self.timers).get(self.running)
@@ -594,6 +605,15 @@ class ScriptRunner:
             return
         log.info("script: drop items now")
         self.drop_items.start_now()
+
+    def start_route_over(self) -> None:
+        """Walk the route from waypoint 0 (point 0) after an account switch."""
+        self.from_start = False
+        if self.cavebot is None:
+            log.warning("script: no cavebot to start over")
+            return
+        log.info("script: new character, the route starts over at point 0")
+        self.cavebot.go_to(0)
 
     def goto(self, label: str) -> None:
         if self.cavebot is None:

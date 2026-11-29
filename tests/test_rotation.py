@@ -166,6 +166,7 @@ def test_low_stamina_restarts_tibia_and_logs_the_next_account_in(tmp_path: Path)
     assert inp.sent_lines == ["K ctrl+l", "K alt+f4", *LOGIN_B, *PICK_1]
     play(r, inp, clock, True, 1, client)
     assert r.running is None and rot.index == 1 and not rot.failed
+    assert r.from_start and not rot.switched  # the new character starts at point 0
 
 
 def test_a_failed_login_is_skipped_and_all_failing_stops(tmp_path: Path) -> None:
@@ -196,6 +197,7 @@ def test_still_in_game_after_logout_keeps_the_account(tmp_path: Path) -> None:
     r.start("account_rotate")
     play(r, FakeInput(), clock, True, 12)
     assert r.running is None and rot.index == 0 and not client.started
+    assert not r.from_start
 
 
 def test_the_login_and_password_never_reach_the_command_log(tmp_path: Path) -> None:
@@ -247,6 +249,7 @@ def test_on_linux_the_next_account_logs_in_on_the_login_screen(tmp_path: Path) -
     assert inp.sent_lines == ["K ctrl+l", *LOGIN_B, *PICK_1]
     play(r, inp, clock, True, 1, client)
     assert r.running is None and rot.index == 1 and not rot.failed
+    assert r.from_start and not rot.switched  # the new character starts at point 0
 
 
 def test_refocus_focuses_the_open_client_every_2_s(tmp_path: Path) -> None:
