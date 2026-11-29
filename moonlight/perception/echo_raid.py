@@ -43,9 +43,12 @@ _CORE_RED_OVER_GREEN = 60
 # Green minus blue of a core pixel at least: the core's salmon is 16..142 (5th..95th
 # percentile), the pink city crystals -100..-25 (tests/echo_raid_crystals.png).
 _CORE_GREEN_OVER_BLUE = 0
-#: Median green minus blue of a whole core at most: the trigger's salmon is ~30, the
-#: orange fire of Venore's fire basins 107..134 (tests/echo_raid_fire_basins.png).
-_CORE_MEDIAN_GREEN_OVER_BLUE = 70
+#: Median green minus blue of a whole core at most: the trigger's salmon is 30-31 (every
+#: wiki frame and the live client), a ham on the floor 67-68 (owner 2026-11-29: the bot
+#: right-clicked the food it dropped, tests/echo_raid_ham.png; every blob it took for a
+#: trigger in logs/echo_raids since 2026-11-21 is 52-68), the orange fire of Venore's
+#: fire basins 107..134 (tests/echo_raid_fire_basins.png).
+_CORE_MEDIAN_GREEN_OVER_BLUE = 42
 
 
 def find_echo_raids(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[int, int]]:
