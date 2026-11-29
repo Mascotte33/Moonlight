@@ -1005,6 +1005,10 @@ class GameLoop:
             # The button is down or about to be: finish the drag before any click.
             self._send(snap, lambda: drop.step(snap))
             return
+        if self._target is not None and self._target.kind == "deselect":
+            if self._send(snap, lambda: self.input.press_combo("esc")):
+                logger.info("targeting: %s (esc)", self._target.reason)
+            return
         if self._target is not None and self._target.kind in ("step_closer", "step_away"):
             key = WALK_KEYS[self._target.step]
             if self._send(snap, lambda: self.input.press_combo(key)):

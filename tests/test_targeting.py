@@ -600,3 +600,30 @@ def test_without_a_walk_map_every_monster_holds_the_cavebot() -> None:
     targeting, s = _battle_list(((10, 5),), (100.0,))
     targeting._wall = None
     assert targeting.fight_in_range(s, 0.0)
+
+
+def test_a_left_target_with_nothing_else_is_deselected() -> None:
+    # 2026-11-29: the client kept attacking an elf scout behind a fence and
+    # the cavebot stood still while it was selected.
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5),), (100.0,), selected=scout)
+    action = targeting.decide(s, 0.0)  # left: no way, dropped the same tick
+    assert action is not None and action.kind == "deselect"
+    assert targeting.decide(s, 0.5) is None  # one Esc a second
+    action = targeting.decide(s, 1.2)
+    assert action is not None and action.kind == "deselect"
+
+
+def test_a_left_target_is_replaced_not_deselected_when_another_has_a_way() -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 60.0), selected=scout)
+    targeting.decide(s, 0.0)
+    action = targeting.decide(s, 0.1)
+    assert action is not None and action.kind == "select" and action.battle_list_row == 1
+
+
+def test_a_reachable_selected_target_is_never_deselected() -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((6, 5),), (100.0,), selected=scout)
+    assert targeting.decide(s, 0.0) is None
+    assert targeting.decide(s, 1.5) is None

@@ -97,6 +97,9 @@ _IGNORE_SECONDS = 10.0
 #: A skipped creature seen up to this many tiles from its skipped tile is the
 #: same one, walked on (it can step twice between looks, 2026-11-28).
 _FOLLOW_TILES = 2
+
+#: Seconds between Esc presses dropping a left target the client still shows.
+_DESELECT_EVERY_SECONDS = 1.0
 #: Seconds a missed on-screen click is remembered: a second miss on the same
 #: tile within them skips the tile (something there never selects).
 _MISS_MEMORY_SECONDS = 3.0
@@ -260,6 +263,8 @@ class TargetingAction:
 
     ``"pause"``: the selected target is unreachable and nothing else is
     there to attack; the loop turns targeting off for ``PAUSE_SECONDS``.
+
+    ``"deselect"``: the client still attacks a target the bot left; Esc drops it.
     """
 
     kind: str
@@ -446,6 +451,7 @@ class TargetingDecision:
         #: World tile -> when an on-screen click there last selected nothing.
         self._missed_tiles: dict[tuple[int, int, int], float] = {}
         self._next_step_away_at = float("-inf")
+        self._next_deselect_at = float("-inf")
         #: Screen slots of the last keep-distance walk (goal last), for the
         #: "What the bot sees" view; empty when not keeping distance.
         self.keep_distance_path: list[tuple[int, int]] = []
@@ -539,7 +545,7 @@ class TargetingDecision:
             return watched
         candidates = [m for m in candidates if not self.is_unreachable(m)]  # just ignored
         if not candidates:
-            return None
+            return None if self.config.only_attack_within_range else self._deselect(state, now)
         if self.config.only_attack_within_range:
             if state.selected_target in candidates:
                 # finish the current target, even when a higher priority one comes
@@ -564,15 +570,13 @@ class TargetingDecision:
                 # finish the current target, even when a higher priority one comes
                 return self._keep_distance(state, now, selected)
             candidates = [m for m in candidates if not self.is_unreachable(m)]
-            if not candidates:
-                return None
         if with_way is not None:
             # Rows whose HP shows only on creatures with no way to them are
             # skipped up front, not clicked and left a tick later (owner
             # 2026-11-29: "drop monsters it can't reach immediately").
             candidates = [m for m in candidates if self._target_has_way(state, m, with_way)]
-            if not candidates:
-                return None
+        if not candidates:
+            return self._deselect(state, now)
         if self._attack_top_row_first:
             best = min(candidates, key=lambda m: m.battle_list_row)
         else:
@@ -580,6 +584,25 @@ class TargetingDecision:
         priority = self.row_for(best).priority
         reason = f"{best.name or '?'} priority {priority}, hp {best.hp_percent:.0f}"
         return TargetingAction("select", best.battle_list_row, reason=reason)
+
+    def _deselect(self, state: WorldState, now: float) -> TargetingAction | None:
+        """``"deselect"`` while the client still attacks a target the bot left.
+
+        The cavebot stands still while anything is selected: an elf scout behind
+        a fence left selected kept the bot in a doorway (owner 2026-11-29).
+        """
+        selected = state.selected_target
+        if (
+            selected is None
+            or selected.is_player
+            or not self.is_unreachable(selected)
+            or now < self._next_deselect_at
+        ):
+            return None
+        self._next_deselect_at = now + _DESELECT_EVERY_SECONDS
+        name = selected.name or "?"
+        reason = f"{name} at {selected.hp_percent:.0f} % left, nothing else to attack"
+        return TargetingAction("deselect", selected.battle_list_row, reason=reason)
 
     # doc: docs/prs/kiting.md#kiting
     def _update_kiting(self, state: WorldState, now: float) -> None:
