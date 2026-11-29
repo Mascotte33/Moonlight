@@ -2265,3 +2265,32 @@ def test_deposit_drops_the_throwaway_items_first(
     sim.step()
     sim.step()
     assert drop.asked == 1 and [s for _, s in sim.clicker.clicks] == [ClickSide.RIGHT]
+
+
+# doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+def test_after_a_fall_the_way_up_is_taken_not_the_nearer_hole_down(tmp_path: Path) -> None:
+    """YalaharElves 2026-11-29 22:56: fell 7->8, the nearest floor change was a
+    hole to 9, then one to the dragons on 10."""
+    (tmp_path / "cost").mkdir()
+    for z in (7, 8, 9):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100  # the corridor x 4..6 on every floor
+        colour = np.full((256, 256, 3), 80, np.uint8)
+        if z == 8:
+            colour[10, 5] = (0, 255, 255)  # 2 sqm away: leads down (yellow under it on 9)
+            colour[2, 5] = (0, 255, 255)  # 6 sqm away: leads up (yellow over it on 7)
+        if z == 9:
+            colour[10, 5] = (0, 255, 255)
+        if z == 7:
+            colour[2, 5] = (0, 255, 255)
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), colour)
+    costs = CostMap(tmp_path / "cost")
+    route = [walk(5, 20, 7), walk(100, 100, 7)]
+    sim = Sim(route, Position(5, 20, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    sim.route.current = 1  # waypoint 1 (100, 100, 7) is out of reach
+    sim.pos = Position(5, 8, 8)  # fell through a hole during a fight
+    _step_until_planned(sim)
+    assert sim.bot.planned_path[-1] == (5, 2)  # up toward floor 7, not (5, 10) down

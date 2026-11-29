@@ -157,7 +157,7 @@ import numpy as np
 
 from moonlight.cavebot.boat import BoatTrip, save_shot
 from moonlight.cavebot.echo_raids import EchoRaids
-from moonlight.cavebot.floor_changes import record_confirmed
+from moonlight.cavebot.floor_changes import load_confirmed, record_confirmed
 from moonlight.cavebot.pathing import CostMap, next_step
 from moonlight.cavebot.route import (
     HAND_ACTIONS,
@@ -169,6 +169,7 @@ from moonlight.cavebot.route import (
     has_tile,
     walked_tiles,
 )
+from moonlight.cavebot.route_plan import FloorMap
 from moonlight.cavebot.town import (
     STASH,
     TRADE,
@@ -577,6 +578,7 @@ class Cavebot:
         self._left_by: Waypoint | None = None
         #: Floor changes that led to a floor with no waypoint: never left by again.
         self._dead_exits: set[tuple[int, int, int]] = set()
+        self._floor_map: FloorMap | None = None  # floor change directions, built on use
         self._last_move = 0.0
         #: Last position change (resume() also restarts _last_move, a fight is not "stuck").
         self._moved_at = float("-inf")
@@ -1575,7 +1577,9 @@ class Cavebot:
         if not self._active:  # a goto loop already halted it
             return
         on_floor = [w for w in self.route.waypoints if has_tile(w) and w.z == pos.z]
-        if not any(self._map_reaches(pos, w) for w in on_floor) and self._leave_floor(pos):
+        if not any(self._map_reaches(pos, w) for w in on_floor) and self._leave_floor(
+            pos, self.route.waypoints[self.route.current].z
+        ):
             return
         if same_floor is not None:
             logger.info(
@@ -1841,7 +1845,7 @@ class Cavebot:
             )  # fmt: skip
             self._dead_exits.add((left_by.x, left_by.y, left_by.z))
             self._left_by = None
-        if self._leave_floor(pos):
+        if self._leave_floor(pos, route_z):
             return
         if on_floor:
             self._resync_to(on_floor[0], z)
@@ -1871,25 +1875,42 @@ class Cavebot:
         return next_step((pos.x, pos.y, pos.z), (wp.x, wp.y, wp.z), self._map_walkable) is not None
 
     # doc: docs/prs/client-hotkeys.md#leave-floor
-    def _leave_floor(self, pos: Position) -> bool:
+    def _leave_floor(self, pos: Position, route_z: int) -> bool:
         """Head for the nearest reachable floor change within 30 sqm; False when none.
 
-        Floor changes next to a dead exit (the same stairs) are skipped.
+        Off the route's floor only a floor change that the map shows leading
+        toward it (or cannot tell) is taken, the ones toward it first: after a
+        fall 7->8 the nearest one was a hole to 9 and the next one to the
+        dragons on 10 (YalaharElves bot.log 2026-11-29 22:56, 23:10). Floor
+        changes next to a dead exit (the same stairs) are skipped.
         """
         cost = self._cost_map
         if cost is None or cost.empty:
             return False
+        toward = (route_z > pos.z) - (route_z < pos.z)  # 1: down, -1: up, 0: on it
         near = sorted(
             ((x, y) for x in range(pos.x - 30, pos.x + 31) for y in range(pos.y - 30, pos.y + 31)),
             key=lambda t: max(abs(t[0] - pos.x), abs(t[1] - pos.y)),
         )
+        exits: list[tuple[int, int]] = []
+        unsure: list[tuple[int, int]] = []
         for x, y in near[1:]:  # [0] is the player's own tile
-            stairs = Waypoint(x, y, pos.z, "stairs")
             dead = any(
                 dz == pos.z and max(abs(dx - x), abs(dy - y)) <= 1
                 for dx, dy, dz in self._dead_exits
             )  # fmt: skip
-            if not dead and cost.floor_change(x, y, pos.z) and self._map_reaches(pos, stairs):
+            if dead or not cost.floor_change(x, y, pos.z):
+                continue
+            ways = self._floor_ways(x, y, pos.z) if toward else set()
+            if toward in ways:
+                exits.append((x, y))
+            elif not ways:
+                unsure.append((x, y))
+            else:
+                logger.debug("cavebot: floor change at %d,%d,%d leads away", x, y, pos.z)
+        for x, y in exits + unsure:
+            stairs = Waypoint(x, y, pos.z, "stairs")
+            if self._map_reaches(pos, stairs):
                 logger.warning(
                     "cavebot: [stuck: off-route] no reachable waypoint on floor %d, "
                     "leaving by the floor change at %d,%d",
@@ -1900,6 +1921,16 @@ class Cavebot:
                 self._clicker.cancel()
                 return True
         return False
+
+    def _floor_ways(self, x: int, y: int, z: int) -> set[int]:
+        """Which ways (1 down, -1 up) the map shows the floor change at x,y,z going."""
+        if self._floor_map is None or self._floor_map.cost is not self._cost_map:
+            assert self._cost_map is not None
+            known_to = {spot: to_z for (spot, _kind), to_z in load_confirmed().items()}
+            self._floor_map = FloorMap(self._cost_map, {}, known_to=known_to)
+        return {
+            (c.to[2] > z) - (c.to[2] < z) for c in self._floor_map.changes_at(x, y, z)
+        }  # fmt: skip
 
     def _retry_if_idle(self, now: float, command: Callable[[], None]) -> None:
         """Send *command* first time, then only after standing still a while."""
