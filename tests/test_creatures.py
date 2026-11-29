@@ -127,3 +127,11 @@ def test_no_square_without_a_target() -> None:
     frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
     frame[150:230, 150:230] = 70  # the square painted over
     assert target_square(frame, (0, 0, 880, 645)) is None
+
+
+def test_blood_is_not_the_square() -> None:
+    # 2026-11-29 live frame: pure red blood all over the floor, the elf at 10 %
+    # in the square on slot (7, 4).
+    picture = cv2.imread(str(Path(__file__).parent / "target_square_blood.png"))
+    frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    assert target_square(frame, (0, 0, 880, 645)) == (7, 4)

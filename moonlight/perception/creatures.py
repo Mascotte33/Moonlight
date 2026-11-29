@@ -179,10 +179,8 @@ _SQUARE_MIN_RED = 150
 _SQUARE_MAX_GREEN_BLUE = 10
 #: Its side in tiles, with slack for the offset drawing of a raised creature.
 _SQUARE_MIN_TILES, _SQUARE_MAX_TILES = 0.8, 1.15
-#: Most of the square's box is the creature inside it, not outline.
-_SQUARE_MAX_FILL = 0.45
-#: Pixels a piece of it must have; single red pixels elsewhere are not it.
-_SQUARE_MIN_PIECE = 20
+#: Shortest straight red run, in tiles, that counts as an edge of it.
+_SQUARE_MIN_EDGE_TILES = 0.6
 
 
 def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[int, int] | None:
@@ -199,24 +197,29 @@ def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[i
         & (view[:, :, 2] <= _SQUARE_MAX_GREEN_BLUE)
     ).view(np.uint8)
     tw, th = gw / GRID_COLUMNS, gh / GRID_ROWS
-    # The creature is drawn over the square, so it comes in pieces: the union
-    # of the bigger pieces is the square (only one creature is attacked).
-    count, _labels, stats, _ = cv2.connectedComponentsWithStats(red, connectivity=8)
-    pieces = [stats[i] for i in range(1, count) if stats[i][4] >= _SQUARE_MIN_PIECE]
-    if not pieces:
-        return None
-    x0 = min(int(p[0]) for p in pieces)
-    y0 = min(int(p[1]) for p in pieces)
-    x1 = max(int(p[0] + p[2]) for p in pieces)
-    y1 = max(int(p[1] + p[3]) for p in pieces)
-    w, h = x1 - x0, y1 - y0
-    if not (
-        _SQUARE_MIN_TILES * tw <= w <= _SQUARE_MAX_TILES * tw
-        and _SQUARE_MIN_TILES * th <= h <= _SQUARE_MAX_TILES * th
-        and sum(int(p[4]) for p in pieces) <= _SQUARE_MAX_FILL * w * h
-    ):
-        return None
-    col, row = int((x0 + w / 2) // tw), int((y0 + h / 2) // th)
-    if 0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS:
-        return (col, row)
+    # Blood is the same pure red, in blobs: only long straight runs (the
+    # square's edges) are kept. The creature drawn over the square cuts some
+    # edges short; the edges left still meet in a corner, one tile wide.
+    run = round(_SQUARE_MIN_EDGE_TILES * min(tw, th))
+    flat, upright = np.ones((1, run), np.uint8), np.ones((run, 1), np.uint8)
+    edges = cv2.bitwise_or(
+        cv2.dilate(cv2.erode(red, flat), flat), cv2.dilate(cv2.erode(red, upright), upright)
+    )
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(edges, connectivity=8)
+    pieces = [tuple(int(v) for v in stats[i][:4]) for i in range(1, count)]
+    most_w, most_h = _SQUARE_MAX_TILES * tw, _SQUARE_MAX_TILES * th
+    for px, py, pw, ph in pieces:
+        # Edges cut apart by the creature: every piece that fits in one
+        # square with this one belongs to it.
+        x0, y0, x1, y1 = px, py, px + pw, py + ph
+        for qx, qy, qw, qh in pieces:
+            nx0, ny0 = min(x0, qx), min(y0, qy)
+            nx1, ny1 = max(x1, qx + qw), max(y1, qy + qh)
+            if nx1 - nx0 <= most_w and ny1 - ny0 <= most_h:
+                x0, y0, x1, y1 = nx0, ny0, nx1, ny1
+        w, h = x1 - x0, y1 - y0
+        if w >= _SQUARE_MIN_TILES * tw and h >= _SQUARE_MIN_TILES * th:
+            col, row = int((x0 + w / 2) // tw), int((y0 + h / 2) // th)
+            if 0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS:
+                return (col, row)
     return None
