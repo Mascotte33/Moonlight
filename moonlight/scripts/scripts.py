@@ -661,7 +661,11 @@ class ScriptRunner:
         if rotation.client_closed:
             self.step(snap, input)  # no window to focus: only waits, nothing is typed
         elif not snap.client_focused:
-            rotation.refocus()  # nothing typed until the client has the focus
+            clicker = self.clicker
+            if clicker is not None and clicker.busy:
+                clicker.step()  # the focus click
+            else:
+                rotation.refocus(self._focus_click())  # nothing typed until focused
         else:
             send_login(lambda: self.step(snap, input))
         if rotation.failed:
@@ -670,6 +674,15 @@ class ScriptRunner:
         if self.running is None and self.hand is not None:
             self.hand.resume()  # the switch is not "stuck"
         return True
+
+    def _focus_click(self) -> Callable[[], object] | None:
+        """A click on the top of the game view: empty background on the login
+        screen, so it only gives the client the focus."""
+        clicker, grid = self.clicker, self.game_grid
+        if clicker is None or grid is None:
+            return None
+        gx, gy, gw, _ = grid
+        return lambda: clicker.request((gx + gw // 2, gy + 10))
 
     def log_stamina(self) -> None:
         """Read the stamina every 5 minutes (the reader logs each change)."""
