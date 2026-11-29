@@ -431,3 +431,18 @@ def test_a_kill_with_no_known_position_keeps_the_old_kill_press() -> None:
     looting.loot_first(WS)
     assert looting._corpses == []
     assert looting.ring_due(NEAR, WS)
+
+
+def test_a_corpse_behind_a_wall_is_left_without_a_step() -> None:
+    # 2026-11-29: the path round a fence led away from the corpse, 4 to 6 tiles.
+    clock, inp = Clock(), FakeInput()
+    config = LootingConfig(wait_ms=400)
+    fence = lambda x, y, z: not (x == 102 and abs(y - 100) < 20)  # noqa: E731
+    looting = Looting(inp, config, clock=clock, frames=RingFrames(False, 800),
+                      game_region=GRID, walkable=fence)
+    hide_ring(looting)
+    _kill(looting, (10, 5))  # 103,100: past the fence
+    clock.t += 1.0
+    looting.ring_due(NEAR, _at(100))
+    assert not looting.step(_at(100))
+    assert inp.sent_lines == [] and looting._corpses == []

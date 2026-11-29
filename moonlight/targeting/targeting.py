@@ -540,11 +540,34 @@ class TargetingDecision:
         candidates = [m for m in candidates if not self.is_unreachable(m)]  # just ignored
         if not candidates:
             return None
-        if state.selected_target in candidates:
-            # finish the current target, even when a higher priority one comes
-            return self._keep_distance(state, now, state.selected_target)
         if self.config.only_attack_within_range:
+            if state.selected_target in candidates:
+                # finish the current target, even when a higher priority one comes
+                return self._keep_distance(state, now, state.selected_target)
             return self._pick_on_screen(state, now)
+        # doc: docs/prs/near-targeting.md#unreachable
+        # The battle list gives no tile: the creatures on screen tell whether any
+        # has a way (owner 2026-11-29: elf scouts behind fences were attacked
+        # from the battle list, 3 s each, then a step closer).
+        with_way = self._creatures_with_way(state)
+        selected = state.selected_target
+        if selected in candidates:
+            assert selected is not None
+            if with_way is not None and not self._target_has_way(state, selected, with_way):
+                self._ignored_until[self._key(selected)] = now + _IGNORE_SECONDS
+                self._watched = None
+                logger.info(
+                    "targeting: %s at %.0f %% has no way, leaving it",
+                    selected.name or "?", selected.hp_percent,
+                )
+            else:
+                # finish the current target, even when a higher priority one comes
+                return self._keep_distance(state, now, selected)
+            candidates = [m for m in candidates if not self.is_unreachable(m)]
+            if not candidates:
+                return None
+        if with_way is not None and not with_way:
+            return None  # every creature on screen is behind a wall or others
         if self._attack_top_row_first:
             best = min(candidates, key=lambda m: m.battle_list_row)
         else:
@@ -653,6 +676,41 @@ class TargetingDecision:
             self._no_way_logged.add(tile)
             logger.info("targeting: creature at %s,%s,%s: no way, skipped", *tile)
         return False
+
+    def _creatures_with_way(
+        self, state: WorldState
+    ) -> list[tuple[tuple[int, int], float]] | None:
+        """``(slot, hp)`` of the creatures on screen with a way to them; None when
+        that cannot be told (no creatures seen, no walk map or position)."""
+        if not state.creature_slots or self._wall is None or state.position.x == 0:
+            return None
+        wall = self._wall
+        blocked = set(state.creature_slots)
+        blocked |= {s for s in screen_slots() if wall(*_world_tile(state, s))}
+        reached = _reachable_slots(blocked)
+        return [
+            (slot, hp)
+            for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)
+            if self._has_way(state, slot, reached)
+        ]
+
+    @staticmethod
+    def _target_has_way(
+        state: WorldState, target: Monster, with_way: list[tuple[tuple[int, int], float]]
+    ) -> bool:
+        """False only when creatures on screen show *target*'s HP and none has a way.
+
+        Told apart by HP alone (the battle list gives no tile): with no bar at its
+        HP on screen it may stand anywhere, so it keeps its benefit of the doubt.
+        """
+        at_its_hp = [
+            slot
+            for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)
+            if abs(hp - target.hp_percent) <= 5
+        ]
+        if not at_its_hp:
+            return True
+        return any(slot in at_its_hp for slot, _ in with_way)
 
     # doc: docs/prs/near-targeting.md#fight-in-range
     def fight_in_range(self, state: WorldState, now: float) -> bool:

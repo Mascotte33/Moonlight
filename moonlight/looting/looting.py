@@ -490,6 +490,15 @@ class Looting:
         if corpse is not self._walk_corpse:
             self._walk_corpse = corpse
             corpse.budget = corpse.steps + _tiles_apart(corpse.tile, here) + CORPSE_EXTRA_STEPS
+            if self._walkable is not None:
+                # Behind a fence: the path goes the long way round, or there is none
+                # (2026-11-29: walked from 4 to 6 tiles away from one, then left it).
+                way = next_step(here, corpse.tile, self._walkable)
+                if way is None or len(way[2]) > corpse.budget - corpse.steps:
+                    log.warning("looting: corpse at %s,%s,%s has no short way, left", *corpse.tile)
+                    self._corpses.remove(corpse)
+                    self._walk_corpse = None
+                    return False
         if corpse.steps >= corpse.budget:
             log.warning("looting: corpse at %s,%s,%s not reached, left", *corpse.tile)
             self._corpses.remove(corpse)
