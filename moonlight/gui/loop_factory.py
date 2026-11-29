@@ -377,36 +377,59 @@ RAISE_WAIT = 0.5  # s for the window manager to draw the client on top
 
 
 # doc: docs/prs/gui-calibration.md#layout-check
+class LayoutWatch:
+    """The loop's focus check: False while the layout no longer fits *profile*.
+
+    The loop pauses while this is False, so a changed layout pauses the bot
+    and it resumes when the layout fits again. Checks every ``LAYOUT_EVERY`` s.
+    Window focus is not checked: the bot keeps running in the background.
+    :meth:`lost_for` tells the GUI how long it has not fit (it recalibrates).
+    """
+
+    def __init__(
+        self,
+        profile: CalibrationProfile,
+        frame: Callable[[], Any],
+        log: Callable[[str], None],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._profile, self._frame, self._log, self._clock = profile, frame, log, clock
+        self._ok, self._next_at, self._checks = True, clock() + LAYOUT_EVERY, 0
+        self._lost_at: float | None = None
+
+    def __call__(self) -> bool:
+        now = self._clock()
+        if now >= self._next_at:
+            self._next_at = now + LAYOUT_EVERY
+            self._checks += 1
+            try:
+                check_layout(
+                    self._profile, self._frame, lambda _: None,
+                    grid=self._checks % GRID_EVERY == 0,
+                )
+                fits = True
+            except ValueError:
+                fits = False
+            if fits != self._ok:
+                fit_msg = "Layout fits again, resuming"
+                self._log(fit_msg if fits else f"{LAYOUT_CHANGED}, bot paused")
+                self._lost_at = None if fits else now
+            self._ok = fits
+        return self._ok
+
+    def lost_for(self) -> float:
+        """Seconds the layout has not fit (0 while it fits)."""
+        return 0.0 if self._lost_at is None else self._clock() - self._lost_at
+
+
 def watch_layout(
     profile: CalibrationProfile,
     frame: Callable[[], Any],
     log: Callable[[str], None],
     clock: Callable[[], float] = time.monotonic,
-) -> Callable[[], bool]:
-    """False while the layout no longer fits *profile*.
-
-    The loop pauses while this is False, so a changed layout pauses the bot
-    and it resumes when the layout fits again. Checks every ``LAYOUT_EVERY`` s.
-    Window focus is not checked: the bot keeps running in the background.
-    """
-    ok, next_at, checks = True, clock() + LAYOUT_EVERY, 0
-
-    def check() -> bool:
-        nonlocal ok, next_at, checks
-        if clock() >= next_at:
-            next_at = clock() + LAYOUT_EVERY
-            checks += 1
-            try:
-                check_layout(profile, frame, lambda _: None, grid=checks % GRID_EVERY == 0)
-                fits = True
-            except ValueError:
-                fits = False
-            if fits != ok:
-                log("Layout fits again, resuming" if fits else f"{LAYOUT_CHANGED}, bot paused")
-            ok = fits
-        return ok
-
-    return check
+) -> LayoutWatch:
+    """A :class:`LayoutWatch` on *profile*."""
+    return LayoutWatch(profile, frame, log, clock)
 
 
 def editor_route() -> tuple[str, list[Waypoint], list[tuple[str, int]]] | None:
@@ -510,11 +533,14 @@ def _build_on(
     require_side_panel(capture.get_frame, real_config)
     backend = backend or make_backend(real_config, hardware)
     providers = capture_providers(capture, profile, real_config)
-    providers["focus_check"] = watch_layout(profile, capture.get_frame, log)
-    return build_loop(
+    watch = watch_layout(profile, capture.get_frame, log)
+    providers["focus_check"] = watch
+    loop = build_loop(
         real_config, profile, backend, state=state, client_is_foreground=capture.is_focused,
         **providers,
     )
+    loop.layout_lost_for = watch.lost_for  # the GUI recalibrates on a lasting change
+    return loop
 
 
 def _quiet(backend: Any, on: bool) -> None:
