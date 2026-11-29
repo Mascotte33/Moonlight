@@ -65,6 +65,8 @@ def save_playing(index: int) -> None:
     PLAYING_FILE.write_text(json.dumps({"playing": index}), encoding="utf-8")
 
 
+REFOCUS_CLICK_AFTER = 2  # window manager tries before a click is tried too
+REFOCUS_EPISODE_SECONDS = 10.0  # a longer gap starts a new wait
 REFOCUS_SECONDS = 2.0  # s between two focus tries while the switch waits unfocused
 START_WAIT = 90.0  # s for the client window to show after starting the program
 LOGIN_SCREEN_WAIT = 5.0  # s for the login screen to be ready after the window shows
@@ -158,6 +160,7 @@ class Rotation:
         )
         self.index = load_playing(len(self.accounts))
         self._refocused_at = float("-inf")
+        self._refocus_tries = 0
         self._asked = False
         #: No client window while the switch restarts Tibia: the loop steps the
         #: script without the focus gate then (nothing is typed meanwhile).
@@ -205,13 +208,25 @@ class Rotation:
             yield 1
         self._fail("no account logged in")
 
-    def refocus(self) -> None:
+    def refocus(self, click: Callable[[], object] | None = None) -> None:
         """Focus the client, at most every :data:`REFOCUS_SECONDS` (the loop calls it
         while the switch waits unfocused: the Linux client's login window takes
-        no focus after the logout, 2026-11-27)."""
+        no focus after the logout, 2026-11-27).
+
+        Every other try after :data:`REFOCUS_CLICK_AFTER` uses *click* (a mouse
+        click on the client): Cinnamon ignored the focus requests after a
+        real logout and the switch hung for minutes (2026-11-27, 2026-11-28)."""
         now = self._clock()
         if now - self._refocused_at >= REFOCUS_SECONDS and self._window_open():
+            if now - self._refocused_at > REFOCUS_EPISODE_SECONDS:
+                self._refocus_tries = 0  # a new wait: the window manager first
             self._refocused_at = now
+            self._refocus_tries += 1
+            tries = self._refocus_tries
+            if click is not None and tries > REFOCUS_CLICK_AFTER and tries % 2 == 1:
+                log.info("rotation: focusing the client with a click")
+                click()
+                return
             log.info("rotation: focusing the client")
             self._focus_client()
 

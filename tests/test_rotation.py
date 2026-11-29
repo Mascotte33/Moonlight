@@ -254,3 +254,17 @@ def test_refocus_focuses_the_open_client_every_2_s(tmp_path: Path) -> None:
     clock.now += 2.0
     rot.refocus()
     assert client.focused == 2
+
+
+def test_refocus_clicks_the_client_when_the_window_manager_ignores_it(tmp_path: Path) -> None:
+    # 2026-11-28: Cinnamon ignored every focus request after a real logout.
+    _, rot, clock, client = setup(tmp_path, 100)
+    client.window = True
+    clicks: list[int] = []
+    for _ in range(6):
+        rot.refocus(lambda: clicks.append(1))
+        clock.now += 2.0
+    assert client.focused == 4 and len(clicks) == 2  # 2 requests, then click / request
+    clock.now += 30  # focused meanwhile: a new wait asks the window manager first
+    rot.refocus(lambda: clicks.append(1))
+    assert client.focused == 5 and len(clicks) == 2
