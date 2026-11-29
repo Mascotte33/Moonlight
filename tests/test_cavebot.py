@@ -1173,6 +1173,25 @@ def test_a_floor_with_no_waypoint_is_left_and_a_dead_exit_not_taken_again(
     assert sim.bot.alarm == "lost"  # the only floor change is the dead one
 
 
+# doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+def test_after_a_fall_a_way_out_that_goes_further_down_is_not_taken_again(
+    tmp_path: Path,
+) -> None:
+    costs = _corridor_map(tmp_path, hole=(5, 8))
+    # floors 7 and 8 have waypoints, but the corridor reaches none of them
+    route = [walk(5, 4, 6), walk(5, 12, 6), walk(100, 100, 7), walk(200, 200, 8)]
+    sim = Sim(route, Position(5, 4, 6), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    sim.pos = Position(5, 4, 7)  # fell through a hole during a fight
+    _step_until_planned(sim)
+    assert (5, 4, 6) in sim.bot._jumped  # the hole is avoided from now on
+    assert sim.bot.planned_path[-1] == (5, 8)  # the nearest way out
+    sim.pos = Position(5, 8, 8)  # it was another hole: further from floor 6
+    sim.step()
+    assert (5, 8, 7) in sim.bot._dead_exits  # never taken again: no bouncing 7 <-> 8
+
+
 # doc: docs/prs/avoid-holes.md#route-lines-last
 def test_route_lines_only_where_the_map_shows_no_way(tmp_path: Path) -> None:
     costs = _corridor_map(tmp_path, blocked=(5, 8))  # a way around it exists
