@@ -1109,7 +1109,7 @@ def test_walk_keys_walk_onto_a_hole_when_it_is_the_waypoint(tmp_path: Path) -> N
 # doc: docs/prs/client-hotkeys.md#leave-floor
 def test_a_floor_with_no_reachable_waypoint_goes_to_the_next_one_on_it(tmp_path: Path) -> None:
     costs = _corridor_map(tmp_path)  # no floor change to leave by
-    route = [walk(5, 4, 6), walk(5, 12, 6), walk(100, 100, 7)]  # (100, 100) is off the corridor
+    route = [walk(5, 4, 6), walk(5, 12, 6), walk(20, 20, 7)]  # (20, 20) is off the corridor
     sim = Sim(route, Position(5, 4, 6), walk_keys=True, cost_map=costs)
     sim.bot.start()
     sim.step()
@@ -2294,3 +2294,49 @@ def test_after_a_fall_the_way_up_is_taken_not_the_nearer_hole_down(tmp_path: Pat
     sim.pos = Position(5, 8, 8)  # fell through a hole during a fight
     _step_until_planned(sim)
     assert sim.bot.planned_path[-1] == (5, 2)  # up toward floor 7, not (5, 10) down
+
+
+# doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+def test_after_a_fall_a_ladder_up_is_used_when_walking_onto_it_does_nothing(
+    tmp_path: Path,
+) -> None:
+    """YalaharElves 2026-11-29 23:35: the way up from floor 8 is a ladder."""
+    (tmp_path / "cost").mkdir()
+    for z in (7, 8):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100
+        colour = np.full((256, 256, 3), 80, np.uint8)
+        colour[2, 5] = (0, 255, 255)  # the ladder on 8, the hole over it on 7
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), colour)
+    costs = CostMap(tmp_path / "cost")
+    route = [walk(5, 20, 7), walk(100, 100, 7)]
+    sim = Sim(route, Position(5, 20, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    sim.route.current = 1
+    sim.pos = Position(5, 8, 8)  # fell through a hole
+    _step_until_planned(sim)
+    assert sim.bot._floor_exit is not None and sim.bot._floor_exit.action == "stairs"
+    sim.pos = Position(5, 2, 8)  # on the ladder: nothing happened
+    sim.step()
+    assert sim.bot._floor_exit is not None and sim.bot._floor_exit.action == "ladder"
+    for _ in range(5):
+        sim.step()
+    assert sim.bot._expected_z == 7  # the ladder was used (right click)
+    sim.pos = Position(5, 2, 7)  # climbed up
+    sim.step()
+    assert sim.bot._floor_exit is None and sim.route.current == 1
+
+
+def test_a_far_waypoint_on_the_new_floor_is_not_resynced_to(tmp_path: Path) -> None:
+    """After a fall in Yalahar the Ab'Dendriel floor-8 ladder (1000 sqm away)
+    counted as the floor's waypoint (bot.log 2026-11-29 23:42)."""
+    costs = _corridor_map(tmp_path)
+    route = [walk(5, 4, 6), walk(5, 12, 6), walk(1000, 1000, 7)]
+    sim = Sim(route, Position(5, 4, 6), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    sim.pos = Position(5, 4, 7)
+    sim.step()
+    assert sim.route.current != 2 and sim.bot.alarm == "lost"

@@ -267,6 +267,8 @@ _REACH = {
     "boat": -1,
     **dict.fromkeys(NO_TILE, 0),
 }  # fmt: skip
+#: A waypoint farther than this on a new floor is not resynced to (path finder window).
+_RESYNC_SQM = 30
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
 _ROPE_SETTLE = 0.2
@@ -934,9 +936,27 @@ class Cavebot:
         if wp.action != "deposit":
             self._drop_asked_at = None  # the next deposit drops again
         exit_ = self._floor_exit
-        if exit_ is not None and (pos.z != exit_.z or (pos.x, pos.y) == (exit_.x, exit_.y)):
+        if (
+            exit_ is not None
+            and exit_.action == "stairs"
+            and (pos.x, pos.y, pos.z) == (exit_.x, exit_.y, exit_.z)
+            and self._cost_map is not None
+            and -1 in self._floor_ways(exit_.x, exit_.y, exit_.z)
+        ):
+            # doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+            # Walking onto a ladder does nothing: use it (YalaharElves 32753,31287,8).
+            logger.info(
+                "cavebot: the floor change at %d,%d,%d is a ladder, using it",
+                exit_.x, exit_.y, exit_.z,
+            )  # fmt: skip
+            self._floor_exit = exit_ = Waypoint(exit_.x, exit_.y, exit_.z, "ladder")
+        if exit_ is not None and (
+            pos.z != exit_.z
+            or (exit_.action == "stairs" and (pos.x, pos.y) == (exit_.x, exit_.y))
+        ):
             if pos.z != exit_.z:
                 self._left_by = exit_
+                self._expected_z = None  # a way out, not the route's own waypoint
             self._floor_exit = exit_ = None  # left the floor, or the tile did not change it
         if exit_ is not None:
             wp = exit_
@@ -1817,9 +1837,12 @@ class Cavebot:
         """
         wps = self.route.waypoints
         n, z = len(wps), pos.z
+        # Nearby only: after a fall in Yalahar the Ab'Dendriel floor-8 ladder
+        # counted as on the floor and the bot went on down (bot.log 2026-11-29 23:42).
         on_floor = [
             i for i in ((self.route.current + k) % n for k in range(n))
             if has_tile(wps[i]) and wps[i].z == z
+            and max(abs(wps[i].x - pos.x), abs(wps[i].y - pos.y)) <= _RESYNC_SQM
         ]  # fmt: skip
         reachable = [i for i in on_floor if self._map_reaches(pos, wps[i])]
         if reachable:
@@ -1907,7 +1930,7 @@ class Cavebot:
             elif not ways:
                 unsure.append((x, y))
             else:
-                logger.debug("cavebot: floor change at %d,%d,%d leads away", x, y, pos.z)
+                pass  # leads only away from the route's floor
         for x, y in exits + unsure:
             stairs = Waypoint(x, y, pos.z, "stairs")
             if self._map_reaches(pos, stairs):
