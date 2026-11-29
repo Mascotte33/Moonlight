@@ -14,6 +14,7 @@ from moonlight.targeting.targeting import (
     TargetingConfig,
     TargetingDecision,
     _step_toward_creature,
+    target_slot,
 )
 
 
@@ -627,3 +628,31 @@ def test_a_reachable_selected_target_is_never_deselected() -> None:
     targeting, s = _battle_list(((6, 5),), (100.0,), selected=scout)
     assert targeting.decide(s, 0.0) is None
     assert targeting.decide(s, 1.5) is None
+
+
+def test_the_red_square_tells_which_same_hp_creature_is_the_target() -> None:
+    # Two elf scouts at 100 %: one behind the wall, one with a way. The red
+    # square sits on the walled one: it is left at once for the other row
+    # (owner 2026-11-29). By HP alone it would have been kept.
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 100.0), selected=scout)
+    s.target_square_slot = (10, 5)
+    action = targeting.decide(s, 0.0)
+    assert targeting.is_unreachable(scout)
+    assert action is not None and action.kind == "select" and action.battle_list_row == 1
+
+
+def test_a_red_square_on_a_creature_with_a_way_keeps_the_target() -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 100.0), selected=scout)
+    s.target_square_slot = (6, 5)
+    assert targeting.decide(s, 0.0) is None
+    assert not targeting.is_unreachable(scout)
+
+
+def test_target_slot_follows_the_red_square() -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    _, s = _battle_list(((10, 5), (6, 5)), (100.0, 100.0), selected=scout)
+    assert target_slot(s) == (6, 5)  # nearest by HP alone
+    s.target_square_slot = (10, 5)
+    assert target_slot(s) == (10, 5)

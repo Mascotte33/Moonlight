@@ -297,11 +297,13 @@ def _step_toward_creature(
 # doc: docs/prs/attack-types.md#target-slot
 def target_slot(state: WorldState) -> tuple[int, int] | None:
     """Game-grid slot of the selected target: the bar showing its HP, nearest first."""
-    # ponytail: two creatures at the same HP are told apart only by distance;
-    # read the client's red target square if that picks the wrong one.
+    # Without the red square, two creatures at the same HP are told apart
+    # only by distance.
     selected = state.selected_target
     if selected is None:
         return None
+    if state.target_square_slot is not None:
+        return state.target_square_slot  # the red square: no guessing by HP
     px, py = PLAYER_SLOT
     matches = [
         slot
@@ -728,9 +730,15 @@ class TargetingDecision:
     ) -> bool:
         """False only when creatures on screen show *target*'s HP and none has a way.
 
+        The selected target is told by the client's red square when it is seen.
+
         Told apart by HP alone (the battle list gives no tile): with no bar at its
         HP on screen it may stand anywhere, so it keeps its benefit of the doubt.
         """
+        square = state.target_square_slot
+        if target == state.selected_target and square in state.creature_slots:
+            # The red square shows where it stands (owner 2026-11-29).
+            return any(slot == square for slot, _ in with_way)
         at_its_hp = [
             slot
             for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)

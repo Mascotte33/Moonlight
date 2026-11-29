@@ -169,3 +169,54 @@ def _bar_tops(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[
         (x, y, 100.0 * int((bright[y + 1, x + 1 : x + BAR_W - 1] >= _FILL).sum()) / (BAR_W - 2))
         for y, x in zip(ys.tolist(), xs.tolist(), strict=True)
     ]
+
+
+# doc: docs/prs/targeting.md#target-square
+#: The client's attack square around the selected creature: a hollow red
+#: square about a tile wide (measured live 2026-11-29: (193, 0, 0); fire and
+#: blood are never that pure).
+_SQUARE_MIN_RED = 150
+_SQUARE_MAX_GREEN_BLUE = 10
+#: Its side in tiles, with slack for the offset drawing of a raised creature.
+_SQUARE_MIN_TILES, _SQUARE_MAX_TILES = 0.8, 1.15
+#: Most of the square's box is the creature inside it, not outline.
+_SQUARE_MAX_FILL = 0.45
+#: Pixels a piece of it must have; single red pixels elsewhere are not it.
+_SQUARE_MIN_PIECE = 20
+
+
+def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[int, int] | None:
+    """Slot ``(col, row)`` of the creature in the client's red attack square, or None.
+
+    The battle list tells which row is attacked but not where it stands; the
+    square on the game view does (owner 2026-11-29). *frame* is RGB.
+    """
+    gx, gy, gw, gh = grid
+    view = frame[gy : gy + gh, gx : gx + gw, :3]
+    red = (
+        (view[:, :, 0] >= _SQUARE_MIN_RED)
+        & (view[:, :, 1] <= _SQUARE_MAX_GREEN_BLUE)
+        & (view[:, :, 2] <= _SQUARE_MAX_GREEN_BLUE)
+    ).view(np.uint8)
+    tw, th = gw / GRID_COLUMNS, gh / GRID_ROWS
+    # The creature is drawn over the square, so it comes in pieces: the union
+    # of the bigger pieces is the square (only one creature is attacked).
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(red, connectivity=8)
+    pieces = [stats[i] for i in range(1, count) if stats[i][4] >= _SQUARE_MIN_PIECE]
+    if not pieces:
+        return None
+    x0 = min(int(p[0]) for p in pieces)
+    y0 = min(int(p[1]) for p in pieces)
+    x1 = max(int(p[0] + p[2]) for p in pieces)
+    y1 = max(int(p[1] + p[3]) for p in pieces)
+    w, h = x1 - x0, y1 - y0
+    if not (
+        _SQUARE_MIN_TILES * tw <= w <= _SQUARE_MAX_TILES * tw
+        and _SQUARE_MIN_TILES * th <= h <= _SQUARE_MAX_TILES * th
+        and sum(int(p[4]) for p in pieces) <= _SQUARE_MAX_FILL * w * h
+    ):
+        return None
+    col, row = int((x0 + w / 2) // tw), int((y0 + h / 2) // th)
+    if 0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS:
+        return (col, row)
+    return None
