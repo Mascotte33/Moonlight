@@ -169,3 +169,57 @@ def _bar_tops(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[
         (x, y, 100.0 * int((bright[y + 1, x + 1 : x + BAR_W - 1] >= _FILL).sum()) / (BAR_W - 2))
         for y, x in zip(ys.tolist(), xs.tolist(), strict=True)
     ]
+
+
+# doc: docs/prs/targeting.md#target-square
+#: The client's attack square around the selected creature: a hollow red
+#: square about a tile wide (measured live 2026-11-29: (193, 0, 0); fire and
+#: blood are never that pure).
+_SQUARE_MIN_RED = 150
+_SQUARE_MAX_GREEN_BLUE = 10
+#: Its side in tiles, with slack for the offset drawing of a raised creature.
+_SQUARE_MIN_TILES, _SQUARE_MAX_TILES = 0.8, 1.15
+#: Shortest straight red run, in tiles, that counts as an edge of it.
+_SQUARE_MIN_EDGE_TILES = 0.6
+
+
+def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[int, int] | None:
+    """Slot ``(col, row)`` of the creature in the client's red attack square, or None.
+
+    The battle list tells which row is attacked but not where it stands; the
+    square on the game view does (owner 2026-11-29). *frame* is RGB.
+    """
+    gx, gy, gw, gh = grid
+    view = frame[gy : gy + gh, gx : gx + gw, :3]
+    red = (
+        (view[:, :, 0] >= _SQUARE_MIN_RED)
+        & (view[:, :, 1] <= _SQUARE_MAX_GREEN_BLUE)
+        & (view[:, :, 2] <= _SQUARE_MAX_GREEN_BLUE)
+    ).view(np.uint8)
+    tw, th = gw / GRID_COLUMNS, gh / GRID_ROWS
+    # Blood is the same pure red, in blobs: only long straight runs (the
+    # square's edges) are kept. The creature drawn over the square cuts some
+    # edges short; the edges left still meet in a corner, one tile wide.
+    run = round(_SQUARE_MIN_EDGE_TILES * min(tw, th))
+    flat, upright = np.ones((1, run), np.uint8), np.ones((run, 1), np.uint8)
+    edges = cv2.bitwise_or(
+        cv2.dilate(cv2.erode(red, flat), flat), cv2.dilate(cv2.erode(red, upright), upright)
+    )
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(edges, connectivity=8)
+    pieces = [tuple(int(v) for v in stats[i][:4]) for i in range(1, count)]
+    most_w, most_h = _SQUARE_MAX_TILES * tw, _SQUARE_MAX_TILES * th
+    for px, py, pw, ph in pieces:
+        # Edges cut apart by the creature: every piece that fits in one
+        # square with this one belongs to it.
+        x0, y0, x1, y1 = px, py, px + pw, py + ph
+        for qx, qy, qw, qh in pieces:
+            nx0, ny0 = min(x0, qx), min(y0, qy)
+            nx1, ny1 = max(x1, qx + qw), max(y1, qy + qh)
+            if nx1 - nx0 <= most_w and ny1 - ny0 <= most_h:
+                x0, y0, x1, y1 = nx0, ny0, nx1, ny1
+        w, h = x1 - x0, y1 - y0
+        if w >= _SQUARE_MIN_TILES * tw and h >= _SQUARE_MIN_TILES * th:
+            col, row = int((x0 + w / 2) // tw), int((y0 + h / 2) // th)
+            if 0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS:
+                return (col, row)
+    return None

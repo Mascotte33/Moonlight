@@ -8,7 +8,13 @@ import cv2
 import numpy as np
 import pytest
 
-from moonlight.perception.creatures import BAR_W, CreatureTracker, creature_bars, find_creatures
+from moonlight.perception.creatures import (
+    BAR_W,
+    CreatureTracker,
+    creature_bars,
+    find_creatures,
+    target_square,
+)
 
 GOLDEN = Path(__file__).resolve().parents[0] / "golden"
 GRID = (0, 0, 15 * 96, 11 * 96)
@@ -106,3 +112,26 @@ def test_no_creature_is_moved_ahead_while_the_player_walks() -> None:
     tracker.read(before, GRID)
     assert list(tracker.read(after, GRID)) == [(3, 2)]
     assert tracker.view_sliding
+
+
+def test_the_red_attack_square_gives_the_target_slot() -> None:
+    # 2026-11-29 live frame: an elf scout behind a fence in the client's red
+    # square, its sprite drawn over parts of it; red fire on the floor.
+    picture = cv2.imread(str(Path(__file__).parent / "target_square.png"))
+    frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    assert target_square(frame, (0, 0, 880, 645)) == (3, 3)
+
+
+def test_no_square_without_a_target() -> None:
+    picture = cv2.imread(str(Path(__file__).parent / "target_square.png"))
+    frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    frame[150:230, 150:230] = 70  # the square painted over
+    assert target_square(frame, (0, 0, 880, 645)) is None
+
+
+def test_blood_is_not_the_square() -> None:
+    # 2026-11-29 live frame: pure red blood all over the floor, the elf at 10 %
+    # in the square on slot (7, 4).
+    picture = cv2.imread(str(Path(__file__).parent / "target_square_blood.png"))
+    frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    assert target_square(frame, (0, 0, 880, 645)) == (7, 4)

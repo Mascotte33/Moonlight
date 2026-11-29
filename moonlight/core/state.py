@@ -115,6 +115,9 @@ class WorldState:
     creature_slots: tuple[tuple[int, int], ...] = ()
     #: HP percent of each ``creature_slots`` entry, from its screen bar (same order).
     creature_hp_percents: tuple[float, ...] = ()
+    #: Game-grid slot in the client's red attack square: where the selected
+    #: target stands; None when not seen (docs/prs/targeting.md#target-square).
+    target_square_slot: tuple[int, int] | None = None
     #: True while the whole game view slides between frames: the player is
     #: mid-step (docs/prs/near-targeting.md#click-when-standing).
     game_view_sliding: bool = False

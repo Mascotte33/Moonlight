@@ -580,8 +580,15 @@ class GameLoop:
         if scripts is None or not scripts.switching_account:
             return False
         self._task = "Switching account"
+        rotation = scripts.rotation
+        # The layout check never fits the login and character screens: the
+        # window in front is enough there (owner 2026-11-29).
+        in_front = snap.client_focused or (rotation is not None and rotation.client_in_front())
         if not scripts.switch_account(
-            snap, lambda action: self._send(snap, action, login_screen=True), self.input
+            snap,
+            lambda action: self._send(snap, action, login_screen=True, in_front=in_front),
+            self.input,
+            in_front=in_front,
         ):
             self._fail_stop("the account switch failed")
         self._paused_since = None
@@ -923,6 +930,7 @@ class GameLoop:
         *,
         heal: bool = False,
         login_screen: bool = False,
+        in_front: bool | None = None,
     ) -> bool:
         """Gate one input action; the wire limiter paces its commands.
 
@@ -934,10 +942,13 @@ class GameLoop:
         Non-*heal* actions leave one token in reserve so heals never wait
         behind them. A *login_screen* action (the account switch) needs only
         ``client_focused``: the login screen never reads as ``screen_ok``.
+        *in_front* (the client window in front) replaces ``client_focused``
+        when given.
         An *action* returning ``False`` (a module declined to send) or
         losing a command to the limit is not counted as sent.
         """
-        if not (snap.client_focused and (snap.screen_ok or login_screen)):
+        focused = snap.client_focused if in_front is None else in_front
+        if not (focused and (snap.screen_ok or login_screen)):
             self._actions_dropped_unfocused += 1
             return False
         wire = self.input
@@ -1004,6 +1015,10 @@ class GameLoop:
             # doc: docs/prs/drop-items.md#drop-in-fights
             # The button is down or about to be: finish the drag before any click.
             self._send(snap, lambda: drop.step(snap))
+            return
+        if self._target is not None and self._target.kind == "deselect":
+            if self._send(snap, lambda: self.input.press_combo("esc")):
+                logger.info("targeting: %s (esc)", self._target.reason)
             return
         if self._target is not None and self._target.kind in ("step_closer", "step_away"):
             key = WALK_KEYS[self._target.step]

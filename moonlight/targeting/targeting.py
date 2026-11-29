@@ -97,6 +97,9 @@ _IGNORE_SECONDS = 10.0
 #: A skipped creature seen up to this many tiles from its skipped tile is the
 #: same one, walked on (it can step twice between looks, 2026-11-28).
 _FOLLOW_TILES = 2
+
+#: Seconds between Esc presses dropping a left target the client still shows.
+_DESELECT_EVERY_SECONDS = 1.0
 #: Seconds a missed on-screen click is remembered: a second miss on the same
 #: tile within them skips the tile (something there never selects).
 _MISS_MEMORY_SECONDS = 3.0
@@ -260,6 +263,8 @@ class TargetingAction:
 
     ``"pause"``: the selected target is unreachable and nothing else is
     there to attack; the loop turns targeting off for ``PAUSE_SECONDS``.
+
+    ``"deselect"``: the client still attacks a target the bot left; Esc drops it.
     """
 
     kind: str
@@ -292,11 +297,13 @@ def _step_toward_creature(
 # doc: docs/prs/attack-types.md#target-slot
 def target_slot(state: WorldState) -> tuple[int, int] | None:
     """Game-grid slot of the selected target: the bar showing its HP, nearest first."""
-    # ponytail: two creatures at the same HP are told apart only by distance;
-    # read the client's red target square if that picks the wrong one.
+    # Without the red square, two creatures at the same HP are told apart
+    # only by distance.
     selected = state.selected_target
     if selected is None:
         return None
+    if state.target_square_slot is not None:
+        return state.target_square_slot  # the red square: no guessing by HP
     px, py = PLAYER_SLOT
     matches = [
         slot
@@ -446,6 +453,7 @@ class TargetingDecision:
         #: World tile -> when an on-screen click there last selected nothing.
         self._missed_tiles: dict[tuple[int, int, int], float] = {}
         self._next_step_away_at = float("-inf")
+        self._next_deselect_at = float("-inf")
         #: Screen slots of the last keep-distance walk (goal last), for the
         #: "What the bot sees" view; empty when not keeping distance.
         self.keep_distance_path: list[tuple[int, int]] = []
@@ -539,7 +547,7 @@ class TargetingDecision:
             return watched
         candidates = [m for m in candidates if not self.is_unreachable(m)]  # just ignored
         if not candidates:
-            return None
+            return None if self.config.only_attack_within_range else self._deselect(state, now)
         if self.config.only_attack_within_range:
             if state.selected_target in candidates:
                 # finish the current target, even when a higher priority one comes
@@ -564,10 +572,13 @@ class TargetingDecision:
                 # finish the current target, even when a higher priority one comes
                 return self._keep_distance(state, now, selected)
             candidates = [m for m in candidates if not self.is_unreachable(m)]
-            if not candidates:
-                return None
-        if with_way is not None and not with_way:
-            return None  # every creature on screen is behind a wall or others
+        if with_way is not None:
+            # Rows whose HP shows only on creatures with no way to them are
+            # skipped up front, not clicked and left a tick later (owner
+            # 2026-11-29: "drop monsters it can't reach immediately").
+            candidates = [m for m in candidates if self._target_has_way(state, m, with_way)]
+        if not candidates:
+            return self._deselect(state, now)
         if self._attack_top_row_first:
             best = min(candidates, key=lambda m: m.battle_list_row)
         else:
@@ -575,6 +586,25 @@ class TargetingDecision:
         priority = self.row_for(best).priority
         reason = f"{best.name or '?'} priority {priority}, hp {best.hp_percent:.0f}"
         return TargetingAction("select", best.battle_list_row, reason=reason)
+
+    def _deselect(self, state: WorldState, now: float) -> TargetingAction | None:
+        """``"deselect"`` while the client still attacks a target the bot left.
+
+        The cavebot stands still while anything is selected: an elf scout behind
+        a fence left selected kept the bot in a doorway (owner 2026-11-29).
+        """
+        selected = state.selected_target
+        if (
+            selected is None
+            or selected.is_player
+            or not self.is_unreachable(selected)
+            or now < self._next_deselect_at
+        ):
+            return None
+        self._next_deselect_at = now + _DESELECT_EVERY_SECONDS
+        name = selected.name or "?"
+        reason = f"{name} at {selected.hp_percent:.0f} % left, nothing else to attack"
+        return TargetingAction("deselect", selected.battle_list_row, reason=reason)
 
     # doc: docs/prs/kiting.md#kiting
     def _update_kiting(self, state: WorldState, now: float) -> None:
@@ -700,9 +730,15 @@ class TargetingDecision:
     ) -> bool:
         """False only when creatures on screen show *target*'s HP and none has a way.
 
+        The selected target is told by the client's red square when it is seen.
+
         Told apart by HP alone (the battle list gives no tile): with no bar at its
         HP on screen it may stand anywhere, so it keeps its benefit of the doubt.
         """
+        square = state.target_square_slot
+        if target == state.selected_target and square in state.creature_slots:
+            # The red square shows where it stands (owner 2026-11-29).
+            return any(slot == square for slot, _ in with_way)
         at_its_hp = [
             slot
             for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)
@@ -716,10 +752,22 @@ class TargetingDecision:
     def fight_in_range(self, state: WorldState, now: float) -> bool:
         """True while a fight holds the cavebot: a selected target or a creature in range.
 
-        Without ``only_attack_within_range``: any monster in the battle list.
+        Without ``only_attack_within_range``: any battle-list monster that may
+        have a way to it (see :meth:`_target_has_way`).
         """
         if not self.config.only_attack_within_range:
-            return bool(state.monsters)
+            # Only monsters with a way hold it: two elf scouts behind a fence
+            # kept the bot standing in a doorway (owner 2026-11-29).
+            with_way = self._creatures_with_way(state)
+            if with_way is None:
+                return bool(state.monsters)
+            return any(
+                not m.is_player
+                and not self.row_for(m).ignore
+                and not self.is_unreachable(m)
+                and self._target_has_way(state, m, with_way)
+                for m in state.monsters
+            )
         return state.selected_target is not None or bool(self._near_creatures(state, now))
 
     def _follow_skipped(self, state: WorldState) -> None:

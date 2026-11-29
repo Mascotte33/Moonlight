@@ -70,6 +70,7 @@ REFOCUS_EPISODE_SECONDS = 10.0  # a longer gap starts a new wait
 REFOCUS_SECONDS = 2.0  # s between two focus tries while the switch waits unfocused
 START_WAIT = 90.0  # s for the client window to show after starting the program
 LOGIN_SCREEN_WAIT = 5.0  # s for the login screen to be ready after the window shows
+LIST_CLOSE_WAIT = 1.0  # s for Esc to close the character list
 LOGIN_WAIT = 30.0  # s for the game to show after Enter on the character
 GONE_FOR = 2.0  # s the game must stay gone: one bad frame is not a logout
 LIST_TOP = 20  # ponytail: "up" presses to reach the list top (= the first character)
@@ -144,6 +145,7 @@ class Rotation:
         window_open: Callable[[], bool] | None = None,
         focus_client: Callable[[], bool] | None = None,
         restart_client: bool | None = None,
+        client_in_front: Callable[[], bool] | None = None,
     ) -> None:
         if config.accounts_file is None:
             raise ValueError("rotation needs an accounts file")
@@ -153,6 +155,13 @@ class Rotation:
         self._start_client = start_client or (lambda exe: subprocess.Popen([str(exe)]))
         self._window_open = window_open or (lambda: WINDOWS.find(window_title) is not None)
         self._focus_client = focus_client or (lambda: focus_window(window_title))
+        #: The client window is in front. The loop's own focus check also fails
+        #: when the layout does not fit, which it never does on the login and
+        #: character screens: the switch clicked a focused client for minutes
+        #: and never logged in (owner 2026-11-29).
+        self.client_in_front = client_in_front or (
+            lambda: WINDOWS.focused(window_title, lambda: WINDOWS.find(window_title))
+        )
         #: Close and restart the client between accounts (Windows); on Linux
         #: the next account logs in on the login screen the logout leaves.
         self._restart_client = (
@@ -162,6 +171,10 @@ class Rotation:
         self._refocused_at = float("-inf")
         self._refocus_tries = 0
         self._asked = False
+        #: The last stamina read is the account before's: read it again before
+        #: asking for the depot (the next character went to the depot on the
+        #: old one's 2366 min, owner 2026-11-29).
+        self.stamina_stale = False
         #: No client window while the switch restarts Tibia: the loop steps the
         #: script without the focus gate then (nothing is typed meanwhile).
         self.client_closed = False
@@ -252,10 +265,15 @@ class Rotation:
 
     def _logged_in(self, index: int) -> None:
         self.index, self._asked = index, False
+        self.stamina_stale = True
         save_playing(index)
         log.info("rotation: account %d playing", index + 1)
 
     def _login(self, bot: Bot, acc: Account) -> Generator[object, None, None]:
+        # A logout can leave the character list open; Esc goes back to the
+        # login screen and does nothing there (measured live 2026-11-29).
+        yield bot.press("esc")
+        yield LIST_CLOSE_WAIT
         yield [*bot.press("ctrl+a"), *bot.type(acc.login, secret=True), *bot.press("tab")]
         yield [*bot.press("ctrl+a"), *bot.type(acc.password, secret=True), *bot.press("enter")]
         yield 3  # the character list opens
@@ -342,6 +360,8 @@ def login_on_start(
             press(combo)
             sleep(typing_gap())
 
+    keys(["esc"])  # the character list a logout left open -> the login screen
+    sleep(LIST_CLOSE_WAIT)
     quiet(True)
     try:
         keys(["ctrl+a", *type_keys(account.login), "tab"])

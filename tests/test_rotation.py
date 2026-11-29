@@ -23,7 +23,7 @@ from moonlight.scripts.rotation import (
 from moonlight.scripts.scripts import ScriptRunner
 
 EXE = Path("tibia/client_launcher.exe")
-LOGIN_B = ["K ctrl+a", "K d", "K shift+minus", "K e", "K minus", "K f", "K shift+2"]
+LOGIN_B = ["K esc", "K ctrl+a", "K d", "K shift+minus", "K e", "K minus", "K f", "K shift+2"]
 LOGIN_B += ["K x", "K period", "K i", "K o", "K tab"]  # the email login d_e-f@x.io
 LOGIN_B += ["K ctrl+a", "K shift+x", "K shift+y", "K enter"]  # the password XY
 PICK_1 = ["K up"] * LIST_TOP + ["K enter"]
@@ -74,6 +74,7 @@ def setup(
         window_open=lambda: client.window,
         focus_client=client.focus,
         restart_client=restart,
+        client_in_front=lambda: False,
     )
     return r, r.rotation, clock, client
 
@@ -160,7 +161,7 @@ def test_low_stamina_restarts_tibia_and_logs_the_next_account_in(tmp_path: Path)
     r.start("account_rotate")
     play(r, inp, clock, True, 0.5, client)
     assert inp.sent_lines == ["K ctrl+l"]
-    play(r, inp, clock, False, 15, client)  # alt+f4, the window goes, started, the login typed
+    play(r, inp, clock, False, 16, client)  # alt+f4, the window goes, started, the login typed
     assert client.started == [EXE] and client.focused == 1 and not rot.client_closed
     assert inp.sent_lines == ["K ctrl+l", "K alt+f4", *LOGIN_B, *PICK_1]
     play(r, inp, clock, True, 1, client)
@@ -173,7 +174,8 @@ def test_a_failed_login_is_skipped_and_all_failing_stops(tmp_path: Path) -> None
     r.start("account_rotate")
     play(r, inp, clock, True, 0.2, client)
     play(r, inp, clock, False, 90, client)  # B, then A, never log in
-    assert inp.sent_lines.count("K esc") == 2 and inp.sent_lines.count("K ctrl+l") == 1
+    # Esc before each login (a character list left open) and after each failure.
+    assert inp.sent_lines.count("K esc") == 4 and inp.sent_lines.count("K ctrl+l") == 1
     assert rot.failed and r.running is None and rot.index == 0
 
 
@@ -234,12 +236,13 @@ def test_the_queue_goes_on_after_a_restart_and_wraps_to_the_first(tmp_path: Path
 
 
 def test_on_linux_the_next_account_logs_in_on_the_login_screen(tmp_path: Path) -> None:
-    # The logout leaves the client on its login screen; Alt+F4 never closed it.
+    # The logout leaves the client on its login screen or the character list
+    # (Esc closes it); Alt+F4 never closed it.
     r, rot, clock, client = setup(tmp_path, 100, restart=False)
     inp = FakeInput()
     r.start("account_rotate")
     play(r, inp, clock, True, 0.5, client)
-    play(r, inp, clock, False, 15, client)
+    play(r, inp, clock, False, 16, client)
     assert client.started == [] and client.focused == 1
     assert inp.sent_lines == ["K ctrl+l", *LOGIN_B, *PICK_1]
     play(r, inp, clock, True, 1, client)
@@ -268,3 +271,16 @@ def test_refocus_clicks_the_client_when_the_window_manager_ignores_it(tmp_path: 
     clock.now += 30  # focused meanwhile: a new wait asks the window manager first
     rot.refocus(lambda: clicks.append(1))
     assert client.focused == 5 and len(clicks) == 2
+
+
+def test_the_next_character_reads_its_own_stamina_before_the_depot(tmp_path: Path) -> None:
+    # 2026-11-29: account 3 logged in and went to the depot on account 2's
+    # low stamina read, to switch again at once.
+    r, rot, _clock, _client = setup(tmp_path, 100)
+    staminas = iter([100, 2400])
+    r.stamina = lambda: next(staminas)
+    r.log_stamina()
+    assert r.refill_due()  # account 1: low
+    rot._logged_in(1)
+    assert not r.refill_due()  # account 2 read again: 2400 min is fine
+    assert r.last_stamina_minutes == 2400

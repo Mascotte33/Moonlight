@@ -273,7 +273,7 @@ def make_perceive(
     from moonlight.calibration.autofind import ANCHORS_DIR, PLAYERS_HEADER, PlayerListFollower
     from moonlight.perception.battle import BattleReader, entries_to_state
     from moonlight.perception.chase_mode import read_chase_mode
-    from moonlight.perception.creatures import CreatureTracker
+    from moonlight.perception.creatures import CreatureTracker, target_square
     from moonlight.perception.echo_raid import find_echo_raids
     from moonlight.perception.floor import FloorReader
     from moonlight.perception.minimap import MinimapReader
@@ -370,6 +370,11 @@ def make_perceive(
             bars = creatures.read(frame, creature_grid) if creature_grid else {}
             slots = tuple(sorted(bars))
             echo_raids = tuple(find_echo_raids(frame, creature_grid)) if creature_grid else ()
+            square = (
+                target_square(frame, creature_grid)
+                if creature_grid and selected is not None
+                else None
+            )
             position = minimap.read_position(frame)
             z = floor.read_floor(frame)
             chase_mode = read_chase_mode(frame, chase_buttons) if chase_buttons else None
@@ -395,6 +400,7 @@ def make_perceive(
             state.players = tuple(entry.name_hash for entry in names)
             state.creature_slots = slots
             state.creature_hp_percents = tuple(bars[slot] for slot in slots)
+            state.target_square_slot = square
             state.game_view_sliding = creatures.view_sliding
             state.echo_raid_slots = echo_raids
             state.active_status_icons = conditions
