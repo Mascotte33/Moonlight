@@ -326,3 +326,108 @@ def test_a_kill_next_to_the_player_is_looted_twice() -> None:
         clock.t += 0.125
         assert not looting.ring_due(NEAR, WS)
     assert inp.sent_lines == ["K alt+q"] * 2 and not looting.loot_first(WS)
+
+
+# -- kill tiles (owner 2026-11-29: "missing way too much loot") ----------------
+
+def _at(x: int, y: int = 100, **kw: object) -> WorldState:
+    """Focused, full HP, standing at x, y, 7 (a known map position)."""
+    return WorldState(
+        client_focused=True, screen_ok=True, hp_percent=100.0,
+        position=Position(x, y, 7), position_status="map", **kw,  # type: ignore[arg-type]
+    )
+
+
+def _kill(looting: Looting, slot: tuple[int, int], x: int = 100) -> None:
+    """The target at *slot* (10 % HP), then gone from the battle list."""
+    from moonlight.core.state import Monster
+
+    looting.loot_first(_at(
+        x, creature_slots=(slot,), creature_hp_percents=(10.0,),
+        selected_target=Monster(name="elf scout", hp_percent=10.0),
+    ))
+    looting.loot_first(_at(x))
+
+
+def test_a_kill_in_reach_is_pressed_for_once_its_corpse_lies() -> None:
+    from moonlight.looting.looting import CORPSE_LAND_SECONDS
+
+    clock, inp = Clock(), FakeInput()
+    looting = make_ring(clock, inp=inp)
+    hide_ring(looting)  # no ring shows at all
+    _kill(looting, (8, 5))  # one tile east
+    if looting.ring_due(NEAR, _at(100)):  # the kill press at once
+        looting.press_ring()
+    clock.t += CORPSE_LAND_SECONDS + 0.5
+    assert looting.ring_due(NEAR, _at(100))  # the kill tile, no ring needed
+    looting.press_ring()
+    assert inp.sent_lines == ["K alt+q"] * 2
+    assert looting._corpses == []
+    clock.t += 2.0
+    assert not looting.ring_due(NEAR, _at(100)) and not looting.should_loot(_at(100))
+
+
+def test_a_kill_3_tiles_away_is_walked_to_then_looted() -> None:
+    clock, inp = Clock(), FakeInput()
+    looting = make_ring(clock, inp=inp)
+    hide_ring(looting)
+    _kill(looting, (10, 5))  # 3 tiles east: corpse at 103,100,7
+    clock.t += 1.0
+    x = 100
+    for _ in range(6):
+        snap = _at(x)
+        if looting.ring_due(NEAR, snap):
+            looting.press_ring()
+            break
+        assert looting.should_loot(snap)
+        assert looting.step(snap)
+        if inp.sent_lines and inp.sent_lines[-1] == "K d":
+            x += 1  # the step went east
+        clock.t += 0.4
+    assert inp.sent_lines == ["K d", "K d", "K alt+q"]  # stood 1 tile off, pressed
+    assert looting._corpses == []
+
+
+def test_a_corpse_not_reached_is_left() -> None:
+    clock, inp = Clock(), FakeInput()
+    looting = make_ring(clock, inp=inp)
+    hide_ring(looting)
+    _kill(looting, (10, 5))
+    clock.t += 1.0
+    for _ in range(20):  # a wall: the steps never move the character
+        snap = _at(100)
+        looting.ring_due(NEAR, snap)
+        looting.step(snap)
+        clock.t += 0.7
+    assert looting._corpses == []
+    assert len(inp.sent_lines) == 3 + 4  # its distance + CORPSE_EXTRA_STEPS
+    assert not looting.should_loot(_at(100))
+
+
+def test_a_corpse_is_not_walked_to_during_a_fight() -> None:
+    # step() runs only on the loot claim, below attack; should_loot alone
+    # must not hold the next attack (loot_first stays False once the kill wait ends).
+    from moonlight.looting.looting import KILL_RING_WAIT
+
+    clock = Clock()
+    looting = make_ring(clock)
+    hide_ring(looting)
+    _kill(looting, (11, 5))
+    clock.t += KILL_RING_WAIT * 1.2
+    looting.ring_due(NEAR, _at(100))
+    assert not looting.loot_first(_at(100)) and looting.should_loot(_at(100))
+
+
+def test_a_kill_with_no_known_position_keeps_the_old_kill_press() -> None:
+    clock, inp = Clock(), FakeInput()
+    looting = make_ring(clock, inp=inp)
+    hide_ring(looting)
+    from moonlight.core.state import Monster
+
+    looting.loot_first(WorldState(
+        client_focused=True, screen_ok=True, hp_percent=100.0, creature_slots=((8, 5),),
+        creature_hp_percents=(10.0,), selected_target=Monster(name="x", hp_percent=10.0),
+    ))
+    looting.loot_first(WS)
+    assert looting._corpses == []
+    assert looting.ring_due(NEAR, WS)

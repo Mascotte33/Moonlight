@@ -831,6 +831,7 @@ def build_modules(
                 clock=clock or time.monotonic,
                 frames=frames,
                 game_region=profile.get_region("game_grid").to_tuple,
+                walkable=walk_map_walkable(MAP_DIR),  # the path to a far kill tile
             )
             # doc: docs/prs/drop-items.md#drop-items
             if config.looting.drop_items and screen_grab is not None:

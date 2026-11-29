@@ -15,6 +15,15 @@ backpack) until the character moves. A ring farther than the hotkey's reach is l
 the character passes by it (owner 2026-11-28: walking to rings was off by
 ``RING_WALK_TILES`` = 1; it walked up to 5 tiles before).
 Below ``min_hp_to_loot`` it holds still and heals instead.
+
+Kill tiles (owner 2026-11-29: "missing way too much loot"): while a target
+is selected its map tile is kept (the player's position plus the target's
+slot off the player's). When it dies the tile is a pending corpse, ringed
+or not. One in the hotkey's reach is pressed for once it lies
+``CORPSE_LAND_SECONDS``; one up to ``CORPSE_WALK_TILES`` away is walked to
+with no fight on (the walk-map path when there is one), then pressed for.
+A corpse not reached in ``CORPSE_EXTRA_STEPS`` more steps than its distance,
+or older than ``CORPSE_KEEP_SECONDS``, is left, and logged.
 """
 
 # doc: docs/prs/looting.md#loot-hotkey
@@ -31,14 +40,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from moonlight.cavebot.pathing import next_step
 from moonlight.cavebot.route import WALK_KEYS
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import InputBackend
 from moonlight.perception.corpses import Ring, RingWatch, slot_ring
 from moonlight.perception.creatures import PLAYER_SLOT
+from moonlight.targeting.targeting import target_slot
 
 __all__ = [
+    "CORPSE_KEEP_SECONDS", "CORPSE_LAND_SECONDS", "CORPSE_WALK_TILES",
     "LootingConfig", "Looting", "RING_CONFIRM_LOOKS", "RING_CONFIRM_SECONDS",
     "RING_GONE_SECONDS", "RING_GONE_TIMEOUT", "RING_LOOTED_SECONDS", "RING_STEP_SECONDS",
     "RING_WALK_TILES",
@@ -86,6 +98,20 @@ SECOND_PRESS_SECONDS = 0.6
 #: Presses for a kill next to the player (the first, then one every
 #: ``SECOND_PRESS_SECONDS``): a corpse that lands late is still looted.
 KILL_PRESSES = 2
+#: A kill tile's corpse is pressed for once it lies this long (the target can
+#: leave the battle list a moment before its corpse lies there) ...
+CORPSE_LAND_SECONDS = 0.4
+#: ... walked to with no fight on when up to this many tiles away ...
+CORPSE_WALK_TILES = 6
+#: ... left when not reached in this many steps more than its distance ...
+CORPSE_EXTRA_STEPS = 4
+#: ... or once it is this old (a corpse with loot lies for minutes).
+CORPSE_KEEP_SECONDS = 90.0
+#: Corpses farther than this from the player are left (the route walked on).
+FARTHEST_CORPSE = 8
+#: The next walk step toward a corpse goes once the position changed, or after
+#: this long (a step takes about 0.3 s).
+CORPSE_STEP_SECONDS = 0.6
 #: A screenshot of each loot press, the ring circled.
 # ponytail: a diagnosis aid (owner 2026-11-04: "it didnt loot"); delete it
 # once ring looting is trusted.
@@ -94,6 +120,24 @@ LOOT_SHOTS_DIR = Path("logs") / "loot_rings"
 KEEP_LOOT_SHOTS = 40
 
 log = logging.getLogger(__name__)
+
+
+@dataclass
+class Corpse:
+    """A kill tile not looted yet."""
+
+    tile: tuple[int, int, int]
+    died_at: float
+    #: Steps walked toward it, and the steps it may take.
+    steps: int = 0
+    budget: int = 0
+
+
+def _tiles_apart(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    """Chebyshev distance on one floor; a large number across floors."""
+    if a[2] != b[2]:
+        return 99
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
 @dataclass(frozen=True)
@@ -117,8 +161,19 @@ class Looting:
         clock: Callable[[], float] = time.monotonic,
         frames: Callable[[], np.ndarray] | None = None,
         game_region: tuple[int, int, int, int] | None = None,
+        walkable: Callable[[int, int, int], bool] | None = None,
     ) -> None:
         self._input = input
+        #: The walk map, for the path to a far corpse (None: straight steps).
+        self._walkable = walkable
+        #: The selected target's map tile last tick, and the kill tiles not looted yet.
+        self._target_tile: tuple[int, int, int] | None = None
+        self._corpses: list[Corpse] = []
+        #: The corpse walked to, and where the player stood at the last step.
+        self._walk_corpse: Corpse | None = None
+        self._stepped_from: Position | None = None
+        #: The player's map tile at this tick's ring check.
+        self._here: tuple[int, int, int] = (0, 0, 0)
         self._config = config or LootingConfig()
         self._clock = clock
         self._frames = frames
@@ -197,7 +252,13 @@ class Looting:
             ring for ring in seen
             if ring.point not in creatures and self._confirmed(ring, now)
         ]
-        if self._holding(now, snap.position) or self._given_up_at is not None:
+        holding = self._holding(now, snap.position)
+        self._here = self._player_tile(snap)
+        if not holding and self._corpse_due(snap, now):
+            # A kill tile in reach: Quick Loot takes it, ringed or not.
+            self._ring = Ring(slot_ring(self._game_region, PLAYER_SLOT).point, 0)
+            return not self._hp_too_low(snap)
+        if holding or self._given_up_at is not None:
             return False
         # A ring by the player still being confirmed: no new target walks off from it.
         player = slot_ring(self._game_region, PLAYER_SLOT).point
@@ -297,6 +358,14 @@ class Looting:
         # Once: the second press scheduled another one each time (Alt+Q every 0.6 s
         # for 1.5 min, no attack, 2026-11-21).
         self._kill_press = False
+        now = self._clock()
+        looted = [
+            c for c in self._corpses
+            if _tiles_apart(c.tile, self._here) <= 1 and now - c.died_at >= CORPSE_LAND_SECONDS
+        ]
+        for corpse in looted:
+            log.info("looting: corpse at %s,%s,%s pressed for", *corpse.tile)
+            self._corpses.remove(corpse)
         self._save_shot(self._ring.point)
         self._pressed_at, self._presses, self._steps = self._clock(), self._presses + 1, 0
         # doc: docs/prs/random-delays.md#spread
@@ -321,7 +390,12 @@ class Looting:
 
     def should_loot(self, snap: WorldState) -> bool:
         """True while a ring waits for HP, a press's loot lands, or a far ring waits."""
-        return self.loot_first(snap) or self._ring is not None or self._far_ring is not None
+        return (
+            self.loot_first(snap)
+            or self._ring is not None
+            or self._far_ring is not None
+            or self._far_corpse(snap) is not None
+        )
 
     def loot_first(self, snap: WorldState) -> bool:
         """True while a press's rings go and HP allows it: before the next attack.
@@ -336,12 +410,21 @@ class Looting:
             self._target_near = any(
                 max(abs(c - pc), abs(r - pr)) <= 1 for c, r in snap.creature_slots
             )
+            self._keep_target_tile(snap)
         elif self._target_hp is not None:
             if self._target_hp <= KILL_HP:
                 self._kill_wait_until = now + random_delay(KILL_RING_WAIT)
                 self._kill_press = self._target_near
                 self._kill_presses = 0
-            self._target_hp, self._target_near = None, False
+                if self._target_tile is not None:
+                    self._corpses.append(Corpse(self._target_tile, now))
+                    log.info(
+                        "looting: kill at %s,%s,%s, %d tiles away", *self._target_tile,
+                        _tiles_apart(self._target_tile, self._player_tile(snap)),
+                    )
+                    # The corpse is pressed for once it lies: no blind second press.
+                    self._kill_presses = KILL_PRESSES - 1
+            self._target_hp, self._target_near, self._target_tile = None, False, None
         busy = (
             self._ring is not None
             or self._kill_press
@@ -352,11 +435,97 @@ class Looting:
         )
         return busy and not self._hp_too_low(snap)
 
+    @staticmethod
+    def _player_tile(snap: WorldState) -> tuple[int, int, int]:
+        return (snap.position.x, snap.position.y, snap.position.z)
+
+    def _keep_target_tile(self, snap: WorldState) -> None:
+        """The selected target's map tile: the player's position plus its slot's offset.
+
+        Not while the view slides (mid-step the slots and the position can be a
+        tile apart) or the position is lost: the last good tile stays.
+        """
+        if snap.game_view_sliding or snap.position.x == 0 or snap.position_status == "lost":
+            return
+        slot = target_slot(snap)
+        if slot is None:
+            return
+        (c, r), (pc, pr) = slot, PLAYER_SLOT
+        self._target_tile = (snap.position.x + c - pc, snap.position.y + r - pr, snap.position.z)
+
+    def _corpse_due(self, snap: WorldState, now: float) -> bool:
+        """Forget old corpses; True when one lies in the hotkey's reach."""
+        here = self._player_tile(snap)
+        kept = []
+        for corpse in self._corpses:
+            if now - corpse.died_at > CORPSE_KEEP_SECONDS:
+                log.warning("looting: corpse at %s,%s,%s left, too old", *corpse.tile)
+            elif snap.position.x != 0 and _tiles_apart(corpse.tile, here) > FARTHEST_CORPSE:
+                log.warning("looting: corpse at %s,%s,%s left, walked away", *corpse.tile)
+            else:
+                kept.append(corpse)
+        self._corpses = kept
+        if snap.position.x == 0:
+            return False
+        return any(
+            _tiles_apart(c.tile, here) <= 1 and now - c.died_at >= CORPSE_LAND_SECONDS
+            for c in self._corpses
+        )
+
+    def _far_corpse(self, snap: WorldState) -> Corpse | None:
+        """The nearest corpse 2 to ``CORPSE_WALK_TILES`` tiles away."""
+        if snap.position.x == 0 or snap.position_status == "lost":
+            return None
+        here = self._player_tile(snap)
+        far = [c for c in self._corpses if 2 <= _tiles_apart(c.tile, here) <= CORPSE_WALK_TILES]
+        return min(far, key=lambda c: _tiles_apart(c.tile, here), default=None)
+
+    def _walk_to_corpse(self, snap: WorldState, now: float) -> bool:
+        """One step toward the nearest far corpse; False when there is none."""
+        corpse = self._far_corpse(snap)
+        if corpse is None:
+            self._walk_corpse = None
+            return False
+        here = self._player_tile(snap)
+        if corpse is not self._walk_corpse:
+            self._walk_corpse = corpse
+            corpse.budget = corpse.steps + _tiles_apart(corpse.tile, here) + CORPSE_EXTRA_STEPS
+        if corpse.steps >= corpse.budget:
+            log.warning("looting: corpse at %s,%s,%s not reached, left", *corpse.tile)
+            self._corpses.remove(corpse)
+            self._walk_corpse = None
+            return True
+        moved = self._stepped_from is not None and snap.position != self._stepped_from
+        if not moved and now < self._next_step_at:
+            return True  # the last step is still under way
+        path = next_step(here, corpse.tile, self._walkable) if self._walkable else None
+        if path is not None:
+            key = WALK_KEYS[path[0]]  # a diagonal only where the map's path takes one
+        else:  # no walk map: straight along the longer way
+            dx, dy = corpse.tile[0] - here[0], corpse.tile[1] - here[1]
+            sx, sy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+            key = WALK_KEYS[(sx, 0) if abs(dx) >= abs(dy) else (0, sy)]
+        log.info(
+            "looting: corpse at %s,%s,%s %d tiles away: step %s",
+            *corpse.tile, _tiles_apart(corpse.tile, here), key,
+        )
+        self._input.press_combo(key)
+        corpse.steps += 1
+        self._stepped_from = snap.position
+        self._next_step_at = now + random_delay(CORPSE_STEP_SECONDS)
+        return True
+
     def step(self, snap: WorldState) -> bool:
         """Stand still while the loot lands, else step toward the nearest far ring."""
         if not (snap.client_focused and snap.screen_ok):
             return False
         now = self._clock()
+        if (
+            self._ring is None
+            and not self._holding(now, snap.position)
+            and self._walk_to_corpse(snap, now)
+        ):
+            return True
         if self._ring is None and not self._holding(now, snap.position) and self._far_ring:
             if self._steps >= self._step_budget:
                 log.warning("looting: ring at %s not reached, left here", self._far_ring.point)
