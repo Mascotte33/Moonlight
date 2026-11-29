@@ -273,6 +273,9 @@ def _start_with_window(
         def get_frame(self, regions: object = None) -> np.ndarray:
             return frame
 
+        def is_focused(self) -> bool:
+            return True  # Tibia in front, not the machine's real window
+
     monkeypatch.setattr(capture, "ScreenCapture", FakeWindow)
     d = tmp_path / "profiles"
     d.mkdir(exist_ok=True)
