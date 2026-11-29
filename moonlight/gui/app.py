@@ -67,6 +67,7 @@ WHEEL_LINES = 1
 POLL_MS = 100
 RETRY_S = 5.0  # seconds between tries to start a bot that is down
 ARDUINO_RETRY_S = 30.0  # seconds between tries while no Arduino answers
+RECALIBRATE_AFTER_S = 15.0  # s a changed layout pauses the bot before it calibrates again
 WATCH_S = 0.2  # seconds between position reads while the bot is stopped
 _VK_F12 = 0x7B
 logger = logging.getLogger("moonlight.gui.app")
@@ -575,9 +576,22 @@ class GuiApp:
         ctrl = self.ctx.controller
         if ctrl is not None and (ctrl.loop.kill_switch_active or ctrl.loop.died):
             self._held = True  # restart reading only; Start hunts again
+        if ctrl is not None and self.ctx.bot_running() and self._layout_lost(ctrl.loop):
+            # A start calibrates again when the client no longer fits the saved one.
+            self.log.info("layout changed, calibrating again")
+            ctrl.stop("layout changed")
+            self._retry_at = 0.0
         if self.ctx.bot_running() or time.monotonic() < self._retry_at:
             return
         self.start_bot(resume=ctrl is not None)
+
+    @staticmethod
+    def _layout_lost(loop: Any) -> bool:
+        """The layout has not fit for a while, outside an account switch (login screens)."""
+        scripts = loop.modules.scripts
+        if scripts is not None and scripts.switching_account:
+            return False
+        return bool(loop.layout_lost_for() >= RECALIBRATE_AFTER_S)
 
     def _watch_position(self) -> None:
         """Keep reading the position while the bot is stopped (screen only)."""

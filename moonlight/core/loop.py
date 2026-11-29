@@ -321,6 +321,8 @@ class GameLoop:
         self.seen_monsters: SeenMonsters | None = None
         #: Called once when the loop ends (the screen capture's X connection).
         self.on_shutdown: list[Callable[[], object]] = []
+        #: s the client layout has not fit the calibration (the GUI recalibrates)
+        self.layout_lost_for: Callable[[], float] = lambda: 0.0
         #: Grabs the client window for the death screenshot (set by ``build_loop``).
         self.screen_grab: Callable[[], Any] | None = None
         self._hp_empty_since: float | None = None

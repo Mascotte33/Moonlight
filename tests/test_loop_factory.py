@@ -375,6 +375,69 @@ def test_watch_layout_pauses_until_the_layout_fits_again(anchors: Path) -> None:
     assert logged == ["Layout changed, recalibrate, bot paused", "Layout fits again, resuming"]
 
 
+def test_watch_layout_counts_how_long_the_layout_does_not_fit(anchors: Path) -> None:
+    from moonlight.gui.loop_factory import LAYOUT_EVERY, watch_layout
+
+    now = [0.0]
+    frame = [np.zeros((600, 800, 3), dtype=np.uint8)]
+    profile = CalibrationProfile(window_size=(800, 600))
+    watch = watch_layout(profile, lambda: frame[0], lambda _: None, lambda: now[0])
+    assert watch() and watch.lost_for() == 0.0
+    frame[0] = np.zeros((500, 800, 3), dtype=np.uint8)
+    now[0] = LAYOUT_EVERY
+    assert not watch()
+    now[0] = 4 * LAYOUT_EVERY
+    watch()
+    assert watch.lost_for() == 3 * LAYOUT_EVERY
+    frame[0] = np.zeros((600, 800, 3), dtype=np.uint8)
+    now[0] = 5 * LAYOUT_EVERY
+    assert watch() and watch.lost_for() == 0.0
+
+
+def _app_with(lost_for: float, switching: bool = False) -> Any:
+    from types import SimpleNamespace
+
+    from moonlight.gui.app import GuiApp
+
+    stops: list[str] = []
+    starts: list[bool] = []
+    running = [True]
+    scripts = SimpleNamespace(switching_account=switching)
+    loop = SimpleNamespace(
+        kill_switch_active=False, died=False, modules=SimpleNamespace(scripts=scripts),
+        layout_lost_for=lambda: lost_for,
+    )
+
+    def stop(reason: str) -> None:
+        stops.append(reason)
+        running[0] = False
+
+    ctrl = SimpleNamespace(loop=loop, stop=stop)
+    app = SimpleNamespace(
+        ctx=SimpleNamespace(controller=ctrl, bot_running=lambda: running[0]),
+        log=SimpleNamespace(info=lambda _: None), _retry_at=1e18, _held=False,
+        _layout_lost=GuiApp._layout_lost,
+        start_bot=lambda resume: starts.append(resume),
+        stops=stops, starts=starts,
+    )
+    GuiApp._keep_running(app)  # type: ignore[arg-type]
+    return app
+
+
+def test_a_lasting_layout_change_restarts_the_bot_to_calibrate_again() -> None:
+    from moonlight.gui.app import RECALIBRATE_AFTER_S
+
+    app = _app_with(RECALIBRATE_AFTER_S)
+    assert app.stops == ["layout changed"] and app.starts == [True]
+
+
+def test_a_short_layout_change_or_an_account_switch_only_pauses() -> None:
+    from moonlight.gui.app import RECALIBRATE_AFTER_S
+
+    for app in (_app_with(RECALIBRATE_AFTER_S - 1), _app_with(60.0, switching=True)):
+        assert app.stops == [] and app.starts == []
+
+
 def test_the_absolute_pointer_is_used_on_the_main_monitor() -> None:
     from moonlight.core.wiring import _pointer_screen
 
