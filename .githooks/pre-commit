@@ -1,3 +1,6 @@
 #!/bin/sh
-# R4: the fast checks before every commit. Enable once: git config core.hooksPath .githooks
-ruff check . && mypy moonlight tests
+# The fast checks before every commit, the same commands as CI (.github/workflows/ci.yml).
+# Enable once: git config core.hooksPath .githooks
+PY=python
+[ -x .venv/bin/python ] && PY=.venv/bin/python
+"$PY" -m ruff check . && "$PY" -m mypy --strict .
