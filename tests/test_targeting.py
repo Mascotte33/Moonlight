@@ -521,3 +521,50 @@ def test_row_click_point_lands_on_the_row_and_varies() -> None:
         assert 100 + 23 <= x < 100 + 156
         assert cy - 11 < y < cy + 11
     assert abs(cx - min(x for x, _ in points)) > 5
+
+
+# Battle-list targeting (only_attack_within_range off) with the walk map
+# (owner 2026-11-29: elf scouts behind fences were attacked from the battle list).
+
+def _battle_list(
+    slots: tuple[tuple[int, int], ...], hps: tuple[float, ...], selected: Monster | None = None,
+) -> tuple[TargetingDecision, WorldState]:
+    targeting = TargetingDecision(TargetingConfig(), wall=_x_wall)
+    s = state([Monster("Elf Scout", hp, name_hash=f"e{i}", battle_list_row=i)
+               for i, hp in enumerate(hps)])
+    s.position = Position(100, 100, 7)
+    s.creature_slots, s.creature_hp_percents = slots, hps
+    s.selected_target = selected
+    return targeting, s
+
+
+def test_battle_list_selects_nothing_when_every_creature_is_behind_a_wall() -> None:
+    targeting, s = _battle_list(((10, 5), (11, 4)), (100.0, 80.0))
+    assert targeting.decide(s, 0.0) is None
+
+
+def test_battle_list_still_selects_when_one_creature_has_a_way() -> None:
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 80.0))
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "select"
+
+
+def test_a_selected_target_behind_a_wall_is_left_at_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 60.0), selected=scout)
+    with caplog.at_level("INFO", logger="moonlight.targeting.targeting"):
+        action = targeting.decide(s, 0.0)
+    assert "has no way, leaving it" in caplog.text
+    assert action is not None and action.battle_list_row == 1  # the one with a way
+
+
+def test_a_selected_target_with_no_bar_at_its_hp_is_kept() -> None:
+    # Its bar is not seen (off screen, or the bar scan missed it): no way to tell.
+    scout = Monster("Elf Scout", 30.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5), (6, 5)), (30.0, 90.0), selected=scout)
+    s.creature_hp_percents = (100.0, 90.0)
+    action = targeting.decide(s, 0.0)
+    assert action is None or action.kind != "select"
+    assert not targeting.is_unreachable(scout)
