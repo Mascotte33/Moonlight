@@ -95,15 +95,16 @@ def pick_profile(
     return decide(level, current, profiles_dir, choose)[0]
 
 
-def _switch(runner: ScriptRunner, choose: Callable[[list[str]], str]) -> None:
+def _switch(runner: ScriptRunner, choose: Callable[[list[str]], str]) -> bool:
+    """Pick the profile by level; True when another one was asked for."""
     if runner.level is None or runner.profile_name is None or runner.switch_profile is None:
         log.warning("cavebot rotate: not switched, needs a screen capture and the GUI")
-        return
+        return False
     level = runner.level()
     current = runner.profile_name()
     if level is None:
         log.warning("cavebot rotate: %s kept, level not read (open the Skills window)", current)
-        return
+        return False
     name, why = decide(level, current, runner.profiles_dir, choose)
     if name is None:
         log.warning("cavebot rotate: level %d, %s kept: %s", level, current, why)
@@ -112,11 +113,14 @@ def _switch(runner: ScriptRunner, choose: Callable[[list[str]], str]) -> None:
     else:
         log.info("cavebot rotate: level %d, %s -> %s: %s", level, current, name, why)
         runner.switch_profile(name)
+        return True
+    return False
 
 
 def run(
     runner: ScriptRunner, choose: Callable[[list[str]], str] = random.choice
 ) -> Generator[object, None, None]:
     """The ``cavebot_rotate`` script (a generator without waits, like every script)."""
-    _switch(runner, choose)
+    if not _switch(runner, choose) and runner.from_start:
+        runner.start_route_over()  # a new profile's cavebot starts at 0 itself
     yield from ()

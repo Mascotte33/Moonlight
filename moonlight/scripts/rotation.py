@@ -180,6 +180,9 @@ class Rotation:
         self.client_closed = False
         #: No account logged in or the client would not restart: the loop alarms and stops.
         self.failed = False
+        #: The last switch logged another character in (it may stand in any town):
+        #: the route starts over at point 0. The script runner reads and clears it.
+        self.switched = False
 
     def refill_due(self, last_stamina_minutes: int | None) -> bool:
         """True once per account when the last stamina read is low: send the character to town."""
@@ -215,6 +218,7 @@ class Rotation:
                 # doc: docs/prs/profiles.md#level-pick
                 # cavebot_rotate (next in the route) picks the profile by level.
                 self._logged_in(nxt)
+                self.switched = True
                 return
             log.warning("rotation: account %d did not log in, skipped", nxt + 1)
             yield bot.press("esc")  # close the error message

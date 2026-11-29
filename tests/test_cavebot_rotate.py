@@ -129,3 +129,74 @@ def test_every_run_logs_the_result_and_why(
     with caplog.at_level("INFO"):
         list(cavebot_rotate.run(runner, choose=lambda n: n[0]))
     assert logged in caplog.text
+
+
+class _Cavebot:
+    def __init__(self) -> None:
+        self.went: list[int] = []
+
+    def go_to(self, index: int) -> None:
+        self.went.append(index)
+
+
+def _with_cavebot(runner: ScriptRunner) -> _Cavebot:
+    from types import SimpleNamespace
+
+    cavebot = _Cavebot()
+    runner.modules = lambda: SimpleNamespace(cavebot=cavebot)  # type: ignore[assignment]
+    return cavebot
+
+
+@pytest.mark.parametrize(("level", "current"), [(30, "Trolls"), (50, "Trolls"), (None, "Trolls")])
+def test_a_new_character_keeping_the_profile_starts_at_point_0(
+    profiles: Path, level: int | None, current: str
+) -> None:
+    # YalaharElves went on at its Yalahar bank from a character in Venore (2026-11-29)
+    runner, _ = _runner(profiles, level, current)
+    cavebot = _with_cavebot(runner)
+    runner.from_start = True
+    list(cavebot_rotate.run(runner))
+    assert cavebot.went == [0] and runner.from_start is False
+
+
+def test_a_new_profile_leaves_the_start_over_to_its_cavebot(profiles: Path) -> None:
+    runner, switched = _runner(profiles, 70, "Trolls")
+    cavebot = _with_cavebot(runner)
+    runner.from_start = True
+    list(cavebot_rotate.run(runner))
+    assert switched == ["Cults"] and cavebot.went == [] and runner.from_start is True
+
+
+def test_the_same_character_goes_on_where_it_is(profiles: Path) -> None:
+    runner, _ = _runner(profiles, 30, "Trolls")
+    cavebot = _with_cavebot(runner)
+    list(cavebot_rotate.run(runner))
+    assert cavebot.went == []
+
+
+@pytest.mark.parametrize("rotate_on", [True, False])
+def test_an_account_switch_asks_for_point_0(profiles: Path, rotate_on: bool) -> None:
+    from types import SimpleNamespace
+
+    runner, _ = _runner(profiles, 30, "Trolls")
+    cavebot = _with_cavebot(runner)
+    runner.settings = LiveConfig(replace(BotConfig(), cavebot_rotate=rotate_on))
+    rotation = SimpleNamespace(switched=True)
+    runner.rotation = rotation  # type: ignore[assignment]
+    runner.running = "account_rotate"
+    runner.stop()
+    assert rotation.switched is False
+    # cavebot_rotate (next waypoint) starts over; switched off, the stop does
+    assert cavebot.went == ([] if rotate_on else [0])
+    assert runner.from_start is rotate_on
+
+
+def test_no_switch_no_start_over(profiles: Path) -> None:
+    from types import SimpleNamespace
+
+    runner, _ = _runner(profiles, 30, "Trolls")
+    cavebot = _with_cavebot(runner)
+    runner.rotation = SimpleNamespace(switched=False)  # type: ignore[assignment]
+    runner.running = "account_rotate"
+    runner.stop()
+    assert cavebot.went == [] and runner.from_start is False
