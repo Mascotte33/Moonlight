@@ -148,7 +148,7 @@ def read_count(slot: np.ndarray) -> int | None:
 
 def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
     """The digits in *lit*, how far from known shapes, and the last glyph that did not read."""
-    cols = lit.any(axis=0)
+    cols = np.asarray(lit.any(axis=0))
     text, cost, x = "", 0, 0
     while x < len(cols):
         if not cols[x]:
