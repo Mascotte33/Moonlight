@@ -569,3 +569,18 @@ def test_a_moved_game_view_counts_as_a_changed_layout(
     else:
         with pytest.raises(ValueError):
             check_layout(p, lambda: frame, lambda _: None)
+
+
+def test_a_game_logged_in_by_hand_clears_the_failed_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a failed login the owner logs in by hand: the retries start the bot again."""
+    from types import SimpleNamespace
+
+    from moonlight.gui import loop_factory
+
+    monkeypatch.setattr(loop_factory, "_login_failed", True)
+    monkeypatch.setattr(
+        loop_factory, "WINDOWS", SimpleNamespace(open=lambda _: True, in_game=lambda _: True)
+    )
+    cfg: Any = SimpleNamespace(rotation=None)
+    loop_factory._login_first(cfg, None, None, lambda _: None)
+    assert loop_factory._login_failed is False
