@@ -315,11 +315,16 @@ def start_calibration(
     path: Path,
     frame: Callable[[], Any],
     log: Callable[[str], None],
+    in_front: Callable[[], bool] = lambda: True,
 ) -> CalibrationProfile:
     """The saved calibration while the client still fits it, else a new one.
 
+    A new one is searched only while the client is in front: the capture reads
+    the screen, so a window over the client would be calibrated instead.
+
     Raises:
         CalibrationMissingError: When an area the bot needs is not on screen.
+        RuntimeError: When a new calibration is due but the client is not in front.
     """
     from moonlight.calibration.auto import calibrate_and_save
 
@@ -332,6 +337,10 @@ def start_calibration(
         log("calibration: an area is missing, searching again")
     except (ValueError, RuntimeError, OSError) as exc:  # none saved, broken or moved
         log(f"calibration: {exc}, searching the client")
+    if not in_front():
+        # 2026-11-29: the bot window over the client failed the layout check
+        # and the restart calibrated whatever covered it.
+        raise RuntimeError("calibration: Tibia is not in front, waiting to search it")
     return calibrate_and_save(frame(), path, old, log)
 
 
@@ -392,8 +401,10 @@ class LayoutWatch:
         frame: Callable[[], Any],
         log: Callable[[str], None],
         clock: Callable[[], float] = time.monotonic,
+        in_front: Callable[[], bool] = lambda: True,
     ) -> None:
         self._profile, self._frame, self._log, self._clock = profile, frame, log, clock
+        self._in_front = in_front
         self._ok, self._next_at, self._checks = True, clock() + LAYOUT_EVERY, 0
         self._lost_at: float | None = None
 
@@ -418,8 +429,16 @@ class LayoutWatch:
         return self._ok
 
     def lost_for(self) -> float:
-        """Seconds the layout has not fit (0 while it fits)."""
-        return 0.0 if self._lost_at is None else self._clock() - self._lost_at
+        """Seconds the layout has not fit with the client in front (0 while it fits).
+
+        A window over the client fails the check too; that is no new layout.
+        """
+        if self._lost_at is None:
+            return 0.0
+        if not self._in_front():
+            self._lost_at = self._clock()  # counts again from when it is in front
+            return 0.0
+        return self._clock() - self._lost_at
 
 
 def watch_layout(
@@ -427,9 +446,10 @@ def watch_layout(
     frame: Callable[[], Any],
     log: Callable[[str], None],
     clock: Callable[[], float] = time.monotonic,
+    in_front: Callable[[], bool] = lambda: True,
 ) -> LayoutWatch:
     """A :class:`LayoutWatch` on *profile*."""
-    return LayoutWatch(profile, frame, log, clock)
+    return LayoutWatch(profile, frame, log, clock, in_front)
 
 
 def editor_route() -> tuple[str, list[Waypoint], list[tuple[str, int]]] | None:
@@ -528,12 +548,13 @@ def _build_on(
         _login_first(real_config, capture, backend, log)
     # doc: docs/prs/auto-calibration.md#on-start
     profile = start_calibration(
-        calibration_file or data_dir() / CALIBRATION_FILE, capture.get_frame, log
+        calibration_file or data_dir() / CALIBRATION_FILE, capture.get_frame, log,
+        capture.is_focused,
     )  # before the Arduino opens
     require_side_panel(capture.get_frame, real_config)
     backend = backend or make_backend(real_config, hardware)
     providers = capture_providers(capture, profile, real_config)
-    watch = watch_layout(profile, capture.get_frame, log)
+    watch = watch_layout(profile, capture.get_frame, log, in_front=capture.is_focused)
     providers["focus_check"] = watch
     loop = build_loop(
         real_config, profile, backend, state=state, client_is_foreground=capture.is_focused,
