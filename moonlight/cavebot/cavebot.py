@@ -1821,10 +1821,21 @@ class Cavebot:
         if reachable:
             self._resync_to(reachable[0], z)
             return
-        left_by = self._left_by
-        if not on_floor and left_by is not None and left_by.z != z:
+        left_by, route_z, before = self._left_by, wps[self.route.current].z, self._previous_pos
+        # doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+        # After a fall 7->8 the nearest floor change was a hole to 9 and the bot
+        # bounced 8<->9 (YalaharElves bot.log 2026-11-29 16:21). A fall lands
+        # under the hole: the walk avoids it from now on.
+        hole = (pos.x, pos.y, z - 1)
+        fell = left_by is None and before is not None and before.z == z - 1
+        if fell and hole not in self._jumped:
+            logger.warning("cavebot: fell through a hole at %d,%d,%d, avoiding it", *hole)
+            self._jumped.add(hole)
+        # A way out that led further from the route's floor is not taken again.
+        further = left_by is not None and abs(z - route_z) > abs(left_by.z - route_z)
+        if left_by is not None and left_by.z != z and (not on_floor or further):
             logger.info(
-                "cavebot: floor change at %d,%d,%d leads to floor %d with no waypoint, "
+                "cavebot: floor change at %d,%d,%d leads to floor %d, away from the route, "
                 "not taken again",
                 left_by.x, left_by.y, left_by.z, z,
             )  # fmt: skip
