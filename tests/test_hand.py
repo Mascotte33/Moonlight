@@ -39,8 +39,8 @@ def drop(hand: FakeHand | None, *, due: bool = True, in_round: bool = False) -> 
     d.hand = hand  # type: ignore[assignment]
     d.in_round = in_round
     d._sends = []
-    d.due = lambda _snap: due  # type: ignore[method-assign]
-    d.step = lambda _snap: None  # type: ignore[method-assign]
+    d.due = lambda _snap: due  # type: ignore[method-assign, assignment]
+    d.step = lambda _snap: None  # type: ignore[method-assign, assignment]
     return d
 
 
@@ -75,7 +75,7 @@ def test_drop_waits_instead_of_stopping_the_walk() -> None:
 def test_drop_walks_on_during_plain_walking_else_holds_the_walk() -> None:
     sent: list[object] = []
     hand = FakeHand(walking_on=True)
-    drop(hand).act(SNAP, lambda a: sent.append(a) or True)
+    drop(hand).act(SNAP, lambda a: sent.append(a) or True)  # type: ignore[func-returns-value]
     assert hand.calls == ["walk"] and len(sent) == 1
     hand = FakeHand()
     drop(hand).act(SNAP, lambda a: True)
@@ -84,12 +84,12 @@ def test_drop_walks_on_during_plain_walking_else_holds_the_walk() -> None:
 
 def test_the_claims_keep_their_order() -> None:
     m = DecisionModules(
-        cavebot=SimpleNamespace(release_walk_key=lambda: None, inputs=None),
-        looting=SimpleNamespace(loot_first=lambda s: False, should_loot=lambda s: False),
-        scripts=SimpleNamespace(wants=lambda s: False, hand=None, targeting_turned_off=False),
-        drop_items=SimpleNamespace(wants=lambda s: False, hand=None),
-        extras=SimpleNamespace(),
-    )  # type: ignore[arg-type]
+        cavebot=SimpleNamespace(release_walk_key=lambda: None, inputs=None),  # type: ignore[arg-type]
+        looting=SimpleNamespace(loot_first=lambda s: False, should_loot=lambda s: False),  # type: ignore[arg-type]
+        scripts=SimpleNamespace(wants=lambda s: False, hand=None, targeting_turned_off=False),  # type: ignore[arg-type]
+        drop_items=SimpleNamespace(wants=lambda s: False, hand=None),  # type: ignore[arg-type]
+        extras=SimpleNamespace(),  # type: ignore[arg-type]
+    )
     gl = GameLoop(LoopConfig(), SimpleNamespace(), modules=m)  # type: ignore[arg-type]
     assert [c.name for c in gl._claims()] == [
         "loot first", "attack", "loot", "script", "drop", "extras", "move",
@@ -125,9 +125,9 @@ def test_the_button_waits_for_the_step_to_end() -> None:
     hand, sent = FakeHand(walking_on=True), []
     d = drop(hand, in_round=True)
     d._sends = [d._release]
-    d.act(replace(SNAP, game_view_sliding=True), lambda a: sent.append(a) or True)
+    d.act(replace(SNAP, game_view_sliding=True), lambda a: sent.append(a) or True)  # type: ignore[func-returns-value]
     assert hand.calls == ["release"] and sent == []
-    d.act(SNAP, lambda a: sent.append(a) or True)
+    d.act(SNAP, lambda a: sent.append(a) or True)  # type: ignore[func-returns-value]
     assert len(sent) == 1
 
 

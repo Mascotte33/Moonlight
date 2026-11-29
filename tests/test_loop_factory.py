@@ -96,6 +96,11 @@ def _no_display(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("moonlight.perception.capture.focus_window", lambda _title: False)
     # The side-panel readers need a real client; their own tests are below.
     monkeypatch.setattr(loop_factory, "require_side_panel", lambda _frame, _cfg: None)
+    # Start's game-view check grabs the client; CI has none (a blank frame).
+    monkeypatch.setattr(
+        "moonlight.perception.capture.ScreenCapture.get_frame",
+        lambda _self, _regions=None: np.zeros((1010, 1034, 3), np.uint8),
+    )
 
 
 @pytest.fixture()

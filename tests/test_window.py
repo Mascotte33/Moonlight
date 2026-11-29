@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from moonlight import window
+from moonlight import window, x11
 from moonlight.window import NoWindows, Win32Windows, X11Windows, for_platform
 
 
@@ -17,8 +17,8 @@ def test_each_os_gets_its_adapter() -> None:
 
 def test_linux_reads_in_game_from_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
     titles = {7: "Tibia - Shabadeth"}
-    monkeypatch.setattr(window.x11, "find_window", lambda _t: 7)
-    monkeypatch.setattr(window.x11, "title_of", lambda wid: titles.get(wid))
+    monkeypatch.setattr(x11, "find_window", lambda _t: 7)
+    monkeypatch.setattr(x11, "title_of", lambda wid: titles.get(wid))
     assert X11Windows().in_game("Tibia") is True
     titles[7] = "Tibia"  # the login screen
     assert X11Windows().in_game("Tibia") is False
@@ -26,9 +26,9 @@ def test_linux_reads_in_game_from_the_title(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_linux_focus_matches_the_active_title(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(window.x11, "active_title", lambda: "Tibia - Shabadeth")
+    monkeypatch.setattr(x11, "active_title", lambda: "Tibia - Shabadeth")
     assert X11Windows().focused("Tibia", lambda: None)
-    monkeypatch.setattr(window.x11, "active_title", lambda: "Firefox")
+    monkeypatch.setattr(x11, "active_title", lambda: "Firefox")
     assert not X11Windows().focused("Tibia", lambda: None)
 
 

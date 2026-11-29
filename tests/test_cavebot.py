@@ -2107,8 +2107,8 @@ def test_only_a_turning_echo_raid_becomes_the_goal(monkeypatch: pytest.MonkeyPat
     slots = [(5, 5), (9, 5)]  # world tiles 5,5 and 9,5 with the grid's corner at 0,0
     monkeypatch.setattr("moonlight.cavebot.echo_raids.find_echo_raids", lambda _f, _g: slots)
     raids = echo_raids_module.EchoRaids(
-        True, SimpleNamespace(busy=False), lambda: None, lambda: None, lambda _t, _p: (0, 0)
-    )  # type: ignore[arg-type]
+        True, SimpleNamespace(busy=False), lambda: None, lambda: None, lambda _t, _p: (0, 0)  # type: ignore[arg-type]
+    )
     rng = np.random.default_rng(3)
     frame = rng.integers(0, 255, (110, 150, 3), dtype=np.uint8)
     pos = Position(7, 5, 7)

@@ -118,9 +118,9 @@ def test_a_short_blink_after_the_press_does_not_end_the_hold() -> None:
     looting = make_ring(clock, inp=inp)
     see_ring(looting, clock)
     looting.press_ring()
-    frames = looting._frames  # type: ignore[union-attr]
+    frames = looting._frames
     for gone in (False, False, True, True, False, False):  # dots hidden 0.25 s
-        frames.gone = gone
+        frames.gone = gone  # type: ignore[union-attr]
         assert not looting.ring_due(NEAR, WS) and looting.loot_first(WS)
         clock.t += 0.125
     assert inp.sent_lines == ["K alt+q"]
