@@ -117,6 +117,7 @@ def test_fire_basins_are_not_triggers() -> None:
 def test_a_ham_on_the_floor_is_not_a_trigger() -> None:
     # 2026-11-29: the bot right-clicked the hams it had dropped as echo raids.
     picture = cv2.imread(str(Path(__file__).parent / "echo_raid_ham.png"))
+    assert picture is not None
     ham = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
     grid = (0, 0, 880, 645)  # the live client's grid: 15x11 tiles of about 59 px
     frame = np.full((645, 880, 3), 70, np.uint8)
