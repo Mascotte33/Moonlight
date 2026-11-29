@@ -571,6 +571,9 @@ def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str]
             return False
 
     global _login_failed
+    if window_open() and in_game():  # logged in (by hand after a failed login, too)
+        _login_failed = False
+        return
     if _login_failed:
         raise RuntimeError("login failed before: log in by hand, then Start")
     assert cfg.rotation is not None
