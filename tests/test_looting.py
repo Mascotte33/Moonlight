@@ -10,8 +10,8 @@ from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import FakeInput
 from moonlight.looting.looting import (
     RING_CONFIRM_SECONDS,
-    RING_GONE_SECONDS,
     RING_GONE_TIMEOUT,
+    RING_LOOTED_SECONDS,
     Looting,
     LootingConfig,
 )
@@ -89,13 +89,52 @@ def test_ring_presses_the_hotkey_then_holds_until_the_rings_are_gone() -> None:
     assert inp.sent_lines == ["K alt+q"]
     wait(looting, clock, 0.5)  # wait_ms, and the ring still turns
     hide_ring(looting)  # looted: the ring goes away
-    wait(looting, clock, RING_GONE_SECONDS - 0.2)
+    wait(looting, clock, RING_LOOTED_SECONDS - 0.2)
     clock.t += 0.3
     assert not looting.ring_due(NEAR, WS)
     assert not looting.loot_first(WS) and looting.step(WS) is False
     assert inp.sent_lines == ["K alt+q"]
     shots = sorted(p.name for p in looting_module.LOOT_SHOTS_DIR.glob("*.png"))
     assert shots[-1].endswith("_ring.png")
+
+
+def test_the_hold_ends_soon_after_the_ring_goes() -> None:
+    # 2026-11-29: the ring went 0.1 s after the press, the bot still stood 0.9 s.
+    clock = Clock()
+    looting = make_ring(clock)
+    see_ring(looting, clock)
+    looting.press_ring()
+    pressed = clock.t
+    clock.t += 0.1
+    hide_ring(looting)  # looted at once
+    wait(looting, clock, 0.3)  # wait_ms
+    clock.t += RING_LOOTED_SECONDS
+    assert not looting.ring_due(NEAR, WS) and not looting.loot_first(WS)
+    assert clock.t - pressed < 0.9  # was about 1.4 s: the 0.8 s window, then 1 s of sightings
+
+
+def test_a_short_blink_after_the_press_does_not_end_the_hold() -> None:
+    inp, clock = FakeInput(), Clock()
+    looting = make_ring(clock, inp=inp)
+    see_ring(looting, clock)
+    looting.press_ring()
+    frames = looting._frames  # type: ignore[union-attr]
+    for gone in (False, False, True, True, False, False):  # dots hidden 0.25 s
+        frames.gone = gone
+        assert not looting.ring_due(NEAR, WS) and looting.loot_first(WS)
+        clock.t += 0.125
+    assert inp.sent_lines == ["K alt+q"]
+
+
+def test_a_ring_still_there_is_pressed_again_quickly() -> None:
+    inp, clock = FakeInput(), Clock()
+    looting = make_ring(clock, inp=inp)
+    see_ring(looting, clock)
+    looting.press_ring()
+    wait(looting, clock, RING_GONE_TIMEOUT)
+    assert RING_GONE_TIMEOUT < 1.0  # was 1.5 s
+    see_ring(looting, clock)  # due again at once, no new confirm wait
+    assert looting._ring is not None
 
 
 def test_a_flash_seen_once_is_not_looted() -> None:
