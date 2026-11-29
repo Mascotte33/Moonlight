@@ -568,3 +568,35 @@ def test_a_selected_target_with_no_bar_at_its_hp_is_kept() -> None:
     action = targeting.decide(s, 0.0)
     assert action is None or action.kind != "select"
     assert not targeting.is_unreachable(scout)
+
+
+def test_a_row_behind_a_wall_is_skipped_before_it_is_clicked() -> None:
+    # Row 0 (at 30 %, picked first by HP) stands behind the wall, row 1 has a
+    # way: row 1 is selected at once, row 0 never clicked (owner 2026-11-29).
+    targeting, s = _battle_list(((10, 5), (6, 5)), (30.0, 100.0))
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "select" and action.battle_list_row == 1
+
+
+def test_a_row_whose_hp_shows_on_one_reachable_creature_may_be_picked() -> None:
+    # Two at 100 %: one behind the wall, one with a way. Either row may be it.
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 100.0))
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "select"
+
+
+def test_monsters_behind_a_wall_do_not_hold_the_cavebot() -> None:
+    # 2026-11-29: two elf scouts behind a fence kept the bot standing in a doorway.
+    targeting, s = _battle_list(((10, 5), (11, 4)), (100.0, 100.0))
+    assert not targeting.fight_in_range(s, 0.0)
+
+
+def test_a_monster_with_a_way_holds_the_cavebot() -> None:
+    targeting, s = _battle_list(((10, 5), (6, 5)), (100.0, 60.0))
+    assert targeting.fight_in_range(s, 0.0)
+
+
+def test_without_a_walk_map_every_monster_holds_the_cavebot() -> None:
+    targeting, s = _battle_list(((10, 5),), (100.0,))
+    targeting._wall = None
+    assert targeting.fight_in_range(s, 0.0)

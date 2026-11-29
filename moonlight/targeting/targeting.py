@@ -566,8 +566,13 @@ class TargetingDecision:
             candidates = [m for m in candidates if not self.is_unreachable(m)]
             if not candidates:
                 return None
-        if with_way is not None and not with_way:
-            return None  # every creature on screen is behind a wall or others
+        if with_way is not None:
+            # Rows whose HP shows only on creatures with no way to them are
+            # skipped up front, not clicked and left a tick later (owner
+            # 2026-11-29: "drop monsters it can't reach immediately").
+            candidates = [m for m in candidates if self._target_has_way(state, m, with_way)]
+            if not candidates:
+                return None
         if self._attack_top_row_first:
             best = min(candidates, key=lambda m: m.battle_list_row)
         else:
@@ -716,10 +721,22 @@ class TargetingDecision:
     def fight_in_range(self, state: WorldState, now: float) -> bool:
         """True while a fight holds the cavebot: a selected target or a creature in range.
 
-        Without ``only_attack_within_range``: any monster in the battle list.
+        Without ``only_attack_within_range``: any battle-list monster that may
+        have a way to it (see :meth:`_target_has_way`).
         """
         if not self.config.only_attack_within_range:
-            return bool(state.monsters)
+            # Only monsters with a way hold it: two elf scouts behind a fence
+            # kept the bot standing in a doorway (owner 2026-11-29).
+            with_way = self._creatures_with_way(state)
+            if with_way is None:
+                return bool(state.monsters)
+            return any(
+                not m.is_player
+                and not self.row_for(m).ignore
+                and not self.is_unreachable(m)
+                and self._target_has_way(state, m, with_way)
+                for m in state.monsters
+            )
         return state.selected_target is not None or bool(self._near_creatures(state, now))
 
     def _follow_skipped(self, state: WorldState) -> None:
