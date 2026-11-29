@@ -53,7 +53,7 @@ def test_nothing_happens_while_the_game_shows(tmp_path: Path) -> None:
 def test_tibia_is_started_and_the_first_account_typed(tmp_path: Path) -> None:
     pressed, muted, started = _run(tmp_path, window=False, game_after=3)
     assert started == ["/t/Tibia"]
-    assert pressed[:3] == ["ctrl+a", "m", "e"]
+    assert pressed[:4] == ["esc", "ctrl+a", "m", "e"]
     assert "shift+slash" in pressed and "rbracket" in pressed and "shift+3" in pressed
     assert pressed[-1] == "enter" and pressed.count("up") == 20
     assert muted == [True, False]  # the login and password never reach the command log
@@ -69,4 +69,4 @@ def test_the_account_the_rotation_left_playing_is_typed(tmp_path: Path) -> None:
 
     save_playing(1)
     pressed, _, _ = _run(tmp_path, window=False, game_after=3, text="aa pw1\nbb pw2\n")
-    assert pressed[:3] == ["ctrl+a", "b", "b"]
+    assert pressed[:4] == ["esc", "ctrl+a", "b", "b"]

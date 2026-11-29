@@ -1415,6 +1415,7 @@ class TestRotation:
             window_open=lambda: window["open"],
             focus_client=lambda: True,
             restart_client=True,
+            client_in_front=lambda: False,
         )
         ws = make_state()
         inp = FakeInput()
@@ -1440,6 +1441,36 @@ class TestRotation:
             gl.tick()
             clock.advance(0.2)
         assert gl.current_state is not BotState.PAUSED and "K tab" in inp.sent_lines
+
+    def test_the_switch_logs_in_while_only_the_layout_check_fails(self, tmp_path: Path) -> None:
+        # 2026-11-29: the character list does not fit the game layout, so the
+        # loop's focus check said "not focused" and the switch only clicked.
+        clock = FakeClock()
+        accounts = tmp_path / "accounts.txt"
+        accounts.write_text("a p\nb q\n", encoding="utf-8")
+        scripts = ScriptRunner(clock=clock)
+        scripts.stamina = lambda: 100
+        scripts.rotation = Rotation(
+            RotationConfig(accounts_file=accounts),
+            clock=clock,
+            window_open=lambda: True,
+            focus_client=lambda: True,
+            restart_client=False,
+            client_in_front=lambda: True,
+        )
+        ws = make_state()
+        inp = FakeInput()
+        gl, _ = make_loop(ws, inp, clock=clock, modules=DecisionModules(scripts=scripts))
+        assert scripts.start("account_rotate")
+        for _ in range(3):
+            gl.tick()
+            clock.advance(0.2)
+        ws.screen_ok = False  # logged out
+        ws.client_focused = False  # the layout does not fit the login screen
+        for _ in range(80):
+            gl.tick()
+            clock.advance(0.2)
+        assert "K tab" in inp.sent_lines
 
 
 class TestIdleLog:

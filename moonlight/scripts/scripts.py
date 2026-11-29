@@ -654,13 +654,23 @@ class ScriptRunner:
         """The account switch runs (it runs alone: the login screen is not a pause)."""
         return self.rotation is not None and self.running == "account_rotate"
 
-    def switch_account(self, snap: WorldState, send_login: Send, input: InputBackend) -> bool:  # noqa: A002
-        """One tick of the account switch; False when it failed."""
+    def switch_account(
+        self,
+        snap: WorldState,
+        send_login: Send,
+        input: InputBackend,  # noqa: A002
+        *,
+        in_front: bool | None = None,
+    ) -> bool:
+        """One tick of the account switch; False when it failed.
+
+        *in_front*: the client window is in front (default: ``snap.client_focused``).
+        """
         rotation = self.rotation
         assert rotation is not None
         if rotation.client_closed:
             self.step(snap, input)  # no window to focus: only waits, nothing is typed
-        elif not snap.client_focused:
+        elif not (snap.client_focused if in_front is None else in_front):
             clicker = self.clicker
             if clicker is not None and clicker.busy:
                 clicker.step()  # the focus click
