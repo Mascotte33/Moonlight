@@ -266,11 +266,15 @@ LANDMARK_SLACK = 2  # px the Stop button may drift before it counts as moved
 #: px the client may grow or shrink: a snapped window flips between 1008 and
 #: 1009 px high (2026-11-01), which refused every start and left the Arduino off.
 WINDOW_SLACK = 2
+GRID_SLACK = 2  # px the game view may differ before it counts as moved
 
 
 # doc: docs/prs/gui-calibration.md#layout-check
 def check_layout(
-    profile: CalibrationProfile, frame: Callable[[], Any], log: Callable[[str], None]
+    profile: CalibrationProfile,
+    frame: Callable[[], Any],
+    log: Callable[[str], None],
+    grid: bool = True,
 ) -> None:
     """Raise ``ValueError(LAYOUT_CHANGED)`` when the client no longer fits *profile*.
 
@@ -282,7 +286,8 @@ def check_layout(
     if not has_anchor:
         log("no stop_button.png, Stop button check skipped")
     stop_check = has_anchor and profile.landmark != (0, 0)
-    if profile.window_size is None and not stop_check:
+    grid_check = grid and "game_grid" in profile.regions
+    if profile.window_size is None and not stop_check and not grid_check:
         return
     rgb = frame()
     h, w = rgb.shape[:2]
@@ -294,6 +299,15 @@ def check_layout(
         at = autofind.find_stop_button(rgb[..., ::-1], profile.ui_scale)
         lx, ly = profile.landmark
         if at is None or max(abs(at[0] - lx), abs(at[1] - ly)) > LANDMARK_SLACK:
+            raise ValueError(LAYOUT_CHANGED)
+    if grid_check:
+        # 2026-11-29: the game view shrank in a window of the same size (64 ->
+        # 58.7 px tiles); every tile click (rope, ladder) landed a tile off.
+        found = autofind.find_game_grid(rgb[..., ::-1])
+        saved = profile.get_region("game_grid").to_tuple
+        off = None if found is None else max(abs(a - b) for a, b in zip(found, saved, strict=True))
+        if off is not None and off > GRID_SLACK:
+            log(f"game view moved: {saved} -> {found}")
             raise ValueError(LAYOUT_CHANGED)
 
 
@@ -358,6 +372,7 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
 
 
 LAYOUT_EVERY = 5.0  # s between layout checks while the bot runs
+GRID_EVERY = 6  # layout checks between game view checks (a look takes ~0.1 s)
 RAISE_WAIT = 0.5  # s for the window manager to draw the client on top
 
 
@@ -374,14 +389,15 @@ def watch_layout(
     and it resumes when the layout fits again. Checks every ``LAYOUT_EVERY`` s.
     Window focus is not checked: the bot keeps running in the background.
     """
-    ok, next_at = True, clock() + LAYOUT_EVERY
+    ok, next_at, checks = True, clock() + LAYOUT_EVERY, 0
 
     def check() -> bool:
-        nonlocal ok, next_at
+        nonlocal ok, next_at, checks
         if clock() >= next_at:
             next_at = clock() + LAYOUT_EVERY
+            checks += 1
             try:
-                check_layout(profile, frame, lambda _: None)
+                check_layout(profile, frame, lambda _: None, grid=checks % GRID_EVERY == 0)
                 fits = True
             except ValueError:
                 fits = False

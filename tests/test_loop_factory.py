@@ -82,6 +82,7 @@ def _no_owner_anchors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     import moonlight.calibration.autofind as autofind
 
     monkeypatch.setattr(autofind, "ANCHORS_DIR", tmp_path / "no-anchors")
+    monkeypatch.setattr(autofind, "find_game_grid", lambda shot: None)  # not the live screen's
     autofind._anchor.cache_clear()
     yield
     autofind._anchor.cache_clear()
@@ -480,3 +481,23 @@ def test_a_potion_on_the_bar_whose_count_does_not_read_still_starts() -> None:
         ),
     ):
         _real_require_side_panel(lambda: np.zeros((6, 8, 3), np.uint8), cfg)
+
+
+@pytest.mark.parametrize(("found", "fits"), [((0, 0, 10, 10), True), ((40, 0, 8, 8), False)])
+def test_a_moved_game_view_counts_as_a_changed_layout(
+    monkeypatch: pytest.MonkeyPatch, found: tuple[int, int, int, int], fits: bool
+) -> None:
+    # 2026-11-29: the game view shrank inside a same-size window; the rope
+    # was clicked a tile off.
+    import moonlight.calibration.autofind as autofind
+    from moonlight.gui.loop_factory import check_layout
+
+    monkeypatch.setattr(autofind, "find_game_grid", lambda shot: found)
+    p = CalibrationProfile()
+    p.set_region("game_grid", Region(0, 0, 10, 10))
+    frame = np.zeros((6, 8, 3), np.uint8)
+    if fits:
+        check_layout(p, lambda: frame, lambda _: None)
+    else:
+        with pytest.raises(ValueError):
+            check_layout(p, lambda: frame, lambda _: None)
