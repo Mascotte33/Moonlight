@@ -1080,6 +1080,18 @@ class CavebotTab(Tab):
             self.lbl_msg.configure(text="The bot runs another route; stop it to start this one")
         return "break"
 
+    def start_waypoint(self) -> int:
+        """Where the Cavebot switch starts (0-based): the picked row, else the
+        pointer (where the cavebot stopped), else the first waypoint.
+
+        2026-12-01: with no row picked it began at waypoint 1 mid-cave, which
+        turned targeting off and ran go_to_city.
+        """
+        if self._selected is not None:
+            return self._selected
+        saved = saved_waypoint(self._name) if self._name else None
+        return saved if saved is not None and 0 <= saved < len(self._waypoints) else 0
+
     # doc: docs/prs/map.md#map-sync
     @property
     def route_waypoints(self) -> list[Waypoint]:
@@ -1279,7 +1291,7 @@ class CavebotTab(Tab):
         path = picked_config()
         values = {field: read() for field, read in self._readers.items()}
         # doc: docs/prs/GUI_visual_changes.md#start-from-selected
-        values[START.field] = 1 if self._selected is None else self._selected + 1
+        values[START.field] = self.start_waypoint() + 1
         cfg = apply_cavebot(load_real_config(path), values)
         cfg.save(path)
         return cfg

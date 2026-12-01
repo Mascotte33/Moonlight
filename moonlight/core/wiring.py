@@ -824,8 +824,7 @@ def build_modules(
                 potion_counts=None if screen_grab is None else PotionCounter(screen_grab).counts,
             )
             if prev is None or prev.cavebot is None:
-                m.cavebot.start()
-                m.cavebot.route.current = cb.start_index
+                m.cavebot.start_at(cb.start_index)
             else:
                 # an account switch's new character starts the new route at point 0
                 m.cavebot.start(nearest=not m.scripts.from_start)

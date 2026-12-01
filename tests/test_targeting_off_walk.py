@@ -94,3 +94,14 @@ def test_a_start_with_no_position_yet_resumes_on_the_first_one() -> None:
     sim.pos = Position(130, 100, 7)
     sim.step()
     assert sim.route.current >= 3 and not scripts.targeting_turned_off
+
+
+def test_the_cavebot_switch_starts_at_its_waypoint_with_targeting_as_left() -> None:
+    """2026-12-01: switching on began at waypoint 1 mid-cave and ran targeting_off."""
+    off = Waypoint(0, 0, 0, "script", "targeting_off")
+    on = Waypoint(0, 0, 0, "script", "targeting_on")
+    scripts = ScriptRunner()
+    sim = Sim([off, walk(110, 100), on, walk(130, 100)], Position(130, 100, 7), scripts=scripts)
+    scripts.targeting_turned_off = True
+    sim.bot.start_at(3)
+    assert sim.route.current == 3 and not scripts.targeting_turned_off

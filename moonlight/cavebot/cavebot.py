@@ -632,6 +632,13 @@ class Cavebot:
         if not self._resume_pending:
             self._replay_targeting_switch()
 
+    def start_at(self, index: int) -> None:
+        """Begin the route at waypoint *index* (0-based), targeting set as the
+        route left it before there (the Cavebot switch turned on)."""
+        self.start()
+        self.route.current = index
+        self._replay_targeting_switch()
+
     # doc: docs/prs/near-targeting.md#targeting-script
     def _replay_targeting_switch(self) -> None:
         """Resumed mid-route: set targeting as the last ``targeting_off`` /
