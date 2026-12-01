@@ -236,6 +236,11 @@ _STAND_DROP_TILES = 1
 UNREACHABLE_LOOP_TIMES = 3
 #: ... within this many seconds halts the route with an alarm: the skip only loops.
 UNREACHABLE_LOOP_SECONDS = 300.0
+#: A resync to the same waypoint this many times ...
+RESYNC_LOOP_TIMES = 3
+#: ... within this many seconds halts the route: its floor change does not work
+#: (a stairs on a rope spot, StonerefinerCave 2026-12-01: hundreds of resyncs a second).
+RESYNC_LOOP_SECONDS = 20.0
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -531,6 +536,7 @@ class Cavebot:
         self._clock = clock if clock is not None else time.monotonic
         #: Waypoint index -> when it was skipped as unreachable (loop guard).
         self._unreachable_skips: dict[int, list[float]] = {}
+        self._resyncs: dict[int, list[float]] = {}
         self._callback = on_waypoint_reached
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
@@ -1168,6 +1174,7 @@ class Cavebot:
         self._talk = None
         self._blocked_wait = False
         self._boat = None
+        self._resyncs.clear()
 
     def _halt(self, alarm: str) -> None:
         logger.warning("cavebot: [stuck: %s] route %r stopped", alarm, self.route.name)
@@ -1906,6 +1913,20 @@ class Cavebot:
             self.alarm = "lost"
 
     def _resync_to(self, index: int, z: int) -> None:
+        now = self._clock()
+        times = [t for t in self._resyncs.get(index, []) if now - t < RESYNC_LOOP_SECONDS]
+        times.append(now)
+        self._resyncs[index] = times
+        if len(times) >= RESYNC_LOOP_TIMES:
+            wp = self.route.waypoints[index]
+            logger.warning(
+                "cavebot: [stuck: floor-change] %s at %d,%d,%d did not change the floor "
+                "(%d times in %g s): is it a ladder, rope or step?",
+                wp.action, wp.x, wp.y, wp.z, len(times), RESYNC_LOOP_SECONDS,
+            )  # fmt: skip
+            self._resyncs.pop(index, None)
+            self._halt("floor_change")
+            return
         logger.info("cavebot: floor changed to %d, resync to waypoint %d", z, index)
         self.route.current = index
         self._expected_z = None
