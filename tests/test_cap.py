@@ -127,3 +127,21 @@ def test_sixes_seen_on_2026_11_27_read() -> None:
         "..###./.####./##..../#####./##.###/##..##/#####./.####.",
     ):
         assert read_number(draw(six)) == 6
+
+
+def test_a_nine_with_a_cut_corner_reads() -> None:
+    """2026-12-01, cap 97: the Linux client's 9 was new, the bot would not start."""
+    glyphs = (
+        ".###./#####/##.##/##.##/#####/...##/..###/####.",
+        "#####/#####/...##/..##./..##./.###./.##../###..",
+    )
+    pixels = np.zeros((8, 12, 3), np.uint8)
+    x = 0
+    for glyph in glyphs:
+        rows = glyph.split("/")
+        for dy, row in enumerate(rows):
+            for dx, ch in enumerate(row):
+                if ch == "#":
+                    pixels[dy, x + dx] = 255
+        x += len(rows[0]) + 1
+    assert read_number(pixels) == 97
