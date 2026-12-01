@@ -127,3 +127,12 @@ def test_a_five_wide_two_reads() -> None:
                     pic[23 + dy, x + dx] = 223  # a row up
         x += len(rows[0]) + 1
     assert read_count(pic) == 261
+
+
+def test_a_new_shape_one_pixel_closer_to_one_digit_still_reads() -> None:
+    """2026-12-01, 252 mana potions: a 5 with the margin of one pixel to the 3."""
+    from moonlight.perception.potions import _bitmap, _nearest
+
+    five = _bitmap("####/##../####/...#/...#/###.")
+    assert _nearest(five)[0] is None  # the strict first try
+    assert _nearest(five, share=0.2, margin=1)[0] == "5"

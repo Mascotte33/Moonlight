@@ -85,6 +85,8 @@ DIGITS = {
 NEAREST_SHARE = 0.3
 #: ...and the next closest other digit must be this many pixels further.
 NEAREST_MARGIN = 2
+#: The second try for a glyph the first could not place: closer to a shape...
+SECOND_SHARE = 0.2
 #: Glyphs with fewer lit pixels are specks of the potion picture, not digits.
 MIN_GLYPH_PIXELS = 4
 
@@ -111,7 +113,9 @@ def _distance(a: np.ndarray, b: np.ndarray) -> int:
 _SHAPES = [(_bitmap(g), d) for g, d in DIGITS.items() if g.count("/") == 5 and d.isdigit()]
 
 
-def _nearest(glyph: np.ndarray) -> tuple[str | None, int]:
+def _nearest(
+    glyph: np.ndarray, share: float = NEAREST_SHARE, margin: int = NEAREST_MARGIN
+) -> tuple[str | None, int]:
     """The digit of the closest known shape and how far it is (None: too far or unsure)."""
     best: dict[str, int] = {}
     for shape, digit in _SHAPES:
@@ -122,7 +126,7 @@ def _nearest(glyph: np.ndarray) -> tuple[str | None, int]:
     ranked = sorted(best.items(), key=lambda kv: kv[1])
     digit, dist = ranked[0]
     runner_up = ranked[1][1] if len(ranked) > 1 else 1 << 30
-    if dist > NEAREST_SHARE * glyph.sum() or runner_up - dist < NEAREST_MARGIN:
+    if dist > share * glyph.sum() or runner_up - dist < margin:
         return None, dist
     return digit, dist
 
@@ -171,6 +175,10 @@ def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
             text += DIGITS[glyph]
             continue
         digit, dist = _nearest(part)
+        if digit is None:
+            # A new shape one pixel closer to one digit than to the next: better
+            # than an unknown count, which never triggers a refill (2026-12-01).
+            digit, dist = _nearest(part, share=SECOND_SHARE, margin=1)
         if digit is None:
             return None, 0, glyph
         text += digit
