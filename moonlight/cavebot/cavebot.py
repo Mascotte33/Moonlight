@@ -211,6 +211,12 @@ def _load_progress() -> dict[str, object]:
     return data if isinstance(data, dict) else {}
 
 
+def saved_waypoint(route: str) -> int | None:
+    """The last waypoint the cavebot reached on *route* (0-based), kept across restarts."""
+    index = _load_progress().get(route)
+    return index if isinstance(index, int) else None
+
+
 def _save_progress(route: str, index: int) -> None:
     data = _load_progress()
     if data.get(route) == index:

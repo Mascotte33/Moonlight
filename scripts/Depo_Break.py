@@ -3,13 +3,24 @@
 Add a 'script' waypoint with label 'Depo_Break' (in the depot, say).
 Healing, targeting and looting go on; only walking waits. bot.log shows
 ``script Depo_Break started`` / ``ended``.
+
+Skip one break (the one running, else the next): ``tools/skip_depo_break.sh``,
+which creates ``scripts/skip_depo_break``; the break ends and removes it.
 """
 
 import random
+import time
 from collections.abc import Iterator
 
-from moonlight.scripts.scripts import Bot
+from moonlight.scripts.scripts import DEFAULT_SCRIPTS_DIR, Bot
+
+SKIP = DEFAULT_SCRIPTS_DIR / "skip_depo_break"
 
 
 def run(bot: Bot) -> Iterator[object]:
-    yield random.uniform(5 * 60, 14 * 60)
+    end = time.monotonic() + random.uniform(5 * 60, 14 * 60)
+    while time.monotonic() < end:
+        if SKIP.exists():
+            SKIP.unlink(missing_ok=True)
+            return
+        yield 1.0

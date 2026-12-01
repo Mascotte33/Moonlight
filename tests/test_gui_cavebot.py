@@ -10,6 +10,7 @@ import pytest
 
 from moonlight.cavebot.route import RouteFileLoader, Waypoint
 from moonlight.cavebot.tab import (
+    POINTER,
     apply_cavebot,
     delete_waypoint,
     drop_route,
@@ -18,6 +19,7 @@ from moonlight.cavebot.tab import (
     picked_waypoint,
     refill_now,
     route_names,
+    skip_depo_break,
     waypoint_line,
     waypoint_table,
 )
@@ -69,9 +71,9 @@ def test_table_rows_come_from_the_file(tmp_path: Path) -> None:
 def test_current_waypoint_is_marked(tmp_path: Path) -> None:
     route = RouteFileLoader.load(_routes(tmp_path) / "rotworms.json")
     lines = waypoint_table(route, current=1).splitlines()
-    assert lines[2].startswith(">")
-    assert not lines[1].startswith(">")
-    assert ">" not in waypoint_table(route)
+    assert lines[2].startswith(POINTER)
+    assert not lines[1].startswith(POINTER)
+    assert POINTER not in waypoint_table(route)
 
 
 def test_waypoint_line() -> None:
@@ -197,3 +199,24 @@ def test_delete_waypoint_selects_the_row_below_then_above_then_none() -> None:
     assert delete_waypoint(wps, 1) == 1 and wps == [a, c]  # c moved up into row 1
     assert delete_waypoint(wps, 1) == 0 and wps == [a]  # the last row: the one above
     assert delete_waypoint(wps, 0) is None and wps == []
+
+
+def test_skip_depo_break_leaves_the_flag_the_break_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import moonlight.cavebot.tab as tab
+
+    monkeypatch.setattr(tab, "DEFAULT_SCRIPTS_DIR", tmp_path)
+    assert "skipped" in skip_depo_break()
+    assert (tmp_path / "skip_depo_break").exists()
+
+
+def test_the_saved_waypoint_is_the_pointer_while_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import moonlight.cavebot.cavebot as cavebot
+
+    monkeypatch.setattr(cavebot, "ROUTE_PROGRESS_FILE", tmp_path / "progress.json")
+    assert cavebot.saved_waypoint("r") is None
+    cavebot._save_progress("r", 4)
+    assert cavebot.saved_waypoint("r") == 4
