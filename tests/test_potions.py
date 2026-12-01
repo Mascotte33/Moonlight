@@ -112,3 +112,18 @@ def test_without_its_own_shape_no_digit_reads_as_another() -> None:
             assert potions._nearest(shape)[0] in (digit, None)  # right, or unsure
     finally:
         potions._SHAPES = shapes
+
+
+def test_a_five_wide_two_reads() -> None:
+    """2026-12-01, 261 mana potions: the bot logged 'MP pots ?' and never refilled."""
+    pic = np.random.default_rng(3).integers(0, 120, (31, 35, 3), dtype=np.uint8)
+    x = 4
+    for glyph in (".###./...#./...#./..##./.##../#####", ".###/##../####/#..#/#..#/.###",
+                  "###./.##./.##./.##./.##./####"):  # fmt: skip
+        rows = glyph.split("/")
+        for dy, row in enumerate(rows):
+            for dx, ch in enumerate(row):
+                if ch == "#":
+                    pic[23 + dy, x + dx] = 223  # a row up
+        x += len(rows[0]) + 1
+    assert read_count(pic) == 261
