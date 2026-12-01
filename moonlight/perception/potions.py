@@ -44,6 +44,9 @@ COUNT_ROWS = slice(24, 30)
 #: Action bar count digits: pixels with an RGB sum of 400 or more, row by row.
 #: The game's count text is white with coloured edges, the potions are darker.
 DIGITS = {
+    # Linux client 2026-12-01, 261 mana potions: a 5 wide 2, and the same a row lower
+    ".###./...#./...#./..##./.##../#####": "2",
+    "...#./...#./..##./.##../#####/.....": "2",
     "###./..##/...#/..#./.#../####": "2",  # Linux client, 21 health potions 2026-11-21
     "###./.##./.##./.##./.##./####": "1",  # Linux client, 21 health potions
     ".##./.##./.##./.##./####/....": "1",  # Linux client (a row higher)
