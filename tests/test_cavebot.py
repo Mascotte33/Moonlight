@@ -2388,3 +2388,26 @@ def test_a_fall_onto_the_ladder_up_uses_it_from_the_tile(tmp_path: Path) -> None
         sim.step()
     assert sim.bot.alarm is None
     assert sim.bot._expected_z == 7  # the ladder is being used
+
+
+# doc: docs/prs/client-hotkeys.md#resume-on-the-other-floor
+def test_a_stairs_that_does_not_change_the_floor_stops_the_route_instead_of_looping(
+    tmp_path: Path,
+) -> None:
+    """StonerefinerCave 2026-12-01: a hole's rope spot was a 'stairs': the bot stood on
+    it, reached it, resynced to it, reached it again, hundreds of times a second."""
+    (tmp_path / "cost").mkdir()
+    for z in (6, 7):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), np.full((256, 256, 3), 80, np.uint8))
+    costs = CostMap(tmp_path / "cost")
+    route = [walk(5, 4, 6), Waypoint(5, 8, 6, "stairs"), walk(5, 12, 7)]
+    sim = Sim(route, Position(5, 8, 6), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.route.current = 1
+    for _ in range(40):
+        sim.step(0.1)
+    assert sim.bot.alarm == "floor_change"
+    assert not sim.bot._active
