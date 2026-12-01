@@ -1939,7 +1939,7 @@ class Cavebot:
         )
         exits: list[tuple[int, int]] = []
         unsure: list[tuple[int, int]] = []
-        for x, y in near[1:]:  # [0] is the player's own tile
+        for i, (x, y) in enumerate(near):
             dead = any(
                 dz == pos.z and max(abs(dx - x), abs(dy - y)) <= 1
                 for dx, dy, dz in self._dead_exits
@@ -1948,8 +1948,8 @@ class Cavebot:
                 continue
             ways = self._floor_ways(x, y, pos.z) if toward else set()
             if toward in ways:
-                exits.append((x, y))
-            elif not ways:
+                exits.append((x, y))  # [0] is the player's own tile: a fall onto the ladder
+            elif not ways and i:  # (YalaharElves 32753,31287,8, 2026-12-01 18:20: lost)
                 unsure.append((x, y))
             else:
                 pass  # leads only away from the route's floor

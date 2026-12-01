@@ -2363,3 +2363,28 @@ def test_resumed_on_the_floor_above_the_route_goes_back_to_the_step_down(tmp_pat
     sim.step()
     sim.step()
     assert sim.route.current == 1  # the step down, then 2 and 3 as usual
+
+
+# doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
+def test_a_fall_onto_the_ladder_up_uses_it_from_the_tile(tmp_path: Path) -> None:
+    """YalaharElves 2026-12-01 18:20: the fall landed on the ladder tile 32753,31287,8
+    and the bot waited as 'lost': its own tile was never looked at."""
+    (tmp_path / "cost").mkdir()
+    for z in (7, 8):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100
+        colour = np.full((256, 256, 3), 80, np.uint8)
+        colour[2, 5] = (0, 255, 255)  # the ladder on 8, the hole over it on 7
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), colour)
+    costs = CostMap(tmp_path / "cost")
+    route = [walk(5, 20, 7), walk(100, 100, 7)]
+    sim = Sim(route, Position(5, 20, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    sim.route.current = 1
+    sim.pos = Position(5, 2, 8)  # landed on the ladder
+    for _ in range(8):
+        sim.step()
+    assert sim.bot.alarm is None
+    assert sim.bot._expected_z == 7  # the ladder is being used
