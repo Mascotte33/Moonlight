@@ -2340,3 +2340,26 @@ def test_a_far_waypoint_on_the_new_floor_is_not_resynced_to(tmp_path: Path) -> N
     sim.pos = Position(5, 4, 7)
     sim.step()
     assert sim.route.current != 2 and sim.bot.alarm == "lost"
+
+
+# doc: docs/prs/client-hotkeys.md#resume-on-the-other-floor
+def test_resumed_on_the_floor_above_the_route_goes_back_to_the_step_down(tmp_path: Path) -> None:
+    """VenoreTaintedCaves4 2026-11-30 16:13: resumed at the depot waypoint with the
+    character on the harbour above; the route skipped on instead of taking the ramp."""
+    (tmp_path / "cost").mkdir()
+    for z in (6, 7):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), np.full((256, 256, 3), 80, np.uint8))
+    costs = CostMap(tmp_path / "cost")
+    route = [
+        walk(5, 4, 6), Waypoint(5, 8, 6, "step", "s"), walk(5, 12, 7), walk(5, 16, 7),
+        walk(5, 20, 6),
+    ]  # fmt: skip
+    sim = Sim(route, Position(5, 6, 6), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.route.current = 3  # the depot waypoint, on floor 7
+    sim.step()
+    sim.step()
+    assert sim.route.current == 1  # the step down, then 2 and 3 as usual

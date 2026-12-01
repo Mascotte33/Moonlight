@@ -269,6 +269,8 @@ _REACH = {
 }  # fmt: skip
 #: A waypoint farther than this on a new floor is not resynced to (path finder window).
 _RESYNC_SQM = 30
+#: Waypoints looked back through for the floor change that leads to the route's floor.
+_RESYNC_BACK = 15
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
 _ROPE_SETTLE = 0.2
@@ -1837,6 +1839,26 @@ class Cavebot:
         """
         wps = self.route.waypoints
         n, z = len(wps), pos.z
+        # doc: docs/prs/client-hotkeys.md#resume-on-the-other-floor
+        # The route's waypoint is on another floor (resumed by hand at the depot
+        # while the character stood on the harbour above, VenoreTaintedCaves4
+        # 2026-11-30 16:13): go back to the floor change that leads there, not on
+        # to the next waypoint of this floor, which skips the trip.
+        route_z = wps[self.route.current].z
+        for k in range(self.route.current - 1, max(self.route.current - _RESYNC_BACK, -1), -1):
+            wp = wps[k]
+            if (
+                wp.action in _FLOOR_CHANGE_ACTIONS
+                and has_tile(wp)
+                and wp.z == z
+                and k + 1 < n
+                and has_tile(wps[k + 1])
+                and wps[k + 1].z == route_z
+                and max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= _RESYNC_SQM
+                and self._map_reaches(pos, wp)
+            ):
+                self._resync_to(k, z)
+                return
         # Nearby only: after a fall in Yalahar the Ab'Dendriel floor-8 ladder
         # counted as on the floor and the bot went on down (bot.log 2026-11-29 23:42).
         on_floor = [
