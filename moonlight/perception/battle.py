@@ -57,7 +57,7 @@ import hashlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
@@ -65,7 +65,7 @@ import numpy as np
 from moonlight.core.state import Monster
 
 if TYPE_CHECKING:
-    from moonlight.targeting.seen_monsters import SeenMonsters
+    pass
 
 __all__ = [
     "Rect",
@@ -150,6 +150,12 @@ DEFAULT_HIGHLIGHT_TOLERANCE = 30
 DEFAULT_MIN_TEXT_PIXELS = 3
 
 
+class NameReader(Protocol):
+    """Turns a row's name crop into a name ("" when unknown)."""
+
+    def name_for(self, name_hash: str, name_crop: np.ndarray, clue_crop: np.ndarray) -> str: ...
+
+
 @dataclass(frozen=True)
 class BattleEntry:
     """One creature row of the battle list.
@@ -228,7 +234,7 @@ class BattleReader:
         text_threshold: int = TEXT_THRESHOLD,
         highlight_tolerance: int = DEFAULT_HIGHLIGHT_TOLERANCE,
         min_text_pixels: int = DEFAULT_MIN_TEXT_PIXELS,
-        seen_monsters: SeenMonsters | None = None,
+        seen_monsters: NameReader | None = None,
     ) -> None:
         """Create a reader.
 

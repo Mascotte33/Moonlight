@@ -282,7 +282,9 @@ def make_perceive(
 
     vitals = VitalsReader(profile)
     creatures = CreatureTracker()
-    battle = BattleReader(profile, seen_monsters=seen_monsters)
+    from moonlight.perception.monster_names import MonsterNames
+
+    battle = BattleReader(profile, seen_monsters=MonsterNames())
     # doc: docs/prs/player-list.md#players-window
     players_window = PlayerListFollower()
     player_list = BattleReader(profile)

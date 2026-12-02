@@ -581,7 +581,7 @@ def test_names_come_from_the_seen_monsters_store() -> None:
 
     frame, region = make_frame([{"text": True}])
     store = Store()
-    entries = BattleReader(seen_monsters=store).read_battle_list(frame, region)  # type: ignore[arg-type]
+    entries = BattleReader(seen_monsters=store).read_battle_list(frame, region)
     assert [e.name for e in entries] == ["wolf"]
     assert [call[0] for call in store.calls] == [entries[0].name_hash] != [""]
     # The clue holds the creature icon left of the name, so it is wider.
