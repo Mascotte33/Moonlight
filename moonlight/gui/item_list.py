@@ -19,7 +19,7 @@ from PIL import Image
 from moonlight.gui import theme
 from moonlight.gui.tab_base import Label, Row
 
-__all__ = ["ItemList", "picture_frames"]
+__all__ = ["LIST_HEIGHT", "ItemList", "picture_frames"]
 
 #: Milliseconds each look of a many-look row stays on screen.
 FRAME_MS = 400
@@ -27,6 +27,8 @@ FRAME_MS = 400
 SHOWN_MATCHES = 8
 #: Pixels of a row's picture.
 PICTURE = 32
+#: Height of the saved list's window; longer lists scroll (owner 2026-12-02).
+LIST_HEIGHT = 260
 
 
 def picture_frames(paths: list[Path], size: int = PICTURE) -> list[ctk.CTkImage]:
@@ -69,10 +71,13 @@ class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         )  # fmt: skip
         self._entry.pack(fill="x")
         self._entry.bind("<KeyRelease>", lambda _e: self._show_matches())
-        self._matches = Row(self)
-        self._matches.pack(fill="x")
-        self._rows = Row(self)
-        self._rows.pack(fill="x", pady=(theme.UNIT, 0))
+        self._matches = Row(self)  # packed only while it holds matches
+        self.list_box = Row(self)
+        self.list_box.pack(fill="x", pady=(theme.UNIT, 0))
+        self._rows = ctk.CTkScrollableFrame(
+            self.list_box, height=LIST_HEIGHT, fg_color="transparent"
+        )
+        self._rows.pack(fill="x")
         self.refresh()
         self.after(FRAME_MS, self._animate)
 
@@ -87,7 +92,13 @@ class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         for child in self._matches.winfo_children():
             child.destroy()
         on_list = set(self._load())
-        for name in self._search(self._entry.get())[:SHOWN_MATCHES]:
+        found = self._search(self._entry.get())[:SHOWN_MATCHES]
+        # An emptied frame keeps its old height: the gap under the search box.
+        if found:
+            self._matches.pack(fill="x", before=self.list_box)
+        else:
+            self._matches.pack_forget()
+        for name in found:
             frames = picture_frames(self._pictures(name)[:1])
             ctk.CTkButton(
                 self._matches,

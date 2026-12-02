@@ -21,7 +21,7 @@ import customtkinter as ctk
 
 from moonlight.core.config import BotConfig, ConfigError
 from moonlight.gui import theme
-from moonlight.gui.item_list import ItemList, picture_frames
+from moonlight.gui.item_list import LIST_HEIGHT, ItemList, picture_frames
 from moonlight.gui.loop_factory import load_real_config, picked_config
 from moonlight.gui.tab_base import (
     HotkeyBox,
@@ -469,8 +469,10 @@ class TargetingTab(Tab):
             search=search_monsters, pictures=monster_pictures, tag=_boss_tag,
         )  # fmt: skip
         self._attack_search.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        self._attack_search._rows.pack_forget()  # the grid below shows the rows
-        self._monsters_frame = Row(attack_box)
+        self._attack_search.list_box.pack_forget()  # the grid below shows the rows
+        self._monsters_frame = ctk.CTkScrollableFrame(
+            attack_box, height=LIST_HEIGHT, fg_color="transparent"
+        )
         self._monsters_frame.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         _header(
             self._monsters_frame,
