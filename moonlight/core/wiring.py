@@ -797,7 +797,7 @@ def build_modules(
             from moonlight.calibration.calibrate import data_dir
             from moonlight.cavebot.cavebot import Cavebot
             from moonlight.cavebot.pathing import CostMap
-            from moonlight.cavebot.town import BACKPACK_FILE
+            from moonlight.looting.drop_items import DROP_ITEMS_DIR, deposit_pictures
             from moonlight.perception.potions import PotionCounter
 
             cb = config.cavebot
@@ -820,7 +820,7 @@ def build_modules(
                 clock=clock,
                 scripts=m.scripts,
                 supplies_low=supplies_low(config.refill, screen_grab),
-                backpack=data_dir() / BACKPACK_FILE,
+                deposit_pictures=functools.partial(deposit_pictures, data_dir() / DROP_ITEMS_DIR),
                 potion_counts=None if screen_grab is None else PotionCounter(screen_grab).counts,
             )
             if prev is None or prev.cavebot is None:
@@ -843,7 +843,7 @@ def build_modules(
             # doc: docs/prs/drop-items.md#drop-items
             if config.looting.drop_items and screen_grab is not None:
                 from moonlight.calibration.calibrate import data_dir
-                from moonlight.looting.drop_items import DROP_ITEMS_DIR, DropItems
+                from moonlight.looting.drop_items import DROP_ITEMS_DIR, DropItems, drop_pictures
 
                 if not clicker.absolute:
                     raise ValueError("drop items needs the absolute clicker (it drags)")
@@ -852,7 +852,7 @@ def build_modules(
                     clicker.to_wire,
                     screen_grab,
                     profile.get_region("game_grid").to_tuple,
-                    data_dir() / DROP_ITEMS_DIR,
+                    functools.partial(drop_pictures, data_dir() / DROP_ITEMS_DIR),
                     walkable,
                     clock=clock or time.monotonic,
                     background=True,

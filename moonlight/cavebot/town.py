@@ -19,7 +19,7 @@ import numpy as np
 from moonlight.calibration.autofind import ANCHORS_DIR, MATCH_MIN
 from moonlight.perception.pictures import for_this_os
 
-__all__ = ["BACKPACK_FILE", "STASH", "find_chat", "find_lockers", "find_picture", "pick_locker"]
+__all__ = ["STASH", "find_chat", "find_lockers", "find_picture", "pick_locker"]
 
 #: Tile size (px) the locker picture was cut at.
 _LOCKER_TILE = 96
@@ -29,8 +29,6 @@ _LOCKER_OFFSET = 12
 STASH = ANCHORS_DIR / "depot_stash.png"
 #: The NPC trade window (its "Currency: Gold Coin" label).
 TRADE = ANCHORS_DIR / "npc_trade.png"
-#: The loot backpack picked on the Refill page, in the profiles folder.
-BACKPACK_FILE = "loot_backpack.png"
 _NEIGHBOURS = ((0, 1), (-1, 0), (1, 0), (0, -1), (-1, 1), (1, 1), (-1, -1), (1, -1))
 
 

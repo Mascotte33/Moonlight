@@ -1644,15 +1644,28 @@ def test_finddepo_one_tile_off_its_spot_is_not_done_without_a_locker(
 
 
 def _deposit_sim(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seen: dict[str, tuple[int, int]]
+    monkeypatch: pytest.MonkeyPatch,
+    seen: dict[str, tuple[int, int]],
+    items: dict[str, list[tuple[int, int]]],
 ) -> Sim:
+    """*seen*: the stash's spot; *items*: per picture, its spots right of the game
+    window, the next look taking the next one (a dragged stack is gone)."""
     import moonlight.cavebot.cavebot as cb
+    import moonlight.looting.drop_items as di
 
-    bag = tmp_path / "loot_backpack.png"
+    right = GAME[0] + GAME[2]
     monkeypatch.setattr(cb, "find_picture", lambda frame, path: seen.get(path.name))
+
+    def find_item(side: np.ndarray, path: Path) -> tuple[int, int] | None:
+        spots = items.get(path.name) or []
+        return (spots[0][0] - right, spots[0][1]) if spots else None
+
+    monkeypatch.setattr(di, "find_item", find_item)
     frame = np.zeros((10, 10, 3), np.uint8)
+    pictures = [Path(name) for name in items]
     sim = Sim([Waypoint(0, 0, 0, "deposit"), walk(110, 100)], Position(100, 99, 7),
-              frames=lambda: frame, backpack=bag, clicker=SteppedClicker())  # fmt: skip
+              frames=lambda: frame, deposit_pictures=lambda: pictures,
+              clicker=SteppedClicker())  # fmt: skip
     sim.bot.start()
     sim.bot.depot_locker = (100, 98, 7)
     sim.step()  # sees the position
@@ -1660,28 +1673,57 @@ def _deposit_sim(
     return sim
 
 
-def test_deposit_right_clicks_the_locker_then_drags_the_backpack_onto_the_stash(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_deposit_drags_each_listed_item_onto_the_stash_then_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: dict[str, tuple[int, int]] = {}
-    sim = _deposit_sim(monkeypatch, tmp_path, seen)
+    right = GAME[0] + GAME[2]
+    items = {"gold coin.png": [(right + 10, 200)], "fish.png": [(right + 50, 240)]}
+    sim = _deposit_sim(monkeypatch, seen, items)
     sim.step()
     sim.step()  # queued, then sent
     assert [side for _, side in sim.clicker.clicks] == [ClickSide.RIGHT]
-    seen.update({"depot_stash.png": (300, 400), "loot_backpack.png": (100, 200)})
-    for _ in range(6):  # finds both, then the drag's 4 sends and its start
+    seen["depot_stash.png"] = (300, 400)
+    stash = sim.clicker.to_wire((300, 400))
+    for name in ("gold coin.png", "fish.png"):
+        spot = items[name][0]
+        for _ in range(6):  # the look, the drag's 4 sends and its start
+            sim.step()
+        a = sim.clicker.to_wire(spot)
+        drag = [f"A {a[0]} {a[1]}", "H L", f"A {stash[0]} {stash[1]}", "R L"]
+        assert sim.fake.sent_lines[-4:] == drag
+        items[name].pop()  # the stack is in the stash now
         sim.step()
-    a, b = sim.clicker.to_wire((100, 200)), sim.clicker.to_wire((300, 400))
-    assert sim.fake.sent_lines == [f"A {a[0]} {a[1]}", "H L", f"A {b[0]} {b[1]}", "R L"]
-    sim.step(1.0)
+        sim.step(1.0)  # the hold after the drag
+        assert sim.route.current == 0
+    sim.step()  # nothing listed is left
     assert sim.route.current == 1 and sim.bot.alarm is None
 
 
-def test_deposit_clicks_again_and_alarms_while_the_stash_is_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_deposit_with_an_empty_list_goes_on_once_the_stash_is_open(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen = {"loot_backpack.png": (100, 200)}
-    sim = _deposit_sim(monkeypatch, tmp_path, seen)
+    sim = _deposit_sim(monkeypatch, {"depot_stash.png": (300, 400)}, {})
+    for _ in range(4):
+        sim.step()
+    assert sim.route.current == 1 and sim.fake.sent_lines == []
+
+
+def test_deposit_stops_on_an_item_that_will_not_go_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    right = GAME[0] + GAME[2]
+    sim = _deposit_sim(
+        monkeypatch, {"depot_stash.png": (300, 400)}, {"fish.png": [(right + 10, 200)]}
+    )
+    for _ in range(40):  # the full stash takes nothing: 3 tries, then on
+        sim.step(0.5)
+    assert sim.route.current == 1
+    assert sim.fake.sent_lines.count("H L") == 3
+
+
+def test_deposit_clicks_again_and_alarms_while_the_stash_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sim = _deposit_sim(monkeypatch, {}, {"fish.png": [(900, 200)]})
     run_until(sim, 4)
     assert len(sim.clicker.clicks) == 2 and sim.bot.alarm == "deposit"
     assert sim.route.current == 0 and sim.fake.sent_lines == []
@@ -2244,9 +2286,7 @@ def test_the_same_waypoint_unreachable_3_times_in_5_min_halts_the_route() -> Non
     assert sim.bot.alarm == "unreachable_loop" and not sim.bot.is_active()
 
 
-def test_deposit_drops_the_throwaway_items_first(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_deposit_drops_the_throwaway_items_first(monkeypatch: pytest.MonkeyPatch) -> None:
     # owner 2026-11-28: remove the throwaway items before depositing.
     class Drop:
         dropping_all, asked = False, 0
@@ -2256,7 +2296,7 @@ def test_deposit_drops_the_throwaway_items_first(
 
     seen: dict[str, tuple[int, int]] = {}
     drop = Drop()
-    sim = _deposit_sim(monkeypatch, tmp_path, seen)
+    sim = _deposit_sim(monkeypatch, seen, {})
     sim.bot.drop_items = drop
     for _ in range(3):
         sim.step()

@@ -97,8 +97,10 @@ wired into ``loop.py`` as ``move_provider=lambda _s: bot.is_active()`` and
   to its tile and waits there, looking again every few seconds, with alarm
   ``"depot_taken"`` after 5 min.
 * **deposit**: right-clicks the locker ``finddepo`` picked until the stash
-  and the loot backpack (*backpack*) are on screen, then drags the backpack
-  onto the stash. The locker window stays open.
+  is on screen, then drags each item of the deposit list (*deposit_pictures*)
+  from the open backpacks onto the stash, one stack at a time, until none is
+  left (owner 2026-12-02: only the listed items go in). The locker window
+  stays open.
 * **bank**: on its tile, talks to the banker (chat off, Shift+F11 for the
   NPCs tab, chat on): ``hi``, ``deposit all``, ``yes`` with a short random
   pause after each, then the chat off. A chat
@@ -251,6 +253,10 @@ _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
 #: Seconds the route holds after a hand action (a wait: its label).
+#: The most stacks one ``deposit`` drags onto the stash.
+MAX_DEPOSITS = 200
+#: A ``deposit`` stops when the same item at the same spot comes back this many times.
+DEPOSIT_SAME_SPOT_TRIES = 3
 #: The longest a ``deposit`` waits for its drop round.
 DROP_BEFORE_DEPOSIT_SECONDS = 60.0
 
@@ -438,7 +444,7 @@ class Cavebot:
         on_waypoint_reached: Callable[[int], None] | None = None,
         scripts: ScriptRunner | None = None,
         supplies_low: Callable[[], bool] | None = None,
-        backpack: Path | None = None,
+        deposit_pictures: Callable[[], list[Path]] | None = None,
         potion_counts: Callable[[], dict[str, int | None]] | None = None,
     ) -> None:
         """Create the runner.
@@ -480,7 +486,7 @@ class Cavebot:
             scripts: Starts the user scripts of ``script`` waypoints.
             supplies_low: True when free cap or potions are under their
                 Refill settings; a ``check`` then jumps too.
-            backpack: The loot backpack picture a ``deposit`` drags onto the stash.
+            deposit_pictures: The pictures of the items a ``deposit`` puts in the stash.
             potion_counts: The action-bar health / mana totals a ``trade`` checks.
 
         Raises:
@@ -558,9 +564,14 @@ class Cavebot:
         #: Drops the throwaway items before a ``deposit`` (the loop wires it).
         self.drop_items: DropAll | None = None
         self._drop_asked_at: float | None = None  # this deposit's drop round
-        self._backpack = backpack
-        #: ``deposit``: (backpack, stash) frame pixels once both are on screen.
+        self._deposit_pictures = deposit_pictures
+        #: ``deposit``: the stash's frame pixel once it is on screen.
+        self._stash: tuple[int, int] | None = None
+        #: ``deposit``: (item, stash) frame pixels of the drag under way.
         self._deposit_drag: tuple[tuple[int, int], tuple[int, int]] | None = None
+        #: ``deposit``: drags done, and the last item spot with how often it came back.
+        self._deposits = 0
+        self._deposit_again: tuple[tuple[int, int] | None, int] = (None, 0)
         self._locker_clicked = float("-inf")
         #: The NPC talk under way (talk_steps), when it started, and no step before.
         self._talk: list[TalkStep] | None = None
@@ -684,6 +695,7 @@ class Cavebot:
         self._clicker.cancel()  # the pending click targeted the old route
         self._depot_stand, self._depot_wait_since = None, None
         self._deposit_drag, self._locker_clicked = None, float("-inf")
+        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0)
         self._trade_at = self._trade_wait_until = None
         self._rebought_rows = set()
         self._walked, self._floor_exit, self._left_by = (0, set()), None, None
@@ -1356,8 +1368,11 @@ class Cavebot:
                 return
             if self._clicker.busy:
                 self._clicker.step()  # the right-click on the locker
-            else:
+            elif self._stash is None:
                 self._open_locker(now)
+            elif not self._next_deposit():
+                self._sends_done, self._hand_done_at = 0, None
+                self._advance()
             return
         if wp.action in ("bank", "trade"):
             self._talk_step(wp, now)
@@ -1380,6 +1395,10 @@ class Cavebot:
         hold = float(wp.label) if wp.action == "wait" else _HAND_HOLD[wp.action]
         if now - self._hand_done_at >= hold:
             self._sends_done, self._hand_done_at = 0, None
+            if wp.action == "deposit":  # the next listed item, or done when none is left
+                self._deposit_drag = None
+                self._deposits += 1
+                return
             script_index = self.route.current
             if wp.action == "step":  # a step may lead down a hole or stairs
                 self._floor_changed_at, self._floor_change_wp = now, wp
@@ -1656,6 +1675,7 @@ class Cavebot:
         self.route.current += 1
         self._depot_stand, self._depot_wait_since = None, None
         self._deposit_drag, self._locker_clicked = None, float("-inf")
+        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0)
         self._talk, self._sends_done = None, 0
         self._trade_at = self._trade_wait_until = None
         self._rebought_rows = set()
@@ -1775,25 +1795,50 @@ class Cavebot:
         """``deposit``: right-click the picked locker until the stash and the
         loot backpack are on screen; still missing 3 s later, alarm ``"deposit"``."""
         frame = self._screen()
-        bag_file = self._backpack
         stash = None if frame is None else find_picture(frame, STASH)
-        bag = None if frame is None or bag_file is None else find_picture(frame, bag_file)
-        if stash is not None and bag is not None:
+        if stash is not None:
             if self.alarm == "deposit":
                 self.alarm = None
-            self._deposit_drag = (bag, stash)
+            self._stash = stash
             return
         if now - self._locker_clicked < _DEPOT_RELOOK or now - self._moved_at < _VIEW_SETTLE:
             return  # mid-step the click lands a tile off
         if self._locker_clicked > float("-inf") and self.alarm != "deposit":
-            found = (("stash", stash), ("backpack", bag))
-            missing = " and ".join(name for name, at in found if at is None)
-            logger.warning("cavebot: deposit: no %s on screen, still trying", missing)
+            logger.warning("cavebot: deposit: no stash on screen, still trying")
             self.alarm = "deposit"
         self._locker_clicked = now
         locker, pos = self.depot_locker, self._last_pos
         if locker is not None and pos is not None and locker[2] == pos.z:
             self._clicker.request(self._tile_pixel(locker[:2], pos), side=ClickSide.RIGHT)
+
+    def _next_deposit(self) -> bool:
+        """``deposit``: start the drag of the next listed item seen right of the
+        game window onto the stash. False when the deposit is done: no item
+        left, the same item would not go in (a full stash), or MAX_DEPOSITS."""
+        from moonlight.looting.drop_items import find_item
+
+        pictures = self._deposit_pictures() if self._deposit_pictures is not None else []
+        frame = self._screen() if pictures else None
+        if frame is None or self._stash is None or self._deposits >= MAX_DEPOSITS:
+            logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
+            return False
+        right = self._game_region[0] + self._game_region[2]
+        side = np.ascontiguousarray(frame[:, right:])
+        for path in pictures:
+            at = find_item(side, path)
+            if at is None:
+                continue
+            spot = (at[0] + right, at[1])
+            last, times = self._deposit_again
+            times = times + 1 if spot == last else 1
+            if times > DEPOSIT_SAME_SPOT_TRIES:
+                logger.warning("cavebot: deposit: %s stays in the backpack: stopped", path.stem)
+                return False
+            self._deposit_again = (spot, times)
+            self._deposit_drag = (spot, self._stash)
+            return True
+        logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
+        return False
 
     # doc: docs/prs/floor-rules.md#confirmed
     def _confirm_floor_change(self, pos: Position) -> None:
