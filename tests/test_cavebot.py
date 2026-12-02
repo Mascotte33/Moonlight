@@ -2455,3 +2455,26 @@ def test_a_stairs_that_does_not_change_the_floor_stops_the_route_instead_of_loop
         sim.step(0.1)
     assert sim.bot.alarm == "floor_change"
     assert not sim.bot._active
+
+
+def test_a_floor_misread_for_a_moment_keeps_the_route_where_it_was() -> None:
+    """A one-tick floor 8 on floor 7 sent the bot up the stairs of the way back
+    to town, which stand on the same tile as the hunt's waypoint (2026-12-02)."""
+    sim = Sim(
+        [
+            Waypoint(100, 100, 7, "stairs"),  # the way back's stairs
+            walk(105, 100, 8),  # the way back, one floor up
+            walk(101, 100),  # the hunt goes on here
+            walk(110, 100),
+        ],
+        Position(100, 100, 7),
+    )
+    sim.bot.start()
+    sim.route.current = 2
+    sim.step()
+    was = sim.route.current
+    sim.pos = Position(100, 100, 8)  # misread
+    sim.step()
+    sim.pos = Position(100, 100, 7)  # right again
+    sim.step()
+    assert sim.route.current == was != 0

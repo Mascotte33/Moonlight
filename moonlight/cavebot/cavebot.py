@@ -248,6 +248,10 @@ RESYNC_LOOP_TIMES = 3
 #: ... within this many seconds halts the route: its floor change does not work
 #: (a stairs on a rope spot, StonerefinerCave 2026-12-01: hundreds of resyncs a second).
 RESYNC_LOOP_SECONDS = 20.0
+#: A floor that flips back within this many seconds was misread: the route goes
+#: on from where it was (a one-tick 11 on floor 12 sent the bot to town by the
+#: stairs of the way back, StonerefinerCave 2026-12-02 13:36).
+FLOOR_BLIP_SECONDS = 3.0
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -548,6 +552,8 @@ class Cavebot:
         #: Waypoint index -> when it was skipped as unreachable (loop guard).
         self._unreachable_skips: dict[int, list[float]] = {}
         self._resyncs: dict[int, list[float]] = {}
+        #: The last floor resync: (waypoint before it, its floor, when).
+        self._last_resync: tuple[int, int, float] | None = None
         self._callback = on_waypoint_reached
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
@@ -1902,6 +1908,14 @@ class Cavebot:
         """
         wps = self.route.waypoints
         n, z = len(wps), pos.z
+        blip, self._last_resync = self._last_resync, None
+        if blip is not None and blip[1] == z and self._clock() - blip[2] < FLOOR_BLIP_SECONDS:
+            logger.info("cavebot: floor back to %d at once, going on from waypoint %d", z, blip[0])
+            self.route.current = blip[0]
+            self._expected_z = None
+            self._last_cmd = float("-inf")
+            self._clicker.cancel()
+            return
         # doc: docs/prs/client-hotkeys.md#resume-on-the-other-floor
         # The route's waypoint is on another floor (resumed by hand at the depot
         # while the character stood on the harbour above, VenoreTaintedCaves4
@@ -1984,6 +1998,8 @@ class Cavebot:
             self._halt("floor_change")
             return
         logger.info("cavebot: floor changed to %d, resync to waypoint %d", z, index)
+        before = self.route.current
+        self._last_resync = (before, self.route.waypoints[before].z, now)
         self.route.current = index
         self._expected_z = None
         self._last_cmd = float("-inf")
