@@ -26,7 +26,8 @@ from moonlight.cavebot.pathing import next_step
 from moonlight.cavebot.route import Waypoint, has_tile
 
 __all__ = [
-    "PICTURE_MIN_SCALE", "SCALES", "MapTiles", "MapView", "bad_legs", "draw_route", "leg_path",
+    "PICTURE_MIN_SCALE", "SCALES", "MapTiles", "MapView", "bad_legs", "deleting_breaks",
+    "draw_route", "leg_path",
     "legs",
     "waypoint_at",
 ]  # fmt: skip
@@ -136,6 +137,41 @@ def bad_legs(waypoints: list[Waypoint], path: LegPath) -> list[tuple[int, int]]:
         if a.z == b.z and path((a.x, a.y, a.z), (b.x, b.y, b.z)) is None:
             bad.append((i, j))
     return bad
+
+
+#: Waypoints that take the player to another floor.
+FLOOR_CHANGE_KINDS = ("rope", "ladder", "stairs", "shovel", "step")
+
+
+def deleting_breaks(
+    waypoints: Sequence[Waypoint], indices: set[int], path: LegPath | None
+) -> str | None:
+    """Why deleting waypoints *indices* would break the route, else None.
+
+    The waypoints left must still join up: each new leg on one floor has a
+    walkable way (with a walk map), a leg to another floor starts on a
+    floor change, and every goto still finds its label (owner 2026-12-02).
+    """
+    left = [wp for i, wp in enumerate(waypoints) if i not in indices]
+    if not left:
+        return "a route needs a waypoint"
+    old = {(waypoints[i], waypoints[j]) for i, j in legs(list(waypoints))}
+    for i, j in legs(left):
+        a, b = left[i], left[j]
+        if (a, b) in old:
+            continue
+        if a.z != b.z and a.action not in FLOOR_CHANGE_KINDS:
+            return (
+                f"waypoints {i + 1} and {j + 1} would be on floors {a.z} and {b.z} "
+                "with no stairs, ladder or rope between"
+            )
+        if a.z == b.z and path is not None and path((a.x, a.y, a.z), (b.x, b.y, b.z)) is None:
+            return f"the walk map has no way from waypoint {i + 1} to {j + 1}"
+    labels = {wp.label for wp in left if wp.action == "label"}
+    for wp in left:
+        if wp.action == "goto" and wp.label not in labels:
+            return f"goto {wp.label!r} would lose its label"
+    return None
 
 
 def waypoint_at(waypoints: list[Waypoint], x: int, y: int, z: int) -> int | None:

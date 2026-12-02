@@ -119,3 +119,23 @@ def test_matching_spawns_by_part_of_the_name() -> None:
     spawns = {(1, 1, 7): ["Troll", "Swamp Troll"], (2, 2, 7): ["Rat"]}
     assert matching_spawns(spawns, " troll") == {(1, 1, 7): ["Troll", "Swamp Troll"]}
     assert matching_spawns(spawns, "") is spawns
+
+
+def test_deleting_waypoints_must_keep_the_route_joined() -> None:
+    from moonlight.cavebot.route import Waypoint
+    from moonlight.cavebot.route_map import deleting_breaks
+
+    wps = [
+        Waypoint(1, 1, 7),
+        Waypoint(5, 1, 7),
+        Waypoint(9, 1, 7, "stairs"),
+        Waypoint(9, 2, 6),
+        Waypoint(0, 0, 0, "label", "hunt"),
+        Waypoint(12, 2, 6),
+        Waypoint(0, 0, 0, "goto", "hunt"),
+    ]
+    assert deleting_breaks(wps, {1}, None) is None  # a walk in the middle
+    assert "floors" in (deleting_breaks(wps, {2}, None) or "")  # the stairs
+    assert "label" in (deleting_breaks(wps, {4}, None) or "")
+    wall = lambda a, b: None  # noqa: E731 - no way anywhere
+    assert "walk map" in (deleting_breaks(wps, {1}, wall) or "")

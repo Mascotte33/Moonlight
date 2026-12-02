@@ -118,6 +118,10 @@ class MapTab(Tab):
             bar, text="Undo", width=56, fg_color=theme.RAISED, hover_color=theme.HOVER,
             command=self._undo_edit,
         ).pack(side="left", padx=(theme.UNIT, 0))  # fmt: skip
+        ctk.CTkButton(
+            bar, text="Delete selected", width=110, fg_color=theme.RAISED,
+            hover_color=theme.HOVER, command=self._delete_selected,
+        ).pack(side="left", padx=(theme.UNIT, 0))  # fmt: skip
         self.lbl_where = Label(bar, text="", anchor="w")
         self.lbl_where.pack(side="left", padx=theme.PAD)
         self.chk_follow = ctk.CTkCheckBox(bar, text="Follow me")
@@ -135,10 +139,12 @@ class MapTab(Tab):
         self.lst_waypoints = tk.Listbox(
             body, width=30, bg=theme.PANEL, fg=theme.TEXT, selectbackground=theme.HOVER,
             highlightthickness=0, borderwidth=0, activestyle="none", exportselection=False,
+            selectmode="extended",
             font=(theme.MONO, 10),
         )  # fmt: skip
         self.lst_waypoints.pack(side="right", fill="y", padx=(theme.UNIT, 0))
         self.lst_waypoints.bind("<<ListboxSelect>>", self._list_clicked)
+        self.lst_waypoints.bind("<Delete>", lambda _e: self._delete_selected())
         self.canvas = tk.Canvas(body, bg="black", highlightthickness=0, cursor="crosshair")
         self.canvas.pack(side="left", fill="both", expand=True)
         self._image_id = self.canvas.create_image(0, 0, anchor="nw")
@@ -175,6 +181,7 @@ class MapTab(Tab):
         c.bind("<Motion>", self._hover)
         c.bind("<Leave>", lambda _e: self.lbl_tip.place_forget())
         c.bind("<Control-z>", lambda _e: self._undo_edit())
+        c.bind("<Delete>", lambda _e: self._delete_selected())
         c.bind("<MouseWheel>", lambda e: self._zoom(1 if e.delta > 0 else -1, e))
         c.bind("<Button-4>", lambda e: self._zoom(1, e))  # Linux wheel
         c.bind("<Button-5>", lambda e: self._zoom(-1, e))
@@ -226,11 +233,14 @@ class MapTab(Tab):
             lst.delete(0, "end")
             for i, wp in enumerate(waypoints):
                 lst.insert("end", tooltip(i, wp))
-        if self._list_row() != selected:
+        if self._list_row() != selected and len(self._list_rows()) <= 1:
             lst.selection_clear(0, "end")
             if selected is not None and selected < len(waypoints):
                 lst.selection_set(selected)
                 lst.see(selected)
+
+    def _list_rows(self) -> list[int]:
+        return [int(r) for r in self.lst_waypoints.curselection()]  # type: ignore[no-untyped-call]
 
     def _list_row(self) -> int | None:
         rows = self.lst_waypoints.curselection()  # type: ignore[no-untyped-call]
@@ -421,9 +431,36 @@ class MapTab(Tab):
         self._edited(before, index)
 
     def _delete(self, index: int) -> None:
-        from moonlight.cavebot.tab import delete_waypoint
+        self._delete_rows({index})
+
+    def _delete_selected(self) -> None:
+        """Delete the waypoints picked in the list (shift/ctrl click for more)."""
+        rows = set(self._list_rows())
+        if not rows and self.editor.selected_waypoint is not None:
+            rows = {self.editor.selected_waypoint}
+        if not rows:
+            self.lbl_msg.configure(text="Pick waypoints in the list first")
+            return
+        self._delete_rows(rows)
+
+    def _delete_rows(self, rows: set[int]) -> None:
+        """Delete *rows* when the route still joins up after; else say why."""
+        from moonlight.cavebot.route_map import deleting_breaks
 
         if not self._editable():
             return
+        why = deleting_breaks(self._waypoints, rows, self._path)
+        if why is not None:
+            self.lbl_msg.configure(text=f"Not deleted: {why}")
+            return
         before = list(self._waypoints)
-        self._edited(before, delete_waypoint(self._waypoints, index))
+        for i in sorted(rows, reverse=True):
+            del self._waypoints[i]
+        first = min(rows)
+        selected = min(first, len(self._waypoints) - 1) if self._waypoints else None
+        self.lst_waypoints.selection_clear(0, "end")
+        n = len(rows)
+        self.lbl_msg.configure(
+            text=f"Deleted {n} waypoint{'s' if n > 1 else ''} (Undo brings back)"
+        )
+        self._edited(before, selected)
