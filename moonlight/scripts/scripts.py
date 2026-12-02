@@ -7,7 +7,7 @@ tick back to the loop::
         if bot.hp < 50:
             yield bot.press("f3")
         yield 2                     # wait 2 seconds
-        spot = bot.find("rope.png") # a picture in scripts/, None when not seen
+        spot = bot.find("rope")     # an item by name, or a picture in scripts/; None when not seen
         if spot:
             yield bot.click(*spot)
         yield bot.say("hi")
@@ -292,15 +292,26 @@ class Bot:
 
     # doc: docs/prs/scripts.md#find-picture
     def find(self, image: str) -> tuple[int, int] | None:
-        """Centre of picture *image* (a file in ``scripts/``) on screen, or None."""
+        """Centre of *image* on screen, or None: an item name ("rope", any of its
+        looks, from the client's own pictures) or a picture file in ``scripts/``."""
         import cv2
+
+        from moonlight.looting.drop_items import find_item
+        from moonlight.looting.item_catalogue import item_pictures
 
         grab = self._runner.grab
         if grab is None:
             raise RuntimeError("bot.find needs a screen capture")
-        needle = cv2.imread(str(self._runner.scripts_dir / image), cv2.IMREAD_COLOR)
+        path = self._runner.scripts_dir / image
+        if not path.exists():
+            looks = item_pictures(image)
+            if not looks:
+                raise FileNotFoundError(f"no item named {image!r} and no file {path}")
+            rgb = np.ascontiguousarray(grab())
+            return next((spot for look in looks if (spot := find_item(rgb, look))), None)
+        needle = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if needle is None:
-            raise FileNotFoundError(self._runner.scripts_dir / image)
+            raise FileNotFoundError(path)
         frame = cv2.cvtColor(np.ascontiguousarray(grab()), cv2.COLOR_RGB2BGR)
         scores = cv2.matchTemplate(frame, needle, cv2.TM_CCOEFF_NORMED)
         _, best, _, (x, y) = cv2.minMaxLoc(scores)

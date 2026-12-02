@@ -210,6 +210,32 @@ def run(bot):
         assert inp.sent_lines == [line]
 
 
+def test_find_takes_an_item_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import cv2
+
+    import moonlight.looting.item_catalogue as catalogue
+
+    rgba = np.zeros((32, 32, 4), np.uint8)
+    rgba[6:26, 4:28, :3] = np.random.default_rng(2).integers(0, 255, (20, 24, 3))
+    rgba[6:26, 4:28, 3] = 255
+    look = tmp_path / "rope_look.png"
+    cv2.imwrite(str(look), cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA))
+    monkeypatch.setattr(
+        catalogue, "item_pictures", lambda name: [look] if name == "rope" else []
+    )
+    frame = np.full((200, 300, 3), 60, np.uint8)
+    frame[100:132, 200:232] = np.where(rgba[:, :, 3:] > 0, rgba[:, :, :3], 60)
+    src = (
+        'def run(bot):\n    spot = bot.find("rope")\n'
+        '    yield bot.press(f"{spot[0]}x{spot[1]}")\n'
+    )
+    r, inp = runner(tmp_path, s=src), FakeInput()
+    r.grab = lambda: frame
+    r.start("s")
+    ticks(r, inp, 2)
+    assert inp.sent_lines == ["K 216x116"]
+
+
 # doc: docs/prs/scripts-page.md#test-now
 def test_test_now_waits_for_the_client_in_front_then_runs(tmp_path: Path) -> None:
     clock = Clock()
