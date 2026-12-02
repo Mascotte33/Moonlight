@@ -486,6 +486,8 @@ class TargetingDecision:
         #: World tile -> when an on-screen click there last selected nothing.
         self._missed_tiles: dict[tuple[int, int, int], float] = {}
         self._next_step_away_at = float("-inf")
+        #: The walk to a "follow" target: from where, the step pressed, the slots left.
+        self._walk: tuple[Position, tuple[int, int], list[tuple[int, int]]] | None = None
         self._next_deselect_at = float("-inf")
         #: Screen slots of the last keep-distance walk (goal last), for the
         #: "What the bot sees" view; empty when not keeping distance.
@@ -570,6 +572,7 @@ class TargetingDecision:
         self._ignored_until = {k: end for k, end in self._ignored_until.items() if end > now}
         if state.selected_target is None:
             self.keep_distance_path = []
+            self._walk = None
         self._update_kiting(state, now)
         candidates = [
             m
@@ -711,7 +714,18 @@ class TargetingDecision:
     def _walk_closer(
         self, state: WorldState, now: float, selected: Monster
     ) -> TargetingAction | None:
-        """A ``step_closer`` toward a "follow" target: the bot walks, not the client's chase."""
+        """A ``step_closer`` toward a "follow" target: the bot walks, not the client's chase.
+
+        Once the position shows the last step taken, the next step of the same
+        path goes out at once, while the screen still slides: the client walks
+        on without a stop between steps (owner 2026-12-02: "very bad").
+        """
+        queued = self._next_walk_step(state)
+        if queued is not None:
+            step, left = queued
+            self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
+            reason = f"walking to {selected.name or '?'}, {left} steps"
+            return TargetingAction("step_closer", selected.battle_list_row, step, reason)
         if state.game_view_sliding or now < self._next_step_away_at:
             return None
         if len(state.creature_slots) == len(state.creature_hp_percents):
@@ -727,8 +741,26 @@ class TargetingDecision:
             return None
         self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
         step = (path[0][0] - PLAYER_SLOT[0], path[0][1] - PLAYER_SLOT[1])
+        self._walk = (state.position, step, path[1:])
         reason = f"walking to {selected.name or '?'}, {len(path)} steps"
         return TargetingAction("step_closer", selected.battle_list_row, step, reason)
+
+    def _next_walk_step(self, state: WorldState) -> tuple[tuple[int, int], int] | None:
+        """The next step of the walk to the target once the last one shows taken."""
+        if self._walk is None or state.position.x == 0:
+            return None
+        start, (dx, dy), rest = self._walk
+        pos = state.position
+        if pos == start:
+            return None
+        self._walk = None
+        if (pos.x - start.x, pos.y - start.y, pos.z) != (dx, dy, start.z) or not rest:
+            return None
+        # The path's slots were seen from the old tile: shift them by the step taken.
+        rest = [(x - dx, y - dy) for x, y in rest]
+        step = (rest[0][0] - PLAYER_SLOT[0], rest[0][1] - PLAYER_SLOT[1])
+        self._walk = (pos, step, rest[1:])
+        return step, len(rest)
 
     def _near_creatures(self, state: WorldState, now: float) -> list[tuple[tuple[int, int], float]]:
         """``(slot, hp)`` of the creatures in range with a way to them, tile not skipped."""
