@@ -79,9 +79,7 @@ def make_frame(
         cx, cy = center
         x0 = cx - template.shape[1] // 2
         y0 = cy - template.shape[0] // 2
-        frame[y0 : y0 + template.shape[0], x0 : x0 + template.shape[1]] = (
-            template[:, :, np.newaxis]
-        )
+        frame[y0 : y0 + template.shape[0], x0 : x0 + template.shape[1]] = template[:, :, np.newaxis]
     return frame
 
 
@@ -211,9 +209,7 @@ class TestCursorReaderRead:
     def test_region_offset_applied_to_reported_position(self) -> None:
         # Region origin (20, 30): a cursor at region-local (50, 40) is at
         # frame (70, 70) and must be reported in frame coordinates.
-        reader = CursorReader(
-            cursor_region=(20, 30, 200, 140), cursor_templates=[CURSOR_TEMPLATE]
-        )
+        reader = CursorReader(cursor_region=(20, 30, 200, 140), cursor_templates=[CURSOR_TEMPLATE])
         frame = make_frame(center=(70, 70))
         assert reader.read(frame) == (70, 70)
 
@@ -235,16 +231,12 @@ class TestCursorReaderRead:
         assert reader.read(frame) == (10, 80)
 
     def test_region_outside_frame_returns_none(self) -> None:
-        reader = CursorReader(
-            cursor_region=(400, 300, 50, 50), cursor_templates=[CURSOR_TEMPLATE]
-        )
+        reader = CursorReader(cursor_region=(400, 300, 50, 50), cursor_templates=[CURSOR_TEMPLATE])
         frame = make_frame(center=(100, 80))
         assert reader.read(frame) is None
 
     def test_negative_size_region_returns_none(self) -> None:
-        reader = CursorReader(
-            cursor_region=(0, 0, -10, 20), cursor_templates=[CURSOR_TEMPLATE]
-        )
+        reader = CursorReader(cursor_region=(0, 0, -10, 20), cursor_templates=[CURSOR_TEMPLATE])
         frame = make_frame(center=(100, 80))
         assert reader.read(frame) is None
 
@@ -261,9 +253,7 @@ class TestCursorReaderRead:
         big = np.full((40, 40), 200, dtype=np.uint8)
         big[20, :] = 255
         big[:, 20] = 100
-        reader = CursorReader(
-            cursor_region=(0, 0, 20, 20), cursor_templates=[big]
-        )
+        reader = CursorReader(cursor_region=(0, 0, 20, 20), cursor_templates=[big])
         frame = make_frame(center=(100, 80))
         assert reader.read(frame) is None
 

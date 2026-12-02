@@ -204,9 +204,7 @@ class GuiApp:
 
         body = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
         body.pack(fill="both", expand=True, pady=(6, 0))
-        sidebar = ctk.CTkFrame(
-            body, width=SIDEBAR_WIDTH, fg_color=theme.NIGHT, corner_radius=0
-        )
+        sidebar = ctk.CTkFrame(body, width=SIDEBAR_WIDTH, fg_color=theme.NIGHT, corner_radius=0)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
         ctk.CTkFrame(body, width=1, fg_color=theme.RAISED, corner_radius=0).pack(
@@ -332,16 +330,12 @@ class GuiApp:
     def _build_topbar(self) -> None:
         bar = ctk.CTkFrame(self.root, corner_radius=0, fg_color=theme.PANEL)
         bar.pack(fill="x")
-        ctk.CTkFrame(self.root, height=1, fg_color=theme.RAISED, corner_radius=0).pack(
-            fill="x"
-        )
+        ctk.CTkFrame(self.root, height=1, fg_color=theme.RAISED, corner_radius=0).pack(fill="x")
         mono = ctk.CTkFont(family=theme.MONO, size=theme.SIZE_BODY)
         pad = theme.PAD
 
         def vital(name: str, color: str) -> tuple[ctk.CTkProgressBar, ctk.CTkLabel]:
-            Label(bar, text=name, font=mono).pack(
-                side="left", padx=(pad, theme.UNIT), pady=pad
-            )
+            Label(bar, text=name, font=mono).pack(side="left", padx=(pad, theme.UNIT), pady=pad)
             progress = ctk.CTkProgressBar(bar, width=120, progress_color=color)
             progress.set(0)
             progress.pack(side="left")
@@ -387,9 +381,7 @@ class GuiApp:
         mono = ctk.CTkFont(family=theme.MONO, size=theme.SIZE_TITLE)
         self._dots: dict[str, Label] = {}
         for name, _ in health(WorldState(), False, False):
-            self._dots[name] = Label(
-                bar, text=f"● {name}", font=mono, text_color=theme.TEXT_MUTED
-            )
+            self._dots[name] = Label(bar, text=f"● {name}", font=mono, text_color=theme.TEXT_MUTED)
             self._dots[name].pack(side="left", padx=(theme.PAD, 0), pady=theme.UNIT)
         self.lbl_mem = Label(bar, text="MEM —", font=mono)
         self.lbl_mem.pack(side="right", padx=theme.PAD)
@@ -405,8 +397,8 @@ class GuiApp:
         now = time.monotonic()
         if now - self._res_t >= 1.0:  # CPU/MEM refresh about once a second
             cpu = cpu_times()
-            text = "—" if cpu is None or self._cpu is None else (
-                f"{cpu_percent(self._cpu, cpu):.0f}%"
+            text = (
+                "—" if cpu is None or self._cpu is None else (f"{cpu_percent(self._cpu, cpu):.0f}%")
             )
             self.lbl_cpu.configure(text=f"CPU {text}")
             self.lbl_mem.configure(text=f"MEM {memory_text()}")
@@ -541,9 +533,7 @@ class GuiApp:
         for btn, on in enabled.items():
             btn_state = "normal" if on else "disabled"
             if btn.cget("state") != btn_state:  # a button redraw is the slowest part
-                btn.configure(
-                    state=btn_state, **theme.button_colors(on, *self._btn_colors[btn])
-                )
+                btn.configure(state=btn_state, **theme.button_colors(on, *self._btn_colors[btn]))
 
     # -- poll loop -----------------------------------------------------------
 

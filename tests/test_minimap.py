@@ -10,6 +10,7 @@ that shifts between frames (terrain motion = -player motion). Terrain is
 deterministic per-seed uniform noise so phase correlation has a strong,
 unambiguous response.
 """
+
 from __future__ import annotations
 
 import time
@@ -201,9 +202,9 @@ class TestRelativeTracking:
         # Move right by 3: the absolute position is seed + (3, 0, 0).
         frame2, _ = make_frame(1)
         terrain = make_terrain(1)
-        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-            np.roll(terrain, -3, axis=1)[:, :, None]
-        )
+        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+            terrain, -3, axis=1
+        )[:, :, None]
         frame2[REGION_Y + PLAYER_CENTER_Y, REGION_X + PLAYER_CENTER_X] = MARKER_RGB
         assert reader.read_position(frame2, region) == Position(103, 200, 0)
 
@@ -214,9 +215,9 @@ class TestRelativeTracking:
         assert reader.read_position(frame1, region) == Position(10, 10, 0)
         frame2, _ = make_frame(1)
         terrain = make_terrain(1)
-        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-            np.roll(terrain, -3, axis=1)[:, :, None]
-        )
+        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+            terrain, -3, axis=1
+        )[:, :, None]
         frame2[REGION_Y + PLAYER_CENTER_Y, REGION_X + PLAYER_CENTER_X] = MARKER_RGB
         pos = reader.read_position(frame2, region)
         assert pos == Position(13, 10, 0)
@@ -228,9 +229,9 @@ class TestRelativeTracking:
         reader.read_position(frame1, region)
         frame2, _ = make_frame(1)
         terrain = make_terrain(1)
-        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-            np.roll(terrain, 2, axis=0)[:, :, None]
-        )
+        frame2[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+            terrain, 2, axis=0
+        )[:, :, None]
         frame2[REGION_Y + PLAYER_CENTER_Y, REGION_X + PLAYER_CENTER_X] = MARKER_RGB
         pos = reader.read_position(frame2, region)
         assert pos == Position(10, 8, 0)
@@ -245,9 +246,9 @@ class TestRelativeTracking:
         for step in range(1, 4):  # three 1-tile steps to the right
             frame, _ = make_frame(2)
             shifted = np.roll(terrain, -step, axis=1)
-            frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-                shifted[:, :, None]
-            )
+            frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = shifted[
+                :, :, None
+            ]
             frame[REGION_Y + PLAYER_CENTER_Y, REGION_X + PLAYER_CENTER_X] = MARKER_RGB
             pos = reader.read_position(frame, region)
             assert pos is not None
@@ -393,9 +394,7 @@ class TestMapMatcher:
             ) -> tuple[int, int] | None:
                 return (1, 2)
 
-        reader = make_reader(
-            map_matcher=_Matcher(), initial_position=Position(100, 100, 0)
-        )
+        reader = make_reader(map_matcher=_Matcher(), initial_position=Position(100, 100, 0))
         frame, region = make_frame(6)
         pos = reader.read_position(frame, region)
         assert pos == Position(1, 2, 0)
@@ -416,9 +415,9 @@ class TestMapMatcher:
         assert reader.read_position(frame, region) == Position(100, 100, 0)
         for step in (1, 2, 3):  # the terrain slides left: the player walks right
             now[0] = 11.0 * step
-            frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-                np.roll(make_terrain(1), -3 * step, axis=1)[:, :, None]
-            )
+            frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+                make_terrain(1), -3 * step, axis=1
+            )[:, :, None]
             assert reader.read_position(frame, region) == Position(100 + 3 * step, 100, 0)
         assert reader.source == "count" and not reader.lost
 
@@ -440,9 +439,9 @@ class TestMapMatcher:
         frame, region = make_frame(1)
         assert reader.read_position(frame, region) == Position(100, 100, 0)
         matcher.score = score  # type: ignore[attr-defined]
-        frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-            np.roll(make_terrain(1), -3, axis=1)[:, :, None]
-        )
+        frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+            make_terrain(1), -3, axis=1
+        )[:, :, None]
         assert reader.read_position(frame, region) == Position(expected_x, 100, 0)
 
     # doc: docs/prs/position-tracking.md#teleport
@@ -470,9 +469,9 @@ class TestMapMatcher:
         floor[0] = 9  # the wagon: floor 9, far away, the map not found yet
         landed, _ = make_frame(2)
         assert reader.read_position(landed, region) == Position(100, 100, 9)
-        landed[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = (
-            np.roll(make_terrain(2), -3, axis=1)[:, :, None]
-        )
+        landed[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+            make_terrain(2), -3, axis=1
+        )[:, :, None]
         assert reader.read_position(landed, region) == Position(150, 100, 9)
 
     # doc: docs/prs/position-tracking.md#position-source

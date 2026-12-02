@@ -50,9 +50,17 @@ from moonlight.perception.creatures import PLAYER_SLOT
 from moonlight.targeting.targeting import target_slot
 
 __all__ = [
-    "CORPSE_KEEP_SECONDS", "CORPSE_LAND_SECONDS", "CORPSE_WALK_TILES",
-    "LootingConfig", "Looting", "RING_CONFIRM_LOOKS", "RING_CONFIRM_SECONDS",
-    "RING_GONE_SECONDS", "RING_GONE_TIMEOUT", "RING_LOOTED_SECONDS", "RING_STEP_SECONDS",
+    "CORPSE_KEEP_SECONDS",
+    "CORPSE_LAND_SECONDS",
+    "CORPSE_WALK_TILES",
+    "LootingConfig",
+    "Looting",
+    "RING_CONFIRM_LOOKS",
+    "RING_CONFIRM_SECONDS",
+    "RING_GONE_SECONDS",
+    "RING_GONE_TIMEOUT",
+    "RING_LOOTED_SECONDS",
+    "RING_STEP_SECONDS",
     "RING_WALK_TILES",
 ]
 
@@ -249,8 +257,7 @@ class Looting:
         assert self._game_region is not None
         creatures = {slot_ring(self._game_region, slot).point for slot in snap.creature_slots}
         rings = [
-            ring for ring in seen
-            if ring.point not in creatures and self._confirmed(ring, now)
+            ring for ring in seen if ring.point not in creatures and self._confirmed(ring, now)
         ]
         holding = self._holding(now, snap.position)
         self._here = self._player_tile(snap)
@@ -340,8 +347,9 @@ class Looting:
         """
         if self._ring is None:
             raise RuntimeError("press_ring needs a seen ring")
-        log.info("looting: ring at %s, %d tiles away: press %s", *self._ring,
-                 self._config.loot_hotkey)
+        log.info(
+            "looting: ring at %s, %d tiles away: press %s", *self._ring, self._config.loot_hotkey
+        )
         dropped = getattr(self._input, "dropped", 0)
         self._input.press_combo(self._config.loot_hotkey)
         if getattr(self._input, "dropped", 0) != dropped:
@@ -360,7 +368,8 @@ class Looting:
         self._kill_press = False
         now = self._clock()
         looted = [
-            c for c in self._corpses
+            c
+            for c in self._corpses
             if _tiles_apart(c.tile, self._here) <= 1 and now - c.died_at >= CORPSE_LAND_SECONDS
         ]
         for corpse in looted:
@@ -419,7 +428,8 @@ class Looting:
                 if self._target_tile is not None:
                     self._corpses.append(Corpse(self._target_tile, now))
                     log.info(
-                        "looting: kill at %s,%s,%s, %d tiles away", *self._target_tile,
+                        "looting: kill at %s,%s,%s, %d tiles away",
+                        *self._target_tile,
                         _tiles_apart(self._target_tile, self._player_tile(snap)),
                     )
                     # The corpse is pressed for once it lies: no blind second press.
@@ -516,7 +526,9 @@ class Looting:
             key = WALK_KEYS[(sx, 0) if abs(dx) >= abs(dy) else (0, sy)]
         log.info(
             "looting: corpse at %s,%s,%s %d tiles away: step %s",
-            *corpse.tile, _tiles_apart(corpse.tile, here), key,
+            *corpse.tile,
+            _tiles_apart(corpse.tile, here),
+            key,
         )
         self._input.press_combo(key)
         corpse.steps += 1
@@ -542,9 +554,10 @@ class Looting:
                 return False
             if now >= self._next_step_at:
                 assert self._game_region is not None
-                (rx, ry), (px, py) = self._far_ring.point, slot_ring(
-                    self._game_region, PLAYER_SLOT
-                ).point
+                (rx, ry), (px, py) = (
+                    self._far_ring.point,
+                    slot_ring(self._game_region, PLAYER_SLOT).point,
+                )
                 # Straight along the longer way: a diagonal walks about 3 times
                 # slower (owner 2026-11-28: so many diagonal moves).
                 sx, sy = (rx > px) - (rx < px), (ry > py) - (ry < py)

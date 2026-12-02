@@ -231,8 +231,7 @@ class ProtocolEncoder:
         """Ensure one M-command axis stays within -MAX_MOUSE_DELTA..MAX_MOUSE_DELTA."""
         if not -MAX_MOUSE_DELTA <= value <= MAX_MOUSE_DELTA:
             raise ValueError(
-                f"mouse delta {value} ({axis}) out of range "
-                f"-{MAX_MOUSE_DELTA}..{MAX_MOUSE_DELTA}"
+                f"mouse delta {value} ({axis}) out of range -{MAX_MOUSE_DELTA}..{MAX_MOUSE_DELTA}"
             )
         return value
 
@@ -408,8 +407,7 @@ class FakeInput(InputBackend):
         except ValueError:
             return False
         return (
-            -MAX_MOUSE_DELTA <= dx <= MAX_MOUSE_DELTA
-            and -MAX_MOUSE_DELTA <= dy <= MAX_MOUSE_DELTA
+            -MAX_MOUSE_DELTA <= dx <= MAX_MOUSE_DELTA and -MAX_MOUSE_DELTA <= dy <= MAX_MOUSE_DELTA
         )
 
 
@@ -451,17 +449,13 @@ class SerialPortLike(Protocol):
         """Bytes already received and not yet read."""
         ...
 
-    def write(self, data: bytes | bytearray | memoryview | str) -> int:
-        ...
+    def write(self, data: bytes | bytearray | memoryview | str) -> int: ...
 
-    def readline(self, size: int = -1) -> bytes:
-        ...
+    def readline(self, size: int = -1) -> bytes: ...
 
-    def reset_input_buffer(self) -> None:
-        ...
+    def reset_input_buffer(self) -> None: ...
 
-    def close(self) -> None:
-        ...
+    def close(self) -> None: ...
 
 
 def find_arduino_port(
@@ -623,8 +617,7 @@ class ArduinoInput(InputBackend):
                     "(on Linux: sudo usermod -aG dialout $USER, then log out and in)"
                 )
             raise NoArduinoFoundError(
-                f"no Arduino found {where} "
-                "(is it plugged in and flashed? see firmware/README.md)"
+                f"no Arduino found {where} (is it plugged in and flashed? see firmware/README.md)"
             )
 
         self._heartbeat_thread = threading.Thread(
@@ -738,9 +731,7 @@ class ArduinoInput(InputBackend):
         if reply is None:
             raise ArduinoInputError(f"{op}: no reply from device (link dropped?)")
         if reply != "OK":
-            raise ArduinoInputError(
-                f"{op}: device rejected the command (reply: {reply!r})"
-            )
+            raise ArduinoInputError(f"{op}: device rejected the command (reply: {reply!r})")
 
     def _send_async(self, op: str, line: str) -> None:
         """Write one fire-and-forget command; its ACK is checked later (P6).

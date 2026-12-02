@@ -99,8 +99,6 @@ def play(
         clock.now += 0.1
 
 
-
-
 def test_load_accounts(tmp_path: Path) -> None:
     expected = (Account("Abc1", "Pw9"), Account("d_e-f@x.io", "XY"))
     assert load_accounts(accounts_file(tmp_path)) == expected

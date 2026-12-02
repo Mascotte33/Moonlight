@@ -15,6 +15,7 @@ Covers the four F-13 guarantees from the senior review (commit c8aa239):
 The module under test (``moonlight.gui.loop_factory``) deliberately has no
 customtkinter imports, so this whole module is headless-safe.
 """
+
 from __future__ import annotations
 
 import sys
@@ -407,7 +408,9 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
     running = [True]
     scripts = SimpleNamespace(switching_account=switching)
     loop = SimpleNamespace(
-        kill_switch_active=False, died=False, modules=SimpleNamespace(scripts=scripts),
+        kill_switch_active=False,
+        died=False,
+        modules=SimpleNamespace(scripts=scripts),
         layout_lost_for=lambda: lost_for,
     )
 
@@ -418,10 +421,13 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
     ctrl = SimpleNamespace(loop=loop, stop=stop)
     app = SimpleNamespace(
         ctx=SimpleNamespace(controller=ctrl, bot_running=lambda: running[0]),
-        log=SimpleNamespace(info=lambda _: None), _retry_at=1e18, _held=False,
+        log=SimpleNamespace(info=lambda _: None),
+        _retry_at=1e18,
+        _held=False,
         _layout_lost=GuiApp._layout_lost,
         start_bot=lambda resume: starts.append(resume),
-        stops=stops, starts=starts,
+        stops=stops,
+        starts=starts,
     )
     GuiApp._keep_running(app)  # type: ignore[arg-type]
     return app
@@ -458,6 +464,7 @@ def test_a_client_on_another_monitor_moves_the_mouse_relative() -> None:
 # doc: docs/prs/auto-calibration.md#on-start
 def test_a_changed_layout_is_calibrated_again_and_saved(tmp_path: Path) -> None:
     from moonlight.calibration.calibrate import OPTIONAL_REGIONS
+
     path = tmp_path / "calibration.json"
     old = CalibrationProfile(window_size=(1024, 768))
     for name in REGIONS:
@@ -597,8 +604,9 @@ def test_a_covered_client_is_not_calibrated(tmp_path: Path) -> None:
         old.set_region(name, Region(0, 0, 10, 10))
     old.save(path)
     frame = np.zeros((600, 800, 3), dtype=np.uint8)
-    with mock.patch("moonlight.calibration.auto.find_regions") as find, pytest.raises(
-        RuntimeError, match="not in front"
+    with (
+        mock.patch("moonlight.calibration.auto.find_regions") as find,
+        pytest.raises(RuntimeError, match="not in front"),
     ):
         loop_factory.start_calibration(path, lambda: frame, lambda _l: None, lambda: False)
     find.assert_not_called()

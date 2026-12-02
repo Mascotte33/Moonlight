@@ -136,9 +136,7 @@ class MonsterTemplates:
             raise ValueError(f"Monster {name!r} requires at least one template frame")
         for frame in frames:
             if frame.ndim != 2:
-                raise ValueError(
-                    f"Template for monster {name!r} must be 2-D grayscale"
-                )
+                raise ValueError(f"Template for monster {name!r} must be 2-D grayscale")
         self.name = name
         self.frames: tuple[np.ndarray, ...] = tuple(frames)
 
@@ -170,9 +168,7 @@ class SpriteDetector:
         *,
         game_grid_region: Rect | None = None,
         monster_templates: (
-            Mapping[str, Sequence[np.ndarray]]
-            | Sequence[MonsterTemplates]
-            | None
+            Mapping[str, Sequence[np.ndarray]] | Sequence[MonsterTemplates] | None
         ) = None,
         match_threshold: float = DEFAULT_MATCH_THRESHOLD,
         nms_iou: float = DEFAULT_NMS_IOU,
@@ -362,8 +358,7 @@ class SpriteDetector:
         result = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
         ys, xs = np.where(result >= threshold)
         return [
-            (int(x), int(y), float(result[int(y), int(x)]))
-            for y, x in zip(ys, xs, strict=False)
+            (int(x), int(y), float(result[int(y), int(x)])) for y, x in zip(ys, xs, strict=False)
         ]
 
     def _refine(
@@ -412,9 +407,7 @@ class SpriteDetector:
         return [(x, y, score) for (x, y), score in out.items()]
 
     @staticmethod
-    def _suppress(
-        candidates: list[SpriteDetection], nms_iou: float
-    ) -> list[SpriteDetection]:
+    def _suppress(candidates: list[SpriteDetection], nms_iou: float) -> list[SpriteDetection]:
         """Non-maximum suppression: collapse overlapping candidates.
 
         Candidates are scanned from strongest to weakest; a candidate is

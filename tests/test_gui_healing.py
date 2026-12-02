@@ -27,9 +27,7 @@ def test_rows_become_rules_in_order_and_cures() -> None:
     cfg = apply_healing(BotConfig.default(), rules, cures, 900, 600)
     healing = cfg.healing
     assert healing is not None
-    assert [
-        (r.kind, r.hotkey, r.hp_below_percent, r.mp_below_percent) for r in healing.rules
-    ] == [
+    assert [(r.kind, r.hotkey, r.hp_below_percent, r.mp_below_percent) for r in healing.rules] == [
         ("potion", "F4", 0.0, 30.0),
         ("spell", "F1", 85.0, 0.0),
     ]

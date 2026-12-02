@@ -185,16 +185,17 @@ class StatusTab(Tab):
         set_label(self.lbl_screen, f"Screen / focus: {screen}, {focus}")
 
         target = snap.selected_target
-        target_text = (
-            f"{target.name} ({target.hp_percent:.0f}%)" if target else "--"
-        )
+        target_text = f"{target.name} ({target.hp_percent:.0f}%)" if target else "--"
         if self.lbl_target.cget("text") != f"Selected target: {target_text}":
             self.lbl_target.configure(text=f"Selected target: {target_text}")
 
-        mon = "\n".join(
-            f"{m.name}  {m.hp_percent:.0f}%" + ("  [player]" if m.is_player else "")
-            for m in snap.monsters
-        ) or "none on screen"
+        mon = (
+            "\n".join(
+                f"{m.name}  {m.hp_percent:.0f}%" + ("  [player]" if m.is_player else "")
+                for m in snap.monsters
+            )
+            or "none on screen"
+        )
         if mon != self._mon_text:
             self._mon_text = mon
             self._set_text(self.mon_box, mon)
@@ -214,9 +215,8 @@ class StatusTab(Tab):
             ticks = int(stat_num(stats, "tick_count"))
             uptime = stat_num(stats, "uptime_seconds")
             sent = int(stat_num(stats, "actions_sent"))
-            dropped = (
-                stat_num(stats, "actions_dropped_rate_limit")
-                + stat_num(stats, "actions_dropped_unfocused")
+            dropped = stat_num(stats, "actions_dropped_rate_limit") + stat_num(
+                stats, "actions_dropped_unfocused"
             )
             mm, ss = divmod(int(uptime), 60)
             set_label(self.lbl_state, f"Loop state: {stats.get('state', 'idle')}")

@@ -497,9 +497,11 @@ class TargetingDecision:
         # Two next to the player: at least one is not the stuck target (one may be it).
         next_to_me = sum(max(abs(c - pc), abs(r - pr)) <= 1 for c, r in state.creature_slots) >= 2
         stuck_for = now - self._watched_since
-        if next_to_me and stuck_for >= min(
-            ADJACENT_STUCK_SECONDS, self.config.unreachable_after_seconds
-        ) and any(m.battle_list_row != selected.battle_list_row for m in candidates):
+        if (
+            next_to_me
+            and stuck_for >= min(ADJACENT_STUCK_SECONDS, self.config.unreachable_after_seconds)
+            and any(m.battle_list_row != selected.battle_list_row for m in candidates)
+        ):
             # A target behind others in a corridor while one hits from next to the
             # player: no step closer (the way is blocked), fight the one in reach
             # (2026-11-21: 16 s on an amazon at 8 % behind two others).
@@ -507,7 +509,8 @@ class TargetingDecision:
             self._watched = None
             logger.info(
                 "targeting: %s hp stuck at %.0f, a monster is next to me: switching",
-                selected.name or "?", selected.hp_percent,
+                selected.name or "?",
+                selected.hp_percent,
             )
             return None
         if stuck_for < self.config.unreachable_after_seconds:
@@ -566,7 +569,8 @@ class TargetingDecision:
                 self._watched = None
                 logger.info(
                     "targeting: %s at %.0f %% has no way, leaving it",
-                    selected.name or "?", selected.hp_percent,
+                    selected.name or "?",
+                    selected.hp_percent,
                 )
             else:
                 # finish the current target, even when a higher priority one comes
@@ -707,9 +711,7 @@ class TargetingDecision:
             logger.info("targeting: creature at %s,%s,%s: no way, skipped", *tile)
         return False
 
-    def _creatures_with_way(
-        self, state: WorldState
-    ) -> list[tuple[tuple[int, int], float]] | None:
+    def _creatures_with_way(self, state: WorldState) -> list[tuple[tuple[int, int], float]] | None:
         """``(slot, hp)`` of the creatures on screen with a way to them; None when
         that cannot be told (no creatures seen, no walk map or position)."""
         if not state.creature_slots or self._wall is None or state.position.x == 0:

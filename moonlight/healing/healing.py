@@ -206,9 +206,7 @@ class HealingDecision:
     def heal_needed(self, state: WorldState) -> bool:
         """A rule or cure is due now, even one on cooldown."""
         hp, mp = state.hp_percent, state.mp_percent
-        return any(self._due_rules(slot, hp, mp) for slot in _SLOTS) or bool(
-            self._due_cures(state)
-        )
+        return any(self._due_rules(slot, hp, mp) for slot in _SLOTS) or bool(self._due_cures(state))
 
     def _due_rules(
         self, slot: str, hp: float, mp: float, mana: int = 0, *, ready: bool = False
@@ -232,7 +230,9 @@ class HealingDecision:
             HealingAction("spell", cure.hotkey, f"cure {condition}")
             for condition in CONDITIONS
             for cure in self.config.cures
-            if cure.condition == condition and cure.enabled and condition in active
+            if cure.condition == condition
+            and cure.enabled
+            and condition in active
             and not (ready and self.on_cooldown(cure.hotkey))
         ]
 

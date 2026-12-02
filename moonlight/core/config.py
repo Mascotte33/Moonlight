@@ -101,6 +101,7 @@ MACHINE_MODULES = ("rotation",)
 def _is_profile(path: Path) -> bool:
     return path.resolve().parent == PROFILES_DIR.resolve()
 
+
 #: Modules with no switch: always built, no ``enabled`` key (a missing section = defaults).
 ALWAYS_ON = ("alarms", "extras", "scripts")
 
@@ -116,7 +117,6 @@ MODULES = (
     "extras",
     "rotation",
 )
-
 
 
 #: What the cavebot does with an echo raid trigger (docs/prs/echo-raid.md#setting).
@@ -292,8 +292,11 @@ class BotConfig:
             else:
                 if name == "looting":  # keys of removed loot rules
                     for key in (
-                        "move_all_hotkey", "max_items_per_loot", "min_cap_to_loot",
-                        "after_kill", "ringed_corpses",  # looting is by the ring only now
+                        "move_all_hotkey",
+                        "max_items_per_loot",
+                        "min_cap_to_loot",
+                        "after_kill",
+                        "ringed_corpses",  # looting is by the ring only now
                         "loot_by_right_click",  # the loot hotkey only now
                     ):
                         section.pop(key, None)
@@ -305,7 +308,11 @@ class BotConfig:
                             rule.pop("minimum_mana_percent", None)
                 if name == "refill":  # the refill route file's keys, gone with it
                     for key in (
-                        "stop_cap", "route_name", "storage_hotkey", "deposit_hotkey", "routes_dir",
+                        "stop_cap",
+                        "route_name",
+                        "storage_hotkey",
+                        "deposit_hotkey",
+                        "routes_dir",
                         "trigger_cap",  # used cap %, now the free cap number cap_below
                     ):
                         section.pop(key, None)
@@ -380,8 +387,10 @@ class BotConfig:
         for name in self.off:
             if name not in MODULES or getattr(self, name) is not None:
                 raise ConfigError(f"off: {name!r} is not a module that is off")
-        if self.min_level < 0 or self.max_level < 0 or (
-            self.max_level and self.min_level > self.max_level
+        if (
+            self.min_level < 0
+            or self.max_level < 0
+            or (self.max_level and self.min_level > self.max_level)
         ):
             raise ConfigError("levels: min must be 0..max (0 and 0: no level range)")
         try:
@@ -445,8 +454,11 @@ def _migrate_old_targeting_keys(targeting: dict[str, Any]) -> None:
     """Old files: a percent mana floor is dropped (with a warning);
     minimum_adjacent_monsters is renamed minimum_monsters.
     """
-    rows = [targeting.get("default_monster"), *targeting.get("monsters", ()),
-            *targeting.get("area_rules", ())]
+    rows = [
+        targeting.get("default_monster"),
+        *targeting.get("monsters", ()),
+        *targeting.get("area_rules", ()),
+    ]
     for row in rows:
         if isinstance(row, dict) and row.pop("minimum_mana_percent", 0):
             logger.warning(

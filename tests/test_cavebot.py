@@ -130,9 +130,7 @@ class Sim:
     def pos(self, value: Position | None) -> None:
         self._pos = value
         with self.state.lock():
-            self.state.position = (
-                value if value is not None else Position(0, 0, 0)
-            )
+            self.state.position = value if value is not None else Position(0, 0, 0)
 
     def step(self, dt: float = 0.05) -> None:
         self.now += dt
@@ -914,6 +912,7 @@ def test_stairs_walks_onto_the_tile_and_is_done_on_a_floor_change() -> None:
 
 # -- arrow-key walking ------------------------------------------------------
 
+
 def pressed(sim: Sim) -> list[str]:
     """The walk keys pressed down, in order (a held key's release is left out)."""
     return [line[2:] for line in sim.fake.sent_lines if line.startswith("D ")]
@@ -968,7 +967,6 @@ def test_walk_keys_avoid_a_tile_that_moved_the_player() -> None:
     sim.pos = Position(100, 100, 7)  # back again
     sim.step(1.0)
     assert pressed(sim)[-1] != "s"
-
 
 
 def test_a_fight_chase_is_no_jump() -> None:
@@ -1056,8 +1054,9 @@ def _step_until_planned(sim: Sim) -> None:
             return
 
 
-def _corridor_map(tmp_path: Path, blocked: tuple[int, int] | None = None,
-                  hole: tuple[int, int] | None = None) -> CostMap:
+def _corridor_map(
+    tmp_path: Path, blocked: tuple[int, int] | None = None, hole: tuple[int, int] | None = None
+) -> CostMap:
     """A 3-wide corridor x 4..6 going south; *blocked* on the cost map, *hole*
     yellow on the colour map (a floor change)."""
     cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
@@ -1628,7 +1627,6 @@ def test_finddepo_waits_while_every_locker_is_taken_then_alarms(
     assert sim.route.current == 1
 
 
-
 def test_finddepo_one_tile_off_its_spot_is_not_done_without_a_locker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1639,6 +1637,7 @@ def test_finddepo_one_tile_off_its_spot_is_not_done_without_a_locker(
     sim.pos = Position(101, 100, 7)
     run_until(sim, 2)
     assert sim.route.current == 0 and sim.bot.depot_locker is None
+
 
 # -- deposit ------------------------------------------------------------------
 
@@ -2099,6 +2098,7 @@ def test_walked_tiles_with_two_waypoints_on_one_tile() -> None:
     wps = [walk(100, 100), Waypoint(100, 100, 7, "rope"), walk(102, 100)]
     assert walked_tiles(wps, loop=False) == {(100, 100, 7), (101, 100, 7), (102, 100, 7)}
 
+
 def test_walk_keys_fight_an_ignored_creature_on_the_exact_tile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2132,7 +2132,7 @@ def test_find_item_row_tells_a_potion_from_the_stronger_ones_by_its_icon() -> No
         sprite = rgba[:, :, 2::-1]
         alpha = rgba[:, :, 3:] > 0
         y = 100 + 35 * row
-        spot = frame[y : y + 32, 120 : 152]
+        spot = frame[y : y + 32, 120:152]
         spot[:] = np.where(alpha, sprite, spot)
     trade_at = (150, 70)  # the list starts 25 px under it
     assert find_item_row(frame, trade_at, "mana potion") == (136, 186)
@@ -2168,7 +2168,11 @@ def test_only_a_turning_echo_raid_becomes_the_goal(monkeypatch: pytest.MonkeyPat
     slots = [(5, 5), (9, 5)]  # world tiles 5,5 and 9,5 with the grid's corner at 0,0
     monkeypatch.setattr("moonlight.cavebot.echo_raids.find_echo_raids", lambda _f, _g: slots)
     raids = echo_raids_module.EchoRaids(
-        True, SimpleNamespace(busy=False), lambda: None, lambda: None, lambda _t, _p: (0, 0)  # type: ignore[arg-type]
+        True,
+        SimpleNamespace(busy=False),  # type: ignore[arg-type]
+        lambda: None,
+        lambda: None,
+        lambda _t, _p: (0, 0),
     )
     rng = np.random.default_rng(3)
     frame = rng.integers(0, 255, (110, 150, 3), dtype=np.uint8)

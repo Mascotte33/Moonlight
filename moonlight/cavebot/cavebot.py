@@ -203,7 +203,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-
 def _load_progress() -> dict[str, object]:
     """Route name -> the last waypoint reached (:data:`ROUTE_PROGRESS_FILE`)."""
     try:
@@ -984,8 +983,7 @@ class Cavebot:
             )  # fmt: skip
             self._floor_exit = exit_ = Waypoint(exit_.x, exit_.y, exit_.z, "ladder")
         if exit_ is not None and (
-            pos.z != exit_.z
-            or (exit_.action == "stairs" and (pos.x, pos.y) == (exit_.x, exit_.y))
+            pos.z != exit_.z or (exit_.action == "stairs" and (pos.x, pos.y) == (exit_.x, exit_.y))
         ):
             if pos.z != exit_.z:
                 self._left_by = exit_

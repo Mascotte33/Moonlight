@@ -75,9 +75,7 @@ class TestCaptureRegion:
         fake.grab.return_value = np.zeros((2, 2, 4), dtype=np.uint8)
         self.cap._sct = fake
         self.cap.capture_region(5, 7, 64, 48)
-        fake.grab.assert_called_once_with(
-            {"left": 5, "top": 7, "width": 64, "height": 48}
-        )
+        fake.grab.assert_called_once_with({"left": 5, "top": 7, "width": 64, "height": 48})
 
     @pytest.mark.parametrize(
         "x, y, w, h",

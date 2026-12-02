@@ -80,15 +80,23 @@ def test_write_keeps_the_old_set_and_binds_the_bot_keys(tmp_path: Path) -> None:
     hotkeys = data["hotkeyOptions"]
     assert hotkeys["currentHotkeySetName"] == SET_NAME
     assert hotkeys["autoSwitchHotkeyPreset"] is False
-    assert hotkeys["hotkeySets"]["Knight"] == json.loads(
-        (tmp_path / "clientoptions.json.bak").read_text(encoding="utf-8")
-    )["hotkeyOptions"]["hotkeySets"]["Knight"]
+    assert (
+        hotkeys["hotkeySets"]["Knight"]
+        == json.loads((tmp_path / "clientoptions.json.bak").read_text(encoding="utf-8"))[
+            "hotkeyOptions"
+        ]["hotkeySets"]["Knight"]
+    )
     moonlight = hotkeys["hotkeySets"][SET_NAME]
-    buttons = {(m["actionBar"], m["actionButton"]): m["actionsetting"]
-               for m in moonlight["actionBarOptions"]["mappings"]}
+    buttons = {
+        (m["actionBar"], m["actionButton"]): m["actionsetting"]
+        for m in moonlight["actionBarOptions"]["mappings"]
+    }
     # F1 keeps its button; F5 and F3 take the first free ones (3, then 4).
-    assert buttons[(1, 1)] == {"chatText": "exura vita", "sendAutomatically": True,
-                               "spellCastType": 0}
+    assert buttons[(1, 1)] == {
+        "chatText": "exura vita",
+        "sendAutomatically": True,
+        "spellCastType": 0,
+    }
     assert buttons[(1, 2)] == {"useObject": 1}
     assert buttons[(1, 3)] == {"useObject": 238, "useType": "UseOnYourself"}
     assert buttons[(1, 4)] == {"useObject": 3155, "useType": "UseOnTarget"}
@@ -119,8 +127,9 @@ def test_a_file_without_hotkeys_is_refused(tmp_path: Path) -> None:
 
 
 def test_config_keeps_the_client_fields() -> None:
-    cfg = replace(BotConfig.default(), client_options_file=Path("c.json"),
-                  client_hotkeys={"F1": "exura vita"})
+    cfg = replace(
+        BotConfig.default(), client_options_file=Path("c.json"), client_hotkeys={"F1": "exura vita"}
+    )
     again = BotConfig.from_dict(cfg.to_dict())
     assert again.client_options_file == Path("c.json")
     assert again.client_hotkeys == {"F1": "exura vita"}

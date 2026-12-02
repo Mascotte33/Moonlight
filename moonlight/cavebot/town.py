@@ -142,7 +142,6 @@ def pick_locker(
     return None if best is None else (best[1], best[2])
 
 
-
 #: Item sprites (TibiaWiki, RGBA), ``<name with _>.png``.
 ITEMS_DIR = Path("data/templates/items")
 #: The trade list's box from the centre of ``npc_trade.png``: x0, y0, x1, y1.

@@ -79,9 +79,7 @@ def _matches(title: str, wanted: str) -> bool:
 def _active(d: Any) -> int | None:
     from Xlib import X
 
-    prop = d.screen().root.get_full_property(
-        d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType
-    )
+    prop = d.screen().root.get_full_property(d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
     return int(prop.value[0]) if prop is not None and prop.value and prop.value[0] else None
 
 

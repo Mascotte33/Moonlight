@@ -67,9 +67,7 @@ def make_frame(
         cx, cy = center
         x0 = cx - template.shape[1] // 2
         y0 = cy - template.shape[0] // 2
-        frame[y0 : y0 + template.shape[0], x0 : x0 + template.shape[1]] = (
-            template[:, :, np.newaxis]
-        )
+        frame[y0 : y0 + template.shape[0], x0 : x0 + template.shape[1]] = template[:, :, np.newaxis]
     return frame
 
 
@@ -318,7 +316,10 @@ class TestStateMachine:
 
         reader = CursorReader(cursor_region=REGION, cursor_templates=[TEMPLATE])
         clicker = ClickController(
-            fake, reader, lambda: pytest.fail("full frame used"), roi_provider=roi,
+            fake,
+            reader,
+            lambda: pytest.fail("full frame used"),
+            roi_provider=roi,
             sleep_fn=lambda s: None,
         )
         assert clicker.click_at((150, 90)) is True
@@ -340,8 +341,11 @@ class TestStateMachine:
         fake = FakeInput(cursor=(80, 80))
         reader = CursorReader(cursor_region=REGION, cursor_templates=[TEMPLATE])
         clicker = ClickController(
-            fake, reader, lambda: make_frame(center=fake.cursor_position),
-            clock=lambda: now[0], sleep_fn=sleeps.append,
+            fake,
+            reader,
+            lambda: make_frame(center=fake.cursor_position),
+            clock=lambda: now[0],
+            sleep_fn=sleeps.append,
         )
         clicker.request((150, 90))
         assert clicker.step() is None  # move sent at t=0
@@ -363,8 +367,12 @@ class TestStateMachine:
         reader = CursorReader(cursor_region=REGION, cursor_templates=[TEMPLATE])
         cfg = ClickerConfig(open_loop=True, mouse_scale=2.0, home_moves=3)
         clicker = ClickController(
-            fake, reader, lambda: pytest.fail("open loop must not capture"),
-            config=cfg, window_origin=lambda: (100, 50), sleep_fn=lambda s: None,
+            fake,
+            reader,
+            lambda: pytest.fail("open loop must not capture"),
+            config=cfg,
+            window_origin=lambda: (100, 50),
+            sleep_fn=lambda s: None,
         )
         assert clicker.click_at((60, 30)) is True
         moves = m_lines(fake.sent_lines)

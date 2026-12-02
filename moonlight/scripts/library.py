@@ -22,7 +22,7 @@ __all__ = [
 ]
 
 #: What New writes: a working script with the commands to copy from.
-NEW_SCRIPT = '''def run(bot):
+NEW_SCRIPT = """def run(bot):
     # Each yield is one step. Delete the lines you don't need.
     yield bot.press("f9")           # press a hotkey
     yield 2                         # wait 2 seconds
@@ -30,7 +30,7 @@ NEW_SCRIPT = '''def run(bot):
         yield bot.say("utevo lux")  # type text in the chat
     if (bot.count("mana") or 0) < 50:  # mana / health potions on the action bar
         yield bot.goto("town")      # jump the route to the label town
-'''
+"""
 
 
 def script_names(scripts_dir: Path) -> list[str]:
