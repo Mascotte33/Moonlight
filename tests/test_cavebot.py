@@ -2479,3 +2479,46 @@ def test_a_floor_misread_for_a_moment_keeps_the_route_where_it_was() -> None:
     sim.pos = Position(100, 100, 7)  # right again
     sim.step()
     assert sim.route.current == was != 0
+
+
+def test_a_blocked_way_past_a_door_script_runs_the_script_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 2026-12-02: door_up ran once, the door stayed shut, the bot tried the door
+    # tile 100 times. Standing at the stand, stuck past the script: run it again.
+    route = [
+        Waypoint(100, 100, 7, "stand"),
+        Waypoint(0, 0, 0, "script", label="door_up"),
+        walk(100, 96),
+        walk(100, 90),
+    ]
+    sim = Sim(route, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    here = Position(100, 100, 7)
+    sim.route.current = 2  # the script just ran
+    with caplog.at_level("INFO", logger="moonlight.cavebot.cavebot"):
+        assert sim.bot._redo_script(here)
+        assert sim.route.current == 1
+        assert "running it again" in caplog.text
+        sim.route.current = 2
+        assert sim.bot._redo_script(here)  # 2nd
+        sim.route.current = 2
+        assert sim.bot._redo_script(here)  # 3rd
+        sim.route.current = 2
+        assert not sim.bot._redo_script(here)  # not a 4th in a minute
+    sim.route.current = 2
+    sim.now += 61.0
+    assert sim.bot._redo_script(here)
+
+
+def test_a_blocked_way_far_from_the_script_stand_does_not_run_it_again() -> None:
+    route = [
+        Waypoint(100, 100, 7, "stand"),
+        Waypoint(0, 0, 0, "script", label="door_up"),
+        walk(100, 96),
+    ]
+    sim = Sim(route, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    sim.route.current = 2
+    far = Position(100, 90, 7)  # chased far off
+    assert not sim.bot._redo_script(far)
