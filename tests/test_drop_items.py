@@ -293,3 +293,21 @@ def test_a_small_picture_inside_another_item_is_not_that_item(tmp_path) -> None:
     plain = slot.copy()
     plain[18:28, 20:24] = (40, 30, 20)
     assert find_item(plain, path) is not None
+
+
+def test_an_item_on_a_tinted_framed_slot_is_found(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A green-tinted slot with a bright frame still holds the item (2026-12-02)."""
+    import cv2 as _cv2
+    import numpy as _np
+
+    from moonlight.looting.drop_items import find_item
+
+    club = _np.zeros((32, 32, 4), _np.uint8)
+    club[6:26, 12:18] = (90, 120, 140, 255)
+    path = tmp_path / "club.png"
+    _cv2.imwrite(str(path), club)
+    frame = _np.full((48, 48, 3), (36, 60, 37), _np.uint8)
+    frame[8:40, 8:40] = (30, 140, 30)  # the frame ...
+    frame[10:38, 10:38] = (36, 60, 37)  # ... around the tinted slot
+    frame[14:34, 20:26] = (140, 120, 90)
+    assert find_item(frame, path) is not None
