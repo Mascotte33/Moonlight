@@ -23,6 +23,7 @@ import customtkinter as ctk
 import numpy as np
 from PIL import Image
 
+from moonlight.cavebot.cavebot import saved_waypoint
 from moonlight.cavebot.recorder import (
     StandTracker,
     cursor_line,
@@ -210,7 +211,7 @@ def waypoint_table(
         return "No waypoints loaded"
     lines = [f" {'#':>3}  {'Type':<7} {'Coordinates':<19} Label"]
     for i, wp in enumerate(route.waypoints):
-        mark = ">" if i == current else " "
+        mark = POINTER if i == current else " "
         where = f"({wp.x}, {wp.y}, {wp.z})" if has_tile(wp) else ""
         broken = BROKEN_MARK if wp.action == "script" and runs_badly(wp.label) else ""
         lines.append(f"{mark}{i + 1:>3}  {wp.action:<7} {where:<19} {wp.label}{broken}".rstrip())
@@ -225,6 +226,15 @@ def renamed_script(waypoints: list[Waypoint], old: str, new: str | None) -> list
         replace(wp, label=new) if wp.action == "script" and wp.label == old else wp
         for wp in waypoints
     ]
+
+
+POINTER = "►"  # the current waypoint's row, cavebot on or off
+
+
+def skip_depo_break() -> str:
+    """Skip the running depot break, or the next one; the message to show."""
+    (DEFAULT_SCRIPTS_DIR / "skip_depo_break").touch()
+    return "Depot break skipped (the running one, else the next)"
 
 
 def waypoint_line(current: int | None, total: int) -> str:
@@ -387,7 +397,7 @@ class CavebotTab(Tab):
             box, height=440, wrap="none", font=ctk.CTkFont(family=theme.MONO)
         )
         self.wp_list.pack(fill="both", expand=True, padx=theme.PAD, pady=(theme.UNIT, 0))
-        self.wp_list.tag_config("current", foreground=theme.LIFE)
+        self.wp_list.tag_config("current", foreground=theme.LIFE, background=theme.RAISED)
         self.wp_list.tag_config("broken", foreground=theme.BLOOD)
         self.wp_list.tag_config("selected", background=theme.HOVER)
         self.wp_list.bind("<Button-1>", self._select_waypoint)
@@ -403,6 +413,9 @@ class CavebotTab(Tab):
         button.configure(width=32)
         button.pack(side="left", padx=(0, theme.UNIT))
         _button(moves, "Clear", self._clear).pack(side="left", padx=(0, theme.UNIT))
+        self.btn_skip_break = _button(moves, "Skip depot break", self._skip_break)
+        self.btn_skip_break.configure(width=130)
+        self.btn_skip_break.pack(side="right")
         self.lbl_current = Label(box, text="Not running", anchor="w")
         self.lbl_current.pack(fill="x", padx=theme.PAD)
         self.lbl_msg = Label(box, text="", anchor="w", text_color=theme.AMBER)
@@ -736,7 +749,8 @@ class CavebotTab(Tab):
         stack = list(self._root.winfo_children())
         while stack:
             widget = stack.pop()
-            if widget in (self._switches[SWITCH.field], self.btn_refill_now, *self._free):
+            keep = (self._switches[SWITCH.field], self.btn_refill_now, self.btn_skip_break)
+            if widget in (*keep, *self._free):
                 continue
             if isinstance(widget, CONTROLS):
                 widget.configure(state=state)
@@ -751,11 +765,18 @@ class CavebotTab(Tab):
         if self._locked and live is not None and live.name != self._name:
             self._follow_rotated_route(live.name)
         current = live.current if live is not None and live.name == self._name else None
+        stopped = live is None and bool(self._name)
+        if stopped:  # off: where it stopped, where it goes on from
+            current = saved_waypoint(self._name)
+            if current is not None and current >= len(self._waypoints):
+                current = None
         route = Route("editor", waypoints=self._waypoints)
         text = self._error or waypoint_table(route, current, self._runs_badly)
         running = "Not running"
         if live:
             running = f"Current: {waypoint_line(live.current, len(live.waypoints))}"
+        elif current is not None:
+            running = f"Stopped at: {waypoint_line(current, len(self._waypoints))}"
         lost = self._status == "lost"
         hint = LOST_HINT if lost else ("" if self._waypoints or self._name else NO_ROUTES_HINT)
         for label, value in (
@@ -838,6 +859,9 @@ class CavebotTab(Tab):
         if not self._locked:
             self._delete_waypoint()
         return "break"
+
+    def _skip_break(self) -> None:
+        self.lbl_msg.configure(text=skip_depo_break())
 
     def _refill_now(self) -> None:
         self.lbl_msg.configure(text=refill_now(self.ctx.live_cavebot()))
@@ -1056,6 +1080,18 @@ class CavebotTab(Tab):
             self.lbl_msg.configure(text="The bot runs another route; stop it to start this one")
         return "break"
 
+    def start_waypoint(self) -> int:
+        """Where the Cavebot switch starts (0-based): the picked row, else the
+        pointer (where the cavebot stopped), else the first waypoint.
+
+        2026-12-01: with no row picked it began at waypoint 1 mid-cave, which
+        turned targeting off and ran go_to_city.
+        """
+        if self._selected is not None:
+            return self._selected
+        saved = saved_waypoint(self._name) if self._name else None
+        return saved if saved is not None and 0 <= saved < len(self._waypoints) else 0
+
     # doc: docs/prs/map.md#map-sync
     @property
     def route_waypoints(self) -> list[Waypoint]:
@@ -1255,7 +1291,7 @@ class CavebotTab(Tab):
         path = picked_config()
         values = {field: read() for field, read in self._readers.items()}
         # doc: docs/prs/GUI_visual_changes.md#start-from-selected
-        values[START.field] = 1 if self._selected is None else self._selected + 1
+        values[START.field] = self.start_waypoint() + 1
         cfg = apply_cavebot(load_real_config(path), values)
         cfg.save(path)
         return cfg

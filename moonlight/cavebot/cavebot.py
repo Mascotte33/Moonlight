@@ -211,6 +211,12 @@ def _load_progress() -> dict[str, object]:
     return data if isinstance(data, dict) else {}
 
 
+def saved_waypoint(route: str) -> int | None:
+    """The last waypoint the cavebot reached on *route* (0-based), kept across restarts."""
+    index = _load_progress().get(route)
+    return index if isinstance(index, int) else None
+
+
 def _save_progress(route: str, index: int) -> None:
     data = _load_progress()
     if data.get(route) == index:
@@ -625,6 +631,13 @@ class Cavebot:
         self._reset_tracking()
         if not self._resume_pending:
             self._replay_targeting_switch()
+
+    def start_at(self, index: int) -> None:
+        """Begin the route at waypoint *index* (0-based), targeting set as the
+        route left it before there (the Cavebot switch turned on)."""
+        self.start()
+        self.route.current = index
+        self._replay_targeting_switch()
 
     # doc: docs/prs/near-targeting.md#targeting-script
     def _replay_targeting_switch(self) -> None:
