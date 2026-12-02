@@ -397,6 +397,39 @@ def _keep_distance_goal(
     return path[::-1]
 
 
+def _walk_to_target(
+    target: tuple[int, int], blocked: set[tuple[int, int]]
+) -> list[tuple[int, int]] | None:
+    """The slots walked to the cheapest free slot next to *target* (goal last).
+
+    None when the player already stands next to it or no way leads there.
+    Fire and poison fields are not blocked: the bot walks over them, the
+    client's own chase walks around them (owner 2026-12-02).
+    """
+    if _distance(PLAYER_SLOT, target) <= 1:
+        return None
+    cost = {PLAYER_SLOT: 0}
+    came_from: dict[tuple[int, int], tuple[int, int]] = {}
+    queue = [(0, PLAYER_SLOT)]
+    while queue:
+        so_far, slot = heapq.heappop(queue)
+        if so_far > cost[slot]:
+            continue
+        if _distance(slot, target) <= 1:
+            path = [slot]
+            while came_from[path[-1]] != PLAYER_SLOT:
+                path.append(came_from[path[-1]])
+            return path[::-1]
+        for (dx, dy), step_cost in WALK_STEPS:
+            nxt = (slot[0] + dx, slot[1] + dy)
+            if not (0 <= nxt[0] < GRID_COLUMNS and 0 <= nxt[1] < GRID_ROWS) or nxt in blocked:
+                continue
+            if so_far + step_cost < cost.get(nxt, so_far + step_cost + 1):
+                cost[nxt], came_from[nxt] = so_far + step_cost, slot
+                heapq.heappush(queue, (so_far + step_cost, nxt))
+    return None
+
+
 def _world_tile(state: WorldState, slot: tuple[int, int]) -> tuple[int, int, int]:
     """World tile under game-grid *slot*, from the player's position."""
     pos = state.position
@@ -648,6 +681,9 @@ class TargetingDecision:
         spot it stays and keeps attacking.
         """
         keep_away = self.kiting or self.row_for(selected).movement == "keep distance"
+        if not keep_away and self.row_for(selected).movement == "follow":
+            self.keep_distance_path = []
+            return self._walk_closer(state, now, selected)
         if not keep_away or not state.creature_slots:
             self.keep_distance_path = []
             return None
@@ -671,6 +707,28 @@ class TargetingDecision:
             f" going {goal[0] - PLAYER_SLOT[0]},{goal[1] - PLAYER_SLOT[1]} to a tile {there} away"
         )
         return TargetingAction("step_away", selected.battle_list_row, step, reason)
+
+    def _walk_closer(
+        self, state: WorldState, now: float, selected: Monster
+    ) -> TargetingAction | None:
+        """A ``step_closer`` toward a "follow" target: the bot walks, not the client's chase."""
+        if state.game_view_sliding or now < self._next_step_away_at:
+            return None
+        if len(state.creature_slots) == len(state.creature_hp_percents):
+            target = target_slot(state)
+        else:
+            target = state.target_square_slot
+        if target is None:
+            return None
+        blocked = (set(state.creature_slots) | set(state.echo_raid_slots)) - {target}
+        blocked |= wall_slots(state, self._walkable)
+        path = _walk_to_target(target, blocked)
+        if path is None:
+            return None
+        self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
+        step = (path[0][0] - PLAYER_SLOT[0], path[0][1] - PLAYER_SLOT[1])
+        reason = f"walking to {selected.name or '?'}, {len(path)} steps"
+        return TargetingAction("step_closer", selected.battle_list_row, step, reason)
 
     def _near_creatures(self, state: WorldState, now: float) -> list[tuple[tuple[int, int], float]]:
         """``(slot, hp)`` of the creatures in range with a way to them, tile not skipped."""

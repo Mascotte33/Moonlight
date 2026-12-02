@@ -1143,7 +1143,9 @@ class GameLoop:
             return
         toggle = targeting.config.toggle_chase_hotkey
         # doc: docs/prs/attack-types.md#keep-distance
-        wanted_chase_mode = "none" if row.movement == "keep distance" else row.movement
+        # "follow" walks with the bot's own steps (through fields): the client's
+        # chase stays off (owner 2026-12-02).
+        wanted_chase_mode = "none"
         if snap.chase_mode is not None and snap.chase_mode != wanted_chase_mode:
             if toggle:
                 # The attack key waits until the screen shows the toggled mode.
