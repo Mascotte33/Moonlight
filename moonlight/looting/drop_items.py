@@ -186,8 +186,8 @@ _ITEM_MIN_PIXELS = 30
 #: item. A burnt torch (70 dark pixels) fit inside a sword ring and rainbow waffles
 #: and threw them away (owner 2026-12-02); around a real item the slot is plain.
 _EMPTY_MAX_ITEM_SHARE = 0.1
-#: The slot's usual colour is no brighter than this ...
-_SLOT_MAX_BRIGHT = 110
+#: The slot's usual colour (tinted by the item's value) is no brighter than this ...
+_SLOT_MAX_BRIGHT = 150
 #: ... and its pixels stray from it by at most this much.
 _SLOT_MAX_OFF = 50
 #: Pixels at the slot's edge left out.

@@ -311,3 +311,27 @@ def test_an_item_on_a_tinted_framed_slot_is_found(tmp_path) -> None:  # type: ig
     frame[10:38, 10:38] = (36, 60, 37)  # ... around the tinted slot
     frame[14:34, 20:26] = (140, 120, 90)
     assert find_item(frame, path) is not None
+
+
+@pytest.mark.parametrize(
+    "colour",
+    [(120, 120, 120), (30, 200, 30), (40, 90, 230), (170, 50, 220), (230, 200, 40)],
+    ids=["gray", "green", "blue", "purple", "yellow"],
+)
+def test_an_item_with_any_value_frame_is_found(tmp_path, colour) -> None:  # type: ignore[no-untyped-def]
+    """The client frames and tints a slot by the item's price on the world (2026-12-02)."""
+    import cv2 as _cv2
+    import numpy as _np
+
+    from moonlight.looting.drop_items import find_item
+
+    item = _np.zeros((32, 32, 4), _np.uint8)
+    item[6:26, 12:18] = (90, 120, 140, 255)
+    path = tmp_path / "item.png"
+    _cv2.imwrite(str(path), item)
+    tint = (0.65 * _np.array((50, 50, 50)) + 0.35 * _np.array(colour)).astype(_np.uint8)
+    frame = _np.full((48, 48, 3), 50, _np.uint8)
+    frame[8:40, 8:40] = colour
+    frame[10:38, 10:38] = tint
+    frame[14:34, 20:26] = (140, 120, 90)
+    assert find_item(frame, path) is not None
