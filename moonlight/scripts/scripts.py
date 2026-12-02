@@ -527,6 +527,9 @@ class ScriptRunner:
         if extras is None or not extras.config.ring_hotkey:
             raise RuntimeError("bot.ring needs Extras on and a ring hotkey set")
         extras.config = replace(extras.config, ring=on)
+        from moonlight.extras.extras import remember_ring
+
+        remember_ring(on)
         if not on:
             extras.take_ring_off(extras.config.ring_hotkey)  # pressed until the slot shows empty
         log.info("script: ring %s", "on" if on else "off (taken off)")

@@ -46,3 +46,11 @@ def _echo_raid_duds_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(
         "moonlight.cavebot.floor_changes.FLOOR_CHANGES_FILE", tmp_path / "floor_changes.csv"
     )
+
+
+@pytest.fixture(autouse=True)
+def _ring_memory(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
+    """Ring scripts remember into a temporary file, never data/ring_on.txt."""
+    from moonlight.extras import extras
+
+    monkeypatch.setattr(extras, "RING_MEMORY", tmp_path / "ring_on.txt")

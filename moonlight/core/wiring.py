@@ -9,6 +9,7 @@ drive the real wiring with ``FakeInput`` and synthetic frames.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 import shutil
@@ -768,12 +769,19 @@ def build_modules(
         m.scripts.rotation = Rotation(
             config.rotation, clock=clock or time.monotonic, window_title=config.window_title
         )
-    from moonlight.extras.extras import Extras
+    from moonlight.extras.extras import Extras, forget_ring, remembered_ring
 
     if prev is not None and prev.extras is not None and same("extras"):
         m.extras = prev.extras  # keeps the player timers
     else:
-        m.extras = Extras(config.extras, grab=screen_grab, clock=clock or time.monotonic)
+        extras_config = config.extras
+        ring = remembered_ring()
+        if prev is None and ring is not None and extras_config.ring_hotkey:
+            extras_config = dataclasses.replace(extras_config, ring=ring)  # a restart mid-hunt
+            logger.info("extras: ring %s, as the last ring script left it", "on" if ring else "off")
+        elif prev is not None:
+            forget_ring()  # changed in the Extras tab: the tab decides
+        m.extras = Extras(extras_config, grab=screen_grab, clock=clock or time.monotonic)
         was = prev.extras if prev is not None else None
         if was is not None and was.ring_off_pending:
             m.extras.take_ring_off(was.ring_off_pending)  # a ring_off still pressing
