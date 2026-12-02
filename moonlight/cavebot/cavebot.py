@@ -310,6 +310,8 @@ _JUMP_TILES = 2
 _KEY_RETRY = 0.7
 #: Outlasts bumping all 8 neighbours (2 presses each); a creature walking off frees its tile.
 _BLOCK_TTL = 12.0
+#: Times a script is run again in a minute when the way past it is blocked.
+_SCRIPT_REDOS = 3
 #: With no way past the blocked tiles (a player on the only path), they are
 #: tried again this often.
 _BLOCKED_RETRY = 2.0
@@ -554,6 +556,8 @@ class Cavebot:
         self._clock = clock if clock is not None else time.monotonic
         #: Waypoint index -> when it was skipped as unreachable (loop guard).
         self._unreachable_skips: dict[int, list[float]] = {}
+        #: Waypoint index of a script -> when it was run again after a block.
+        self._script_redos: dict[int, list[float]] = {}
         self._resyncs: dict[int, list[float]] = {}
         #: The last floor resync: (waypoint before it, its floor, when, where).
         self._last_resync: tuple[int, int, float, Position] | None = None
@@ -1608,6 +1612,40 @@ class Cavebot:
         self._halt("unreachable_loop")
         return True
 
+    def _redo_script(self, pos: Position) -> bool:
+        """Run the script just passed again when the way past it is blocked.
+
+        A door script (``door_up``) that did not open the door, or a creature
+        standing in it, left the route blocked for good: the script only ran
+        once (owner 2026-12-02: stuck 100 times at the cave door). Only a script
+        within 2 waypoints back, with its stand (the positional waypoint
+        before it) within 3 tiles, and at most ``_SCRIPT_REDOS`` times a minute.
+        """
+        wps = self.route.waypoints
+        now = self._clock()
+        for index in range(self.route.current - 1, max(self.route.current - 3, -1), -1):
+            wp = wps[index]
+            if wp.action != "script" or wp.label in ("targeting_off", "targeting_on"):
+                continue
+            stand = next((w for w in reversed(wps[:index]) if has_tile(w)), None)
+            if stand is None or stand.z != pos.z:
+                return False
+            if max(abs(stand.x - pos.x), abs(stand.y - pos.y)) > 3:
+                return False
+            times = [t for t in self._script_redos.get(index, []) if now - t < 60.0]
+            if len(times) >= _SCRIPT_REDOS:
+                return False
+            self._script_redos[index] = [*times, now]
+            logger.info(
+                "cavebot: [stuck: blocked-tile] no way past after script %r, running it again",
+                wp.label,
+            )
+            self.route.current = index
+            self._blocked.clear()
+            self._target = self._retried_target = None
+            return True
+        return False
+
     def _skip_unreachable(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> None:
         """Move on to the next waypoint with a path over *walkable*.
 
@@ -1618,6 +1656,8 @@ class Cavebot:
 
         # doc: docs/prs/client-hotkeys.md#next-waypoint-when-stuck
         """
+        if self._redo_script(pos):
+            return
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
         for _ in range(len(self.route.waypoints)):
