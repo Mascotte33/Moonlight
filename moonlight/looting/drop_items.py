@@ -20,6 +20,7 @@ import difflib
 import functools
 import logging
 import random
+import shutil
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -46,6 +47,7 @@ __all__ = [
     "DEPOSITING_FILE",
     "DROPPING_FILE",
     "DROP_ITEMS_DIR",
+    "profile_lists_dir",
     "DropItems",
     "deposit_pictures",
     "depositing",
@@ -83,6 +85,21 @@ Point = tuple[int, int]
 DROPPING_FILE = "dropping.txt"
 #: The names a ``deposit`` puts in the depot, one per line, same folder.
 DEPOSITING_FILE = "depositing.txt"
+
+
+def profile_lists_dir(base: Path, profile: str) -> Path:
+    """The drop and deposit lists of *profile*: ``base/profiles/<profile>``.
+
+    Each profile keeps its own lists (owner 2026-12-02). A profile without
+    them yet starts from the lists all profiles shared before.
+    """
+    folder = base / "profiles" / profile
+    if not folder.exists():
+        folder.mkdir(parents=True)
+        for name in (DROPPING_FILE, DEPOSITING_FILE):
+            if (base / name).exists():
+                shutil.copy2(base / name, folder / name)
+    return folder
 
 
 def dropping(folder: Path) -> list[str]:

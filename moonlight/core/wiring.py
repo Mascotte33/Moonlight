@@ -825,7 +825,9 @@ def build_modules(
                 clock=clock,
                 scripts=m.scripts,
                 supplies_low=supplies_low(config.refill, screen_grab),
-                deposit_pictures=functools.partial(deposit_pictures, data_dir() / DROP_ITEMS_DIR),
+                deposit_pictures=lambda: deposit_pictures(
+                    _profile_lists(data_dir() / DROP_ITEMS_DIR)
+                ),
                 potion_counts=None if screen_grab is None else PotionCounter(screen_grab).counts,
             )
             if prev is None or prev.cavebot is None:
@@ -857,7 +859,7 @@ def build_modules(
                     clicker.to_wire,
                     screen_grab,
                     profile.get_region("game_grid").to_tuple,
-                    functools.partial(drop_pictures, data_dir() / DROP_ITEMS_DIR),
+                    lambda: drop_pictures(_profile_lists(data_dir() / DROP_ITEMS_DIR)),
                     walkable,
                     clock=clock or time.monotonic,
                     background=True,
@@ -885,3 +887,12 @@ def capture_providers(
         "on_clicker": grabber.attach,
         "screen_grab": capture.get_frame,
     }
+
+
+def _profile_lists(base: Path) -> Path:
+    """The picked profile's drop and deposit lists, read again each time (a profile
+    switch takes effect at once)."""
+    from moonlight.gui.loop_factory import picked_config
+    from moonlight.looting.drop_items import profile_lists_dir
+
+    return profile_lists_dir(base, picked_config().stem)
