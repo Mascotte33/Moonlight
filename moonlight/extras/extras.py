@@ -25,11 +25,51 @@ from moonlight.core.state import WorldState
 from moonlight.healing.healing import check_hotkey
 from moonlight.perception.pictures import for_this_os
 
-__all__ = ["ICONS", "ICONS_DIR", "Extras", "ExtrasConfig", "locate", "pm_shown", "save_screenshot"]
+__all__ = [
+    "RING_MEMORY",
+    "forget_ring",
+    "remember_ring",
+    "remembered_ring",
+    "ICONS",
+    "ICONS_DIR",
+    "Extras",
+    "ExtrasConfig",
+    "locate",
+    "pm_shown",
+    "save_screenshot",
+]
 
 logger = logging.getLogger(__name__)
 
 ICONS_DIR = Path("data/templates/icons")
+#: The last ring_on / ring_off of a script, so a restart mid-hunt keeps the ring
+#: on (owner 2026-12-02). A change in the Extras tab forgets it.
+RING_MEMORY = Path("data/ring_on.txt")
+
+
+def remember_ring(on: bool, path: Path | None = None) -> None:
+    path = path or RING_MEMORY
+    try:
+        path.write_text("on\n" if on else "off\n", encoding="utf-8")
+    except OSError:
+        logger.warning("extras: could not save the ring state to %s", path)
+
+
+def remembered_ring(path: Path | None = None) -> bool | None:
+    """The last script ring state; None when there is none."""
+    path = path or RING_MEMORY
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return {"on": True, "off": False}.get(text)
+
+
+def forget_ring(path: Path | None = None) -> None:
+    path = path or RING_MEMORY
+    path.unlink(missing_ok=True)
+
+
 #: Picture name -> what it shows.
 ICONS = {
     "hungry": "the hungry icon in the status icon row",

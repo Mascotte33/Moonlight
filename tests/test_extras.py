@@ -279,3 +279,16 @@ def test_a_ring_switched_off_is_pressed_until_the_slot_shows_empty() -> None:
     assert extras.due(walking=False) is None  # off now
     extras.icons = frozenset()
     assert extras.due(walking=False) is None
+
+
+def test_the_ring_state_is_remembered(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from moonlight.extras.extras import forget_ring, remember_ring, remembered_ring
+
+    path = tmp_path / "ring.txt"
+    assert remembered_ring(path) is None
+    remember_ring(True, path)
+    assert remembered_ring(path) is True
+    remember_ring(False, path)
+    assert remembered_ring(path) is False
+    forget_ring(path)
+    assert remembered_ring(path) is None
