@@ -16,6 +16,8 @@ no free sqm the round ends and the next timer tries again.
 
 from __future__ import annotations
 
+import difflib
+import functools
 import logging
 import random
 import time
@@ -29,18 +31,30 @@ import numpy as np
 from moonlight.core.hand import Hand, Send
 from moonlight.core.state import WorldState
 from moonlight.hardware.input import ClickSide, InputBackend
+from moonlight.looting.item_catalogue import (
+    back_up,
+    item_names,
+    item_pictures,
+    prune_backups,
+    read_names,
+    write_names,
+)
 from moonlight.perception.corpses import slot_ring
 from moonlight.perception.creatures import PLAYER_SLOT
 
 __all__ = [
+    "DEPOSITING_FILE",
     "DROPPING_FILE",
     "DROP_ITEMS_DIR",
     "DropItems",
-    "drop_picture_path",
+    "deposit_pictures",
+    "depositing",
     "drop_pictures",
     "dropping",
+    "find_item",
     "free_drop_slots",
-    "saved_pictures",
+    "retire_clipped_pictures",
+    "set_depositing",
     "set_dropping",
 ]
 
@@ -65,46 +79,91 @@ log = logging.getLogger(__name__)
 Point = tuple[int, int]
 
 
-#: The names on the drop list, one per line, next to the saved pictures.
+#: The names on the drop list, one per line, in the drop items folder.
 DROPPING_FILE = "dropping.txt"
-
-
-def saved_pictures(folder: Path) -> list[Path]:
-    """Every item picture clipped into *folder*, by name (dropped or not)."""
-    return sorted(folder.glob("*.png"))
+#: The names a ``deposit`` puts in the depot, one per line, same folder.
+DEPOSITING_FILE = "depositing.txt"
 
 
 def dropping(folder: Path) -> list[str]:
-    """The names on the drop list; with no list yet, every saved picture."""
-    path = folder / DROPPING_FILE
-    if not path.exists():
-        return [p.stem for p in saved_pictures(folder)]
-    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    """The item names on the drop list."""
+    return read_names(folder / DROPPING_FILE)
 
 
 def set_dropping(folder: Path, names: list[str]) -> None:
     """Save the drop list (unique names, in order)."""
-    folder.mkdir(parents=True, exist_ok=True)
-    unique = list(dict.fromkeys(names))
-    (folder / DROPPING_FILE).write_text("".join(f"{n}\n" for n in unique), encoding="utf-8")
+    write_names(folder / DROPPING_FILE, names)
+
+
+def depositing(folder: Path) -> list[str]:
+    """The item names on the deposit list."""
+    return read_names(folder / DEPOSITING_FILE)
+
+
+def set_depositing(folder: Path, names: list[str]) -> None:
+    """Save the deposit list (unique names, in order)."""
+    write_names(folder / DEPOSITING_FILE, names)
 
 
 def drop_pictures(folder: Path) -> list[Path]:
-    """The pictures of the items on the drop list, by name."""
-    names = set(dropping(folder))
-    return [p for p in saved_pictures(folder) if p.stem in names]
+    """Every picture (all looks) of the items on the drop list."""
+    return [p for name in dropping(folder) for p in item_pictures(name)]
 
 
-def drop_picture_path(folder: Path, name: str) -> Path:
-    """Where the picture of item *name* is saved ("+" on the Cavebot tab).
+def deposit_pictures(folder: Path) -> list[Path]:
+    """Every picture (all looks) of the items on the deposit list."""
+    return [p for name in depositing(folder) for p in item_pictures(name)]
 
-    Raises:
-        ValueError: On an empty name or one a file name cannot hold.
-    """
-    name = name.strip()
-    if not name or any(c in name for c in '\\/:*?"<>|') or name.startswith("."):
-        raise ValueError(f"not an item name: {name!r}")
-    return folder / f"{name}.png"
+
+def retire_clipped_pictures(folder: Path) -> None:
+    """Rename the list entries to the client's item names, move the old clipped
+    pictures into a backup (owner 2026-12-02: the client's own pictures replace
+    them) and delete backups older than a week."""
+    clips = sorted(folder.glob("*.png"))
+    if clips:
+        for read, write in ((dropping, set_dropping), (depositing, set_depositing)):
+            write(folder, [client_name(name, folder / f"{name}.png") for name in read(folder)])
+        back_up(clips, folder)
+    prune_backups(folder)
+
+
+def client_name(name: str, clip: Path) -> str:
+    """The client's name of the item an old list entry *name* (clipped at *clip*)
+    stands for: the item whose picture holds the clip exactly, else *name* without
+    a number or plural "s" when that is an item, else *name* as is."""
+    known = item_names()
+    if name in known:
+        return name
+    loaded = _load(clip) if clip.exists() else None
+    if loaded is not None:
+        exact = []
+        for other in known:
+            for path in item_pictures(other):
+                frame = _padded(path)
+                found = None if frame is None else _scores(frame, clip)
+                if found is not None and float(np.nanmin(found[0])) == 0.0:
+                    exact.append(other)
+                    break
+        if exact:
+            return difflib.get_close_matches(name, exact, 1, 0.0)[0]
+    plain = name.rstrip("0123456789").strip()
+    for guess in (plain, plain.removesuffix("s"), plain.replace("-", " ")):
+        if guess in known:
+            return guess
+    return name
+
+
+@functools.cache
+def _padded(path: Path, pad: int = 8, gray: int = 64) -> np.ndarray | None:
+    """A client picture drawn on a plain gray slot, *pad* px all round."""
+    raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if raw is None or raw.ndim != 3 or raw.shape[2] != 4:
+        return None
+    h, w = raw.shape[:2]
+    slot = np.full((h + 2 * pad, w + 2 * pad, 3), gray, np.uint8)
+    rgb = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGB)
+    slot[pad : pad + h, pad : pad + w] = np.where(raw[:, :, 3:] > 0, rgb, gray)
+    return slot
 
 
 #: Largest squared colour difference per pixel and channel of the item's body that is
@@ -127,6 +186,33 @@ _ITEM_MIN_PIXELS = 30
 _PICTURES: dict[Path, tuple[float, np.ndarray, np.ndarray, float, int]] = {}
 
 
+def _load(path: Path) -> tuple[np.ndarray, np.ndarray] | None:
+    """The item picture at *path* as RGB and the pixels of the item itself.
+
+    A client picture (RGBA) keeps its opaque pixels. An old clipped one (the
+    frame's RGB as is) keeps its coloured or bright pixels: the slot behind is
+    plain gray, lighter or darker by backpack (2026-11-22: a torch clipped on a
+    lighter slot never matched). The stack count's corner is left out.
+    """
+    raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if raw is None or raw.ndim != 3:
+        return None
+    if raw.shape[2] == 4:
+        pic = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGB)
+        keep = raw[:, :, 3] > 0
+    else:
+        pic = raw
+        px = pic.astype(np.int32)
+        spread = px.max(axis=2) - px.min(axis=2)
+        keep = (spread > _ITEM_SATURATION) | (px.max(axis=2) >= _ITEM_BRIGHT)
+    h, w = pic.shape[:2]
+    keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    if keep.sum() < _ITEM_MIN_PIXELS:  # a plain gray item: the whole picture
+        keep[:] = raw.shape[2] != 4 or raw[:, :, 3] > 0
+        keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    return pic, keep
+
+
 def _picture(path: Path) -> tuple[np.ndarray, np.ndarray, float, int] | None:
     """The item at *path* as a float mask, the masked picture, Σ mask·pic² and the
     masked value count, cached until the file changes."""
@@ -137,19 +223,10 @@ def _picture(path: Path) -> tuple[np.ndarray, np.ndarray, float, int] | None:
     cached = _PICTURES.get(path)
     if cached is not None and cached[0] == mtime:
         return cached[1:]
-    pic = cv2.imread(str(path))  # the file holds the frame's RGB as is
-    if pic is None:
+    loaded = _load(path)
+    if loaded is None:
         return None
-    h, w = pic.shape[:2]
-    # Only the item's own pixels: the slot behind it is lighter or darker by
-    # backpack and client (2026-11-22: a torch clipped on a lighter slot never
-    # matched). The slot is plain gray; items are coloured or bright.
-    px = pic.astype(np.int32)
-    keep = (px.max(axis=2) - px.min(axis=2) > _ITEM_SATURATION) | (px.max(axis=2) >= _ITEM_BRIGHT)
-    keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
-    if keep.sum() < _ITEM_MIN_PIXELS:  # a plain gray item: the whole picture
-        keep[:] = True
-        keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    pic, keep = loaded
     mask = np.repeat(keep[:, :, None], 3, axis=2).astype(np.float32)
     masked = mask * pic.astype(np.float32)
     entry = (mtime, mask, masked, float((masked * pic).sum()), int(mask.sum()))
@@ -175,7 +252,7 @@ def _scores(frame: np.ndarray, path: Path) -> tuple[np.ndarray, int, int] | None
     i2 = cv2.matchTemplate(image * image, mask, cv2.TM_CCORR)
     it = cv2.matchTemplate(image, masked, cv2.TM_CCORR)
     scores = np.maximum(i2 - 2.0 * it + sum_t2, 0.0)
-    return scores / float(count), w, h
+    return scores / float(max(count, 1)), w, h
 
 
 def find_item(frame: np.ndarray, path: Path) -> Point | None:
@@ -238,7 +315,7 @@ class DropItems:
         to_wire: Callable[[Point], Point],
         grab: Callable[[], np.ndarray],
         game_region: tuple[int, int, int, int],
-        pictures_dir: Path,
+        pictures: Callable[[], list[Path]],
         walkable: Callable[[int, int, int], bool] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
@@ -253,7 +330,8 @@ class DropItems:
         self._to_wire = to_wire
         self._grab = grab
         self._game_region = game_region
-        self.pictures_dir = pictures_dir
+        #: The pictures of the items to drop (read each look: the list may change).
+        self.pictures = pictures
         self._walkable = walkable
         self._clock = clock
         self._rng = rng or random.Random()
@@ -436,10 +514,10 @@ class DropItems:
             return False
         path, (x, y) = self._dragged
         frame = self._grab()
-        pic = cv2.imread(str(path))
-        if pic is None:
+        loaded = _load(path)
+        if loaded is None:
             return False
-        h, w = pic.shape[:2]
+        h, w = loaded[0].shape[:2]
         pad = SAME_SPOT_PIXELS
         top, left = max(0, y - h // 2 - pad), max(0, x - w // 2 - pad)
         spot = find_item(np.ascontiguousarray(frame[top : y + h, left : x + w]), path)
@@ -472,7 +550,7 @@ class DropItems:
         right = self._game_region[0] + self._game_region[2]
         side = np.ascontiguousarray(frame[:, right:])
         found = []
-        for path in drop_pictures(self.pictures_dir):
+        for path in self.pictures():
             at = find_item(side, path)
             if at is None:
                 continue

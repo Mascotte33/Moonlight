@@ -14,6 +14,9 @@ from __future__ import annotations
 import io
 import json
 import lzma
+import struct
+import subprocess
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,12 +31,15 @@ __all__ = [
     "appearances",
     "creatures",
     "extract",
+    "qt_resources",
     "read_sheet",
 ]
 
 CLIENT_ASSETS = (
     Path.home() / ".local/share/CipSoft GmbH/Tibia/packages/Tibia/assets"
 )
+#: The client's Qt resource file (fonts, icons, cursors), next to ``assets``.
+RESOURCES = "bin/graphics_resources.rcc"
 SHEET = 384  # px, every sprite sheet
 SPRITE_SIZE = {0: (32, 32), 1: (32, 64), 2: (64, 32), 3: (64, 64)}  # spritetype -> (w, h)
 _KINDS = {1: "object", 2: "outfit", 3: "effect", 4: "missile"}
@@ -256,6 +262,47 @@ def read_sprites(wanted: set[int], folder: Path = CLIENT_ASSETS) -> dict[int, np
     return out
 
 
+# -- Qt resources --------------------------------------------------------------
+
+
+def qt_resources(path: Path, prefix: str = "") -> dict[str, bytes]:
+    """Files of a Qt ``.rcc`` resource file whose path starts with *prefix*."""
+    b = path.read_bytes()
+    if b[:4] != b"qres":
+        raise ValueError(f"{path} is not a Qt resource file")
+    version, tree, data, names = struct.unpack(">IIII", b[4:20])
+    entry = 22 if version >= 2 else 14
+    out: dict[str, bytes] = {}
+
+    def name(offset: int) -> str:
+        (n,) = struct.unpack(">H", b[names + offset : names + offset + 2])
+        return b[names + offset + 6 : names + offset + 6 + 2 * n].decode("utf-16-be")
+
+    def walk(i: int, parent: str) -> None:
+        o = tree + i * entry
+        name_offset, flags = struct.unpack(">IH", b[o : o + 6])
+        here = f"{parent}/{name(name_offset)}" if i else ""
+        if flags & 2:  # directory
+            count, first = struct.unpack(">II", b[o + 6 : o + 14])
+            for k in range(count):
+                walk(first + k, here)
+            return
+        if not here.lstrip("/").startswith(prefix):
+            return
+        (offset,) = struct.unpack(">I", b[o + 10 : o + 14])
+        (size,) = struct.unpack(">I", b[data + offset : data + offset + 4])
+        blob = b[data + offset + 4 : data + offset + 4 + size]
+        if flags & 1:
+            blob = zlib.decompress(blob[4:])
+        elif flags & 4:
+            unzstd = ["zstd", "-dc"]
+            blob = subprocess.run(unzstd, input=blob, capture_output=True, check=True).stdout
+        out[here.lstrip("/")] = blob
+
+    walk(0, "")
+    return out
+
+
 # -- the bot's copy ------------------------------------------------------------
 
 
@@ -299,5 +346,8 @@ def extract(out: Path, folder: Path = CLIENT_ASSETS) -> dict[str, int]:
             Image.fromarray(pictures[sprite]).save(out / picture)
         creature = {"race": c.race, "looktype": c.looktype, "boss": c.boss, "picture": picture}
         index["creatures"][c.name] = creature  # type: ignore[index]
+    for rel, blob in qt_resources(folder.parent / RESOURCES, "fonts/").items():
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        (out / rel).write_bytes(blob)
     (out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
     return {"objects": len(index["objects"]), "creatures": len(index["creatures"])}  # type: ignore[arg-type]

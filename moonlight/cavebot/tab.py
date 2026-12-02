@@ -10,7 +10,6 @@ and reach the route file only on Save.
 
 from __future__ import annotations
 
-import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import replace
@@ -48,6 +47,7 @@ from moonlight.cavebot.town import item_names, item_picture
 from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError
 from moonlight.core.state import Position, WorldState
 from moonlight.gui import loop_factory, theme
+from moonlight.gui.item_list import ItemList
 from moonlight.gui.loop_factory import load_real_config, picked_config
 from moonlight.gui.settings_tab import plain_reason
 from moonlight.gui.tab_base import (
@@ -315,16 +315,8 @@ def _kind_heading(parent: ctk.CTkFrame, text: str) -> None:
     ).pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
 
 
-def _backpack_path() -> Path:
-    """The loot backpack picture ``Pick backpack`` saves and ``deposit`` drags."""
-    from moonlight.calibration.calibrate import data_dir
-    from moonlight.cavebot.town import BACKPACK_FILE
-
-    return data_dir() / BACKPACK_FILE
-
-
 def _drop_items_dir() -> Path:
-    """The item pictures "+" saves and drop items looks for (profiles folder)."""
+    """The drop and deposit lists (and the old clipped pictures' backups)."""
     from moonlight.calibration.calibrate import data_dir
     from moonlight.looting.drop_items import DROP_ITEMS_DIR
 
@@ -464,12 +456,8 @@ class CavebotTab(Tab):
         self.btn_refill_now = _button(refill, "Refill now", self._refill_now)
         self.btn_refill_now.pack(anchor="w", padx=theme.PAD, pady=(theme.UNIT, 0))
         # doc: docs/prs/depot.md#deposit-waypoint
-        pick = Row(refill)
-        pick.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        _button(pick, "Pick backpack", self._pick_backpack).pack(side="left")
-        self.lbl_backpack = ctk.CTkLabel(pick, text="")
-        self.lbl_backpack.pack(side="left", padx=(theme.UNIT, 0))
-        self._show_saved_backpack()
+        _kind_heading(refill, "Deposit these items")
+        self.deposit_list = self._item_list(refill, "depositing")
         # doc: docs/prs/depot.md#trade-waypoint
         Label(
             refill,
@@ -866,189 +854,34 @@ class CavebotTab(Tab):
     def _refill_now(self) -> None:
         self.lbl_msg.configure(text=refill_now(self.ctx.live_cavebot()))
 
-    def _pick_backpack(self) -> None:
-        """In 3 s, grab the client; the owner drags a box around the loot
-        backpack ``deposit`` drags (Enter saves, Esc cancels)."""
-        self.lbl_msg.configure(text="Show the client with the loot backpack (3 s)")
-        self._root.after(3000, self._cut_backpack)
-
-    def _cut_from_client(self, what: str) -> np.ndarray | None:
-        """A box the owner drags around *what* in a client screenshot (frame RGB), or None."""
-        import cv2
-
-        from moonlight.gui.loop_factory import RAISE_WAIT
-        from moonlight.perception.capture import ScreenCapture, focus_window
-
-        title_cfg = load_real_config().window_title
-        if self._capture is None or self._capture_title != title_cfg:
-            # Rebuilt when Settings' game window changed (another character).
-            self._capture = ScreenCapture(window_title=title_cfg)
-            self._capture_title = title_cfg
-        # The capture reads the screen: bring the client over this window first.
-        if focus_window(title_cfg):
-            self._root.update()
-            time.sleep(RAISE_WAIT)
-        frame = self._capture.get_frame()
-        title = f"Drag a box around {what}, then Enter (Esc cancels)"
-        cv2.namedWindow(title, cv2.WINDOW_NORMAL)
-        # Fullscreen and on top: the client has the focus, the box opened behind it.
-        cv2.setWindowProperty(title, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-        cv2.setWindowProperty(title, cv2.WND_PROP_TOPMOST, 1)
-        x, y, w, h = cv2.selectROI(title, cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-        cv2.destroyWindow(title)
-        if w == 0 or h == 0:
-            return None
-        return np.ascontiguousarray(frame[y : y + h, x : x + w])
-
-    def _cut_backpack(self) -> None:
-        import cv2
-
-        pic = self._cut_from_client("the loot backpack")
-        if pic is None:
-            self.lbl_msg.configure(text="Pick backpack: cancelled")
-            return
-        cv2.imwrite(str(_backpack_path()), pic)
-        self._show_backpack(pic)
-        self.lbl_msg.configure(text="Saved the loot backpack")
-
-    # doc: docs/prs/drop-items.md#drop-list
     def _build_drop_items(self, parent: ctk.CTkFrame) -> None:
-        """The drop list (picture and name per item) and the saved pictures to pick from.
-
-        "+" clips a new item into the saved pictures and the list; the dropdown
-        and "Add" put a saved item back on the list; "-" takes the selected row
-        off the list (its picture stays); "Delete" removes the dropdown's item
-        from the saved pictures.
-        """
+        """The drop list: items searched by name (the client's own pictures)."""
         _kind_heading(parent, "Drop these items")
-        buttons = Row(parent)
-        buttons.pack(fill="x", padx=theme.PAD)
-        for text, command in (("+", self._add_drop_item), ("-", self._remove_drop_item)):
-            button = _button(buttons, text, command)
-            button.configure(width=32)
-            button.pack(side="left", padx=(0, theme.UNIT))
-        saved = Row(parent)
-        saved.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        self.menu_saved_items = ctk.CTkOptionMenu(saved, values=[""], width=150)
-        self.menu_saved_items.pack(side="left", padx=(0, theme.UNIT))
-        _button(saved, "Add", self._add_saved_item).pack(side="left", padx=(0, theme.UNIT))
-        _button(saved, "Delete", self._delete_saved_item).pack(side="left")
-        self.frm_drop = Row(parent)
-        self.frm_drop.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        self._drop_selected: Path | None = None
-        self._show_drop_items()
+        self.drop_list = self._item_list(parent, "dropping")
 
-    def _show_drop_items(self) -> None:
-        """Redraw the list and the saved-item dropdown from disk; a click selects a row."""
-        import cv2
+    def _item_list(self, parent: ctk.CTkFrame, which: str) -> ItemList:
+        """The drop or deposit list (*which*) with its search box."""
+        from moonlight.looting import drop_items
+        from moonlight.looting.item_catalogue import item_names, item_pictures, search_items
 
-        from moonlight.looting.drop_items import drop_pictures, saved_pictures
-
-        names = [p.stem for p in saved_pictures(_drop_items_dir())]
-        self.menu_saved_items.configure(values=names or [""])
-        if self.menu_saved_items.get() not in names:
-            self.menu_saved_items.set(names[0] if names else "")
-        for row in self.frm_drop.winfo_children():
-            row.destroy()
-        for path in drop_pictures(_drop_items_dir()):
-            pic = cv2.imread(str(path))  # the file holds the frame's RGB as is
-            if pic is None:
-                continue
-            image = Image.fromarray(pic)
-            row = ctk.CTkButton(
-                self.frm_drop,
-                text=path.stem,
-                image=ctk.CTkImage(image, size=image.size),
-                anchor="w",
-                fg_color=theme.HOVER if path == self._drop_selected else "transparent",
-                hover_color=theme.HOVER,
-                command=partial(self._select_drop_item, path),
-            )
-            row.pack(fill="x")
-
-    def _select_drop_item(self, path: Path) -> None:
-        self._drop_selected = path
-        self._show_drop_items()
-
-    def _add_saved_item(self) -> None:
-        """Put the dropdown's saved item on the drop list."""
-        from moonlight.looting.drop_items import dropping, set_dropping
-
-        name = self.menu_saved_items.get()
-        if not name:
-            self.lbl_msg.configure(text="No saved items yet: clip one with +")
-            return
-        set_dropping(_drop_items_dir(), [*dropping(_drop_items_dir()), name])
-        self._show_drop_items()
-        self.lbl_msg.configure(text=f"Will drop {name}")
-
-    def _delete_saved_item(self) -> None:
-        """Delete the dropdown's item: its picture and its place on the list."""
-        from moonlight.looting.drop_items import dropping, set_dropping
-
-        name = self.menu_saved_items.get()
-        if not name or not messagebox.askyesno("Delete", f"Delete the saved picture of {name}?"):
-            return
         folder = _drop_items_dir()
-        (folder / f"{name}.png").unlink(missing_ok=True)
-        set_dropping(folder, [n for n in dropping(folder) if n != name])
-        self._drop_selected = None
-        self._show_drop_items()
-        self.lbl_msg.configure(text=f"Deleted {name}")
-
-    def _add_drop_item(self) -> None:
-        """Grab the client at once; the owner boxes the item, then names it."""
-        self._cut_drop_item()
-
-    def _cut_drop_item(self) -> None:
-        import cv2
-
-        from moonlight.looting.drop_items import drop_picture_path, dropping, set_dropping
-
-        pic = self._cut_from_client("the item (leave out its count)")
-        if pic is None:
-            self.lbl_msg.configure(text="Add item: cancelled")
-            return
-        # Tk's own prompt: customtkinter's dialog could not be closed on Linux.
-        self._root.lift()
-        name = simpledialog.askstring(
-            "Add item", "Item name (e.g. leather boots):", parent=self._root
+        drop_items.retire_clipped_pictures(folder)
+        load = getattr(drop_items, which)
+        save = getattr(drop_items, f"set_{which}")
+        empty = (
+            "No items: run tools/extract_client_assets.py first" if not item_names()
+            else "No items yet: type a name above"
+        )  # fmt: skip
+        items = ItemList(
+            parent,
+            load=partial(load, folder),
+            save=partial(save, folder),
+            search=search_items,
+            pictures=item_pictures,
+            empty_text=empty,
         )
-        try:
-            path = drop_picture_path(_drop_items_dir(), name or "")
-        except ValueError as error:
-            self.lbl_msg.configure(text=str(error))
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(path), pic)
-        set_dropping(path.parent, [*dropping(path.parent), path.stem])
-        self._drop_selected = path
-        self._show_drop_items()
-        self.lbl_msg.configure(text=f"Will drop {path.stem}")
-
-    def _remove_drop_item(self) -> None:
-        if self._drop_selected is None:
-            self.lbl_msg.configure(text="Click an item first")
-            return
-        from moonlight.looting.drop_items import dropping, set_dropping
-
-        folder, name = self._drop_selected.parent, self._drop_selected.stem
-        set_dropping(folder, [n for n in dropping(folder) if n != name])  # the picture stays
-        self.lbl_msg.configure(text=f"Will not drop {name} (still in the saved items)")
-        self._drop_selected = None
-        self._show_drop_items()
-
-    def _show_saved_backpack(self) -> None:
-        """Show the backpack picked earlier (saved in the profiles folder)."""
-        import cv2
-
-        pic = cv2.imread(str(_backpack_path()))  # the file holds the frame's RGB as is
-        if pic is not None:
-            self._show_backpack(pic)
-
-    def _show_backpack(self, pic: np.ndarray) -> None:
-        image = Image.fromarray(pic)
-        self.lbl_backpack.configure(image=ctk.CTkImage(image, size=image.size))
+        items.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        return items
 
     def _cursor_text(self) -> str:
         from moonlight.perception.capture import ScreenCapture

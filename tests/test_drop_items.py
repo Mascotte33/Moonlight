@@ -14,8 +14,6 @@ import pytest
 from moonlight.core.state import Monster, Position, WorldState
 from moonlight.looting.drop_items import (
     DropItems,
-    drop_picture_path,
-    drop_pictures,
     free_drop_slots,
 )
 
@@ -75,7 +73,7 @@ def dropper(tmp_path: Path, frames: list[np.ndarray], clock: Clock, inp: Input) 
         lambda point: point,
         grab,
         GRID,
-        tmp_path,
+        lambda: sorted(tmp_path.glob("*.png")),
         clock=clock,
         rng=random.Random(0),
     )
@@ -87,13 +85,6 @@ def run_round(drop: DropItems, clock: Clock, state: WorldState, ticks: int = 40)
             return
         drop.step(state)
         clock.now += 0.05
-
-
-def test_item_names_become_file_names(tmp_path: Path) -> None:
-    assert drop_picture_path(tmp_path, " leather boots ") == tmp_path / "leather boots.png"
-    for bad in ("", "  ", "a/b", "..", "x?"):
-        with pytest.raises(ValueError, match="not an item name"):
-            drop_picture_path(tmp_path, bad)
 
 
 def test_free_slots_are_within_2_with_mine_and_skip_creatures_and_walls() -> None:
@@ -160,18 +151,48 @@ def test_a_monster_mid_round_does_not_stop_it(tmp_path: Path) -> None:
     assert not drop.in_round  # ended because the item is gone, not for the monsters
 
 
-def test_the_drop_list_is_apart_from_the_saved_pictures(tmp_path: Path) -> None:
-    from moonlight.looting.drop_items import dropping, saved_pictures, set_dropping
+def test_the_lists_hold_names_and_match_every_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from moonlight.looting import drop_items
+    from moonlight.looting.drop_items import depositing, dropping, set_depositing, set_dropping
 
-    for name in ("boots", "leather armor", "fish"):
-        (tmp_path / f"{name}.png").write_bytes(b"x")
-    assert dropping(tmp_path) == ["boots", "fish", "leather armor"]  # no list yet: all
     set_dropping(tmp_path, ["fish", "boots", "fish"])
-    assert dropping(tmp_path) == ["fish", "boots"]
-    assert [p.stem for p in drop_pictures(tmp_path)] == ["boots", "fish"]
-    set_dropping(tmp_path, ["boots"])  # "-": off the list, the picture stays
-    assert [p.stem for p in saved_pictures(tmp_path)] == ["boots", "fish", "leather armor"]
-    assert [p.stem for p in drop_pictures(tmp_path)] == ["boots"]
+    assert dropping(tmp_path) == ["fish", "boots"]  # no duplicates
+    set_depositing(tmp_path, ["fish"])
+    assert depositing(tmp_path) == ["fish"]  # one item may be on both lists
+    looks = {"fish": [Path("a.png"), Path("b.png")], "boots": [Path("c.png")]}
+    monkeypatch.setattr(drop_items, "item_pictures", lambda name: looks.get(name, []))
+    assert drop_items.drop_pictures(tmp_path) == [Path("a.png"), Path("b.png"), Path("c.png")]
+    assert drop_items.deposit_pictures(tmp_path) == [Path("a.png"), Path("b.png")]
+
+
+def test_old_clipped_pictures_go_to_a_backup_kept_a_week(tmp_path: Path) -> None:
+    import os
+    import time
+
+    from moonlight.looting.drop_items import retire_clipped_pictures
+
+    (tmp_path / "boots.png").write_bytes(b"x")
+    retire_clipped_pictures(tmp_path)
+    (backup,) = tmp_path.glob("backup-*")
+    assert (backup / "boots.png").exists() and not (tmp_path / "boots.png").exists()
+    week_ago = time.time() - 8 * 86400
+    os.utime(backup, (week_ago, week_ago))
+    retire_clipped_pictures(tmp_path)
+    assert not backup.exists()
+
+
+def test_a_client_picture_matches_by_its_opaque_pixels(tmp_path: Path) -> None:
+    from moonlight.looting.drop_items import find_item
+
+    rgba = np.zeros((32, 32, 4), np.uint8)
+    rgba[4:20, 6:22, :3] = np.random.default_rng(3).integers(0, 255, (16, 16, 3))
+    rgba[4:20, 6:22, 3] = 255
+    cv2.imwrite(str(tmp_path / "gem.png"), cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA))
+    frame = np.full((80, 80, 3), 70, np.uint8)  # a gray slot behind the item
+    frame[30:62, 20:52] = np.where(rgba[:, :, 3:] > 0, rgba[:, :, :3], 70)
+    assert find_item(frame, tmp_path / "gem.png") == (36, 46)
 
 
 def test_only_the_clipped_item_itself_is_found(tmp_path: Path) -> None:
