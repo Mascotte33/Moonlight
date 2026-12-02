@@ -488,6 +488,27 @@ def test_follow_row_does_not_step_away() -> None:
     assert rows(MonsterRow(name="Wolf")).decide(keep_distance_state((8, 5)), 0.0) is None
 
 
+def test_follow_row_walks_to_its_target_itself() -> None:
+    # The client's chase walks around fire fields: the bot walks over them (owner 2026-12-02).
+    targeting = rows(MonsterRow(name="Wolf"))
+    action = targeting.decide(keep_distance_state((11, 5)), 0.0)
+    assert action is not None and action.kind == "step_closer" and action.step == (1, 0)
+    assert targeting.decide(keep_distance_state((11, 5)), 0.2) is None  # one step per 0.4 s
+    assert targeting.decide(keep_distance_state((11, 5)), 0.5) is not None
+
+
+def test_follow_row_walks_around_a_wall_to_its_target() -> None:
+    s = keep_distance_state((10, 5))
+    s.position = Position(100, 100, 7)
+    # A wall right of the player, open at the top row only: go up first.
+    targeting = TargetingDecision(
+        TargetingConfig(monsters=(MonsterRow(name="Wolf"),)),
+        walkable=lambda x, y, z: x != 101 or y < 98,
+    )
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "step_closer" and action.step[1] == -1
+
+
 def test_a_stuck_target_is_left_for_a_monster_next_to_the_player() -> None:
     # 2026-11-21: an amazon at 8 % behind two others in a corridor; the bot stepped
     # into the wall and kept it 16 s while the two next to it hit.

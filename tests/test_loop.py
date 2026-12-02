@@ -1054,19 +1054,20 @@ class TestChaseMode:
         return ws
 
     def test_wrong_mode_presses_the_toggle_and_holds_the_attack_until_it_shows(self) -> None:
-        ws = self._wolf_selected("none")
+        # A chase ("follow") row walks with the bot's own steps: the client's chase goes off.
+        ws = self._wolf_selected("follow")
         inp = FakeInput()
-        gl, clock = make_targeting_loop(ws, inp, F6_ROWS)  # rows chase ("follow")
+        gl, clock = make_targeting_loop(ws, inp, F6_ROWS)
         ticks(gl, clock, 5)  # 0.25 s: inside the settle time, no second press
         assert inp.sent_lines == ["K F9"]
         with ws.lock():
-            ws.chase_mode = "follow"
+            ws.chase_mode = "none"
         ticks(gl, clock, 1)
         assert inp.sent_lines == ["K F9", "K F6"]
 
     def test_toggle_is_pressed_again_when_the_screen_still_shows_the_old_mode(self) -> None:
         inp = FakeInput()
-        gl, clock = make_targeting_loop(self._wolf_selected("none"), inp, F6_ROWS)
+        gl, clock = make_targeting_loop(self._wolf_selected("follow"), inp, F6_ROWS)
         ticks(gl, clock, 12)  # 0.6 s > the 0.5 s settle time
         assert inp.sent_lines == ["K F9", "K F9"]
 
@@ -1078,7 +1079,7 @@ class TestChaseMode:
         assert inp.sent_lines == ["K F9"]
 
     def test_right_mode_or_unread_mode_attacks_without_the_toggle(self) -> None:
-        for chase_mode_on_screen in ("follow", None):
+        for chase_mode_on_screen in ("none", None):
             inp = FakeInput()
             gl, clock = make_targeting_loop(self._wolf_selected(chase_mode_on_screen), inp, F6_ROWS)
             ticks(gl, clock, 1)
@@ -1086,7 +1087,7 @@ class TestChaseMode:
 
     def test_no_toggle_key_attacks_and_warns_once(self, caplog: pytest.LogCaptureFixture) -> None:
         inp = FakeInput()
-        ws = self._wolf_selected("none")
+        ws = self._wolf_selected("follow")
         gl, clock = make_targeting_loop(ws, inp, F6_ROWS, toggle_chase_hotkey="")
         with caplog.at_level(logging.WARNING, logger="moonlight.core.loop"):
             ticks(gl, clock, 40)
