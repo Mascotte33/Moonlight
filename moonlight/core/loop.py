@@ -909,10 +909,11 @@ class GameLoop:
             case BotState.ATTACK:
                 # doc: docs/prs/near-targeting.md#same-tick
                 self._act_attack(snap)  # on a heal tick too: each has its own cooldown
-                if self.modules.extras is not None and not (
-                    healing is not None and healing.heal_needed(snap)
-                ):
-                    self._extra(snap, only_haste=True)  # last, never while a heal is due
+                # Not on a tick that sent a heal. "Never while a heal is due" kept the
+                # ring off for a whole fight on low mana: a mana potion was due every
+                # tick (owner 2026-12-02); the potion's own cooldown leaves gaps.
+                if self.modules.extras is not None and not healed:
+                    self._extra(snap, only_haste=True)
             case BotState.LOOT:
                 self._act_loot(snap)
             case BotState.MOVE | BotState.IDLE:
