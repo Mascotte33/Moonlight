@@ -2464,7 +2464,7 @@ def test_a_floor_misread_for_a_moment_keeps_the_route_where_it_was() -> None:
         [
             Waypoint(100, 100, 7, "stairs"),  # the way back's stairs
             walk(105, 100, 8),  # the way back, one floor up
-            walk(101, 100),  # the hunt goes on here
+            walk(103, 100),  # the hunt goes on here
             walk(110, 100),
         ],
         Position(100, 100, 7),
@@ -2473,8 +2473,9 @@ def test_a_floor_misread_for_a_moment_keeps_the_route_where_it_was() -> None:
     sim.route.current = 2
     sim.step()
     was = sim.route.current
-    sim.pos = Position(100, 100, 8)  # misread
+    sim.pos = Position(100, 100, 8)  # misread ...
     sim.step()
+    sim.now += 3.5  # ... for over 3 s (2026-12-02 13:50)
     sim.pos = Position(100, 100, 7)  # right again
     sim.step()
     assert sim.route.current == was != 0
