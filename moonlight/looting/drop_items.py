@@ -182,6 +182,28 @@ _ITEM_BRIGHT = 150
 _ITEM_MIN_PIXELS = 30
 
 
+#: Share of the picture's empty pixels (count corner left out) that may look like an
+#: item. A burnt torch (70 dark pixels) fit inside a sword ring and rainbow waffles
+#: and threw them away (owner 2026-12-02); around a real item the slot is plain.
+_EMPTY_MAX_ITEM_SHARE = 0.1
+
+
+def _empty_is_plain(frame: np.ndarray, x: int, y: int, path: Path) -> bool:
+    """True when the pixels around the item at (x, y) (top-left) are plain slot."""
+    raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if raw is None or raw.ndim != 3 or raw.shape[2] != 4:
+        return True  # an old clip holds its slot already
+    h, w = raw.shape[:2]
+    empty = raw[:, :, 3] == 0
+    empty[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    if not empty.any():
+        return True
+    px = frame[y : y + h, x : x + w].astype(np.int32)
+    spread = px.max(axis=2) - px.min(axis=2)
+    item_like = (spread > _ITEM_SATURATION) | (px.max(axis=2) >= _ITEM_BRIGHT)
+    return float(item_like[empty].mean()) <= _EMPTY_MAX_ITEM_SHARE
+
+
 #: Per picture file: (mtime, mask, mask * picture, sum of mask * picture², kept count).
 _PICTURES: dict[Path, tuple[float, np.ndarray, np.ndarray, float, int]] = {}
 
@@ -266,7 +288,7 @@ def find_item(frame: np.ndarray, path: Path) -> Point | None:
         return None
     scores, w, h = found
     _, _, (x, y), _ = cv2.minMaxLoc(scores)
-    if scores[y, x] > DROP_MATCH_MAX:
+    if scores[y, x] > DROP_MATCH_MAX or not _empty_is_plain(frame, x, y, path):
         return None
     return x + w // 2, y + h // 2
 
@@ -277,7 +299,13 @@ def count_items(frame: np.ndarray, path: Path) -> int:
     if found is None:
         return 0
     hits = (found[0] <= DROP_MATCH_MAX).astype(np.uint8)
-    return int(cv2.connectedComponents(hits)[0]) - 1
+    n, labels = cv2.connectedComponents(hits)
+    count = 0
+    for label in range(1, n):
+        ys, xs = np.nonzero(labels == label)
+        best = int(np.argmin(found[0][ys, xs]))
+        count += _empty_is_plain(frame, int(xs[best]), int(ys[best]), path)
+    return count
 
 
 def free_drop_slots(

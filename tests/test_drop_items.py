@@ -272,3 +272,24 @@ def test_a_fight_start_starts_a_round_once(tmp_path: Path) -> None:
     drop.in_round = False
     drop.hand = SimpleNamespace(moving=True)  # type: ignore[assignment]
     assert not drop.due(snap())
+
+
+def test_a_small_picture_inside_another_item_is_not_that_item(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A burnt torch's dark pixels fit inside a sword ring; the ring is kept (2026-12-02)."""
+    import cv2 as _cv2
+    import numpy as _np
+
+    from moonlight.looting.drop_items import find_item
+
+    torch = _np.zeros((32, 32, 4), _np.uint8)
+    torch[10:20, 12:16] = (20, 30, 40, 255)  # BGRA: a small dark stick
+    path = tmp_path / "torch.png"
+    _cv2.imwrite(str(path), torch)
+    slot = _np.full((48, 48, 3), 45, _np.uint8)
+    ring = slot.copy()
+    ring[8:40, 8:40] = (200, 200, 210)  # a bright item all around ...
+    ring[18:28, 20:24] = (40, 30, 20)  # ... holding the torch's pixels (RGB)
+    assert find_item(ring, path) is None
+    plain = slot.copy()
+    plain[18:28, 20:24] = (40, 30, 20)
+    assert find_item(plain, path) is not None

@@ -881,6 +881,7 @@ class CavebotTab(Tab):
             empty_text=empty,
         )
         items.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self._free.append(items)  # editable while the cavebot runs (owner 2026-12-02)
         return items
 
     def _cursor_text(self) -> str:
