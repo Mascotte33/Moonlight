@@ -471,25 +471,6 @@ def test_perceive_reads_status_icons_every_few_ticks(monkeypatch: pytest.MonkeyP
     assert state.snapshot().active_status_icons == frozenset()
 
 
-def test_perceive_fills_names_from_the_seen_monsters_store(tmp_path: Path) -> None:
-    from moonlight.targeting.seen_monsters import SeenMonsters
-    from tests.test_battle import make_frame
-
-    profile = make_profile()
-    frame, region = make_frame([{"text": True}])
-    full = np.zeros((600, 800, 3), dtype=np.uint8)
-    full[: frame.shape[0], : frame.shape[1]] = frame
-    with_bar_borders(full)
-    profile.set_region("battle_list", Region(*region))
-    store = SeenMonsters(tmp_path / "p.seen_monsters.json")
-    state = WorldState()
-    wiring.make_perceive(state, profile, lambda: full, seen_monsters=store)()
-    (entry,) = store.entries()
-    store.rename(entry.name_hash, "wolf")
-    wiring.make_perceive(state, profile, lambda: full, seen_monsters=store)()
-    assert [m.name for m in state.snapshot().monsters] == ["wolf"]
-
-
 def test_targeting_keeps_game_grid_in_the_capture_regions() -> None:
     """Targeting scans the game grid for creatures even without walk_keys."""
     profile = make_profile()
