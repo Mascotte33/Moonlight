@@ -44,6 +44,8 @@ FLAGS = {
     23: "light", 29: "animated", 36: "market", 42: "corpse", 43: "player_corpse",
 }
 SOUTH = 2  # outfit pattern column of a creature facing the player
+#: Stack sizes of a stackable item's 8 looks, in sprite order.
+STACK_COUNTS = (1, 2, 3, 4, 5, 10, 25, 50)
 
 
 # -- protobuf wire format ------------------------------------------------------
@@ -137,6 +139,12 @@ class Appearance:
             return None
         index = SOUTH * self.layers if self.kind == "outfit" and self.pattern_width > SOUTH else 0
         return self.sprites[index] if index < len(self.sprites) else self.sprites[0]
+
+    def stack_sprites(self) -> dict[int, int]:
+        """Stack size -> sprite of each look of a stackable item, else empty."""
+        if "stackable" not in self.flags or len(self.sprites) != len(STACK_COUNTS):
+            return {}
+        return dict(zip(STACK_COUNTS, self.sprites, strict=True))
 
 
 @dataclass
@@ -258,6 +266,7 @@ def extract(out: Path, folder: Path = CLIENT_ASSETS) -> dict[str, int]:
     outfits = {a.id: a for a in apps if a.kind == "outfit"}
     monsters = creatures(folder)
     wanted = {s for a in objects if (s := a.first_sprite()) is not None}
+    wanted |= {s for a in objects for s in a.stack_sprites().values()}
     worn = [outfits[c.looktype] for c in monsters if c.looktype in outfits]
     wanted |= {s for a in worn if (s := a.first_sprite()) is not None}
     pictures = read_sprites(wanted, folder)
@@ -270,7 +279,16 @@ def extract(out: Path, folder: Path = CLIENT_ASSETS) -> dict[str, int]:
             continue
         picture = f"objects/{a.id}.png"
         Image.fromarray(pictures[sprite]).save(out / picture)
-        entry = {"name": a.name, "flags": a.flags, "picture": picture, "frames": len(a.sprites)}
+        entry: dict[str, object] = {
+            "name": a.name, "flags": a.flags, "picture": picture, "frames": len(a.sprites),
+        }
+        stack = {}
+        for count, s in a.stack_sprites().items():
+            if s in pictures:
+                stack[str(count)] = f"objects/{a.id}_{count}.png"
+                Image.fromarray(pictures[s]).save(out / stack[str(count)])
+        if stack:
+            entry["stack"] = stack
         index["objects"][str(a.id)] = entry  # type: ignore[index]
     for c in monsters:
         outfit = outfits.get(c.looktype)
@@ -279,7 +297,7 @@ def extract(out: Path, folder: Path = CLIENT_ASSETS) -> dict[str, int]:
         if sprite is not None and sprite in pictures:
             picture = f"creatures/{c.looktype}.png"
             Image.fromarray(pictures[sprite]).save(out / picture)
-        entry = {"race": c.race, "looktype": c.looktype, "boss": c.boss, "picture": picture}
-        index["creatures"][c.name] = entry  # type: ignore[index]
+        creature = {"race": c.race, "looktype": c.looktype, "boss": c.boss, "picture": picture}
+        index["creatures"][c.name] = creature  # type: ignore[index]
     (out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
     return {"objects": len(index["objects"]), "creatures": len(index["creatures"])}  # type: ignore[arg-type]
