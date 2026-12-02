@@ -323,6 +323,13 @@ def _drop_items_dir() -> Path:
     return data_dir() / DROP_ITEMS_DIR
 
 
+def _profile_lists() -> Path:
+    """The picked profile's own drop and deposit lists."""
+    from moonlight.looting.drop_items import profile_lists_dir
+
+    return profile_lists_dir(_drop_items_dir(), picked_config().stem)
+
+
 def _button(parent: ctk.CTkFrame, text: str, command: Callable[[], None]) -> ctk.CTkButton:
     return ctk.CTkButton(
         parent, text=text, width=90, command=command, fg_color=theme.RAISED, hover_color=theme.HOVER
@@ -587,6 +594,9 @@ class CavebotTab(Tab):
         return names
 
     def _reload(self) -> None:
+        for items in (getattr(self, "drop_list", None), getattr(self, "deposit_list", None)):
+            if items is not None:
+                items.refresh()  # another profile: its own lists
         cfg = load_real_config()
         self._routes_dir = Path(cfg.routes_dir)
         names = self._refresh_names()
@@ -874,8 +884,8 @@ class CavebotTab(Tab):
         )  # fmt: skip
         items = ItemList(
             parent,
-            load=partial(load, folder),
-            save=partial(save, folder),
+            load=lambda: load(_profile_lists()),
+            save=lambda names: save(_profile_lists(), names),
             search=search_items,
             pictures=item_pictures,
             empty_text=empty,

@@ -335,3 +335,15 @@ def test_an_item_with_any_value_frame_is_found(tmp_path, colour) -> None:  # typ
     frame[10:38, 10:38] = tint
     frame[14:34, 20:26] = (140, 120, 90)
     assert find_item(frame, path) is not None
+
+
+def test_each_profile_starts_from_the_shared_lists_then_keeps_its_own(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from moonlight.looting.drop_items import depositing, dropping, profile_lists_dir, set_dropping
+
+    (tmp_path / "dropping.txt").write_text("torch\n", encoding="utf-8")
+    a = profile_lists_dir(tmp_path, "Cave A")
+    b = profile_lists_dir(tmp_path, "Cave B")
+    assert dropping(a) == dropping(b) == ["torch"] and depositing(a) == []
+    set_dropping(a, ["fish"])
+    assert dropping(profile_lists_dir(tmp_path, "Cave A")) == ["fish"]
+    assert dropping(b) == ["torch"]
