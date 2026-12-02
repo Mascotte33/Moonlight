@@ -229,7 +229,10 @@ class Extras:
         if self._grab and scan and now - self._scanned >= SCAN_GAP:
             self._scanned = now
             try:
-                self.icons = self._scan(self._grab())
+                icons = self._scan(self._grab())
+                if icons != self.icons:
+                    logger.info("extras: now showing %s", ", ".join(sorted(icons)) or "nothing")
+                self.icons = icons
             except Exception:  # noqa: BLE001 - a failed grab only skips this scan
                 logger.exception("extras: picture scan failed")
         was_staying = self.staying
