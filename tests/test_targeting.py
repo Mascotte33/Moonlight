@@ -497,6 +497,18 @@ def test_follow_row_walks_to_its_target_itself() -> None:
     assert targeting.decide(keep_distance_state((11, 5)), 0.5) is not None
 
 
+def test_follow_row_presses_the_next_step_as_soon_as_the_last_one_is_taken() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = keep_distance_state((11, 5))
+    s.position = Position(100, 100, 7)
+    assert targeting.decide(s, 0.0) is not None
+    s.position = Position(101, 100, 7)  # the step is taken, the screen still slides
+    s.game_view_sliding = True
+    action = targeting.decide(s, 0.1)
+    assert action is not None and action.kind == "step_closer" and action.step == (1, 0)
+    assert targeting.decide(s, 0.15) is None  # not taken yet: no second press
+
+
 def test_follow_row_walks_around_a_wall_to_its_target() -> None:
     s = keep_distance_state((10, 5))
     s.position = Position(100, 100, 7)
