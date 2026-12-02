@@ -180,7 +180,6 @@ def _check(paths: list[Path], out: dict[str, list[Any]]) -> None:
         assert 0.0 <= log.confidence <= 1.0
 
 
-
 def test_label_gated_checks_have_labels() -> None:
     """F-18: the battle/sprite/minimap checks in _check are label-gated.
 

@@ -214,9 +214,7 @@ def test_timing_report(tmp_path: Path) -> None:
     assert tick_mean > 0.0
 
 
-def test_production_tick_within_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_production_tick_within_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """F-15/P7: the real tick -- ``build_loop`` + ``make_perceive`` + a real
     ``ScreenCapture.get_frame`` of the calibrated regions at native resolution
     + a cavebot step whose clicker converges and clicks -- has p95 < 50 ms,

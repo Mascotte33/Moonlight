@@ -124,9 +124,7 @@ class DiagnosticsTab(Tab):
         box.grid(row=1, column=0, sticky="nsew", padx=10, pady=6)
         self._dots: dict[str, Label] = {}
         for name, _ in health(WorldState(), False, False):
-            self._dots[name] = Label(
-                box, text=f"● {name}", anchor="w", text_color=theme.TEXT_MUTED
-            )
+            self._dots[name] = Label(box, text=f"● {name}", anchor="w", text_color=theme.TEXT_MUTED)
             self._dots[name].pack(fill="x", padx=theme.PAD)
         Row(box, height=theme.UNIT).pack()
 

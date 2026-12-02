@@ -87,9 +87,7 @@ def make_frame(sprites: list[tuple[int, int, int, int]]) -> np.ndarray:
     frame = np.full((FRAME_H, FRAME_W, 3), 5, dtype=np.uint8)
     for midx, x, y, variant in sprites:
         template = make_template(midx, variant)
-        frame[y:y + SPRITE_H, x:x + SPRITE_W] = cv2.cvtColor(
-            template, cv2.COLOR_GRAY2RGB
-        )
+        frame[y : y + SPRITE_H, x : x + SPRITE_W] = cv2.cvtColor(template, cv2.COLOR_GRAY2RGB)
     return frame
 
 
@@ -100,8 +98,7 @@ def detector(monsters: dict[int, int]) -> SpriteDetector:
         monsters: Mapping of monster_idx -> variant to template with.
     """
     templates = {
-        f"monster_{midx}": [make_template(midx, variant)]
-        for midx, variant in monsters.items()
+        f"monster_{midx}": [make_template(midx, variant)] for midx, variant in monsters.items()
     }
     return SpriteDetector(game_grid_region=REGION, monster_templates=templates)
 
@@ -208,9 +205,7 @@ def test_nms_collapses_animation_variants() -> None:
     """Two animation frames matching the same sprite -> one hit, not two."""
     det = SpriteDetector(
         game_grid_region=REGION,
-        monster_templates={
-            "monster_0": [make_template(0, 0), make_template(0, 1)]
-        },
+        monster_templates={"monster_0": [make_template(0, 0), make_template(0, 1)]},
     )
     # Sprite drawn from variant 1; both variants match this same sprite.
     frame = make_frame([(0, 80, 70, 1)])
@@ -225,9 +220,7 @@ def test_nms_keeps_distinct_instances() -> None:
     """NMS suppresses duplicates, not genuinely separate sprites."""
     det = SpriteDetector(
         game_grid_region=REGION,
-        monster_templates={
-            "monster_0": [make_template(0, 0), make_template(0, 1)]
-        },
+        monster_templates={"monster_0": [make_template(0, 0), make_template(0, 1)]},
     )
     frame = make_frame([(0, 70, 60, 0), (0, 160, 110, 1)])
 
@@ -290,9 +283,7 @@ def test_default_threshold_suppresses_cross_monster_false_positives() -> None:
 
 def test_no_region_returns_empty() -> None:
     """A detector with no region knows nothing to scan -> no detections."""
-    det = SpriteDetector(
-        monster_templates={"monster_0": [make_template(0, 0)]}
-    )
+    det = SpriteDetector(monster_templates={"monster_0": [make_template(0, 0)]})
     frame = make_frame([(0, 80, 70, 0)])
 
     assert det.game_grid_region is None
@@ -429,8 +420,7 @@ def test_performance_within_budget() -> None:
     det = SpriteDetector(
         game_grid_region=REGION,
         monster_templates={
-            f"monster_{i}": [make_template(i, 0), make_template(i, 1)]
-            for i in range(4)
+            f"monster_{i}": [make_template(i, 0), make_template(i, 1)] for i in range(4)
         },
     )
     frame = make_frame([(0, 70, 60, 0), (1, 150, 100, 1)])
@@ -460,7 +450,7 @@ def test_coarse_pass_finds_odd_and_even_offsets_exactly(x: int, y: int) -> None:
     sprites = [pixel_art(1), pixel_art(2)]
     frame = np.full((FRAME_H, FRAME_W, 3), 5, dtype=np.uint8)
     for (px, py), sprite in zip([(x, y), (180, 140)], sprites, strict=True):
-        frame[py:py + SPRITE_H, px:px + SPRITE_W] = sprite[..., None]
+        frame[py : py + SPRITE_H, px : px + SPRITE_W] = sprite[..., None]
     templates = {f"monster_{i}": [sprites[i]] for i in range(2)}
     fine = SpriteDetector(game_grid_region=REGION, monster_templates=templates, downscale=1)
     coarse = SpriteDetector(game_grid_region=REGION, monster_templates=templates)
@@ -484,9 +474,7 @@ def test_monster_filter_and_template_cap() -> None:
     templates = {f"monster_{i}": [make_template(i, 0)] for i in range(2)}
     det = SpriteDetector(game_grid_region=REGION, monster_templates=templates)
     assert {d.monster for d in det.detect(frame, monsters={"monster_1"})} == {"monster_1"}
-    capped = SpriteDetector(
-        game_grid_region=REGION, monster_templates=templates, max_templates=1
-    )
+    capped = SpriteDetector(game_grid_region=REGION, monster_templates=templates, max_templates=1)
     assert {d.monster for d in capped.detect(frame)} == {"monster_0"}
     with pytest.raises(ValueError):
         SpriteDetector(max_templates=0)

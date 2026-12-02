@@ -35,9 +35,7 @@ __all__ = [
     "read_sheet",
 ]
 
-CLIENT_ASSETS = (
-    Path.home() / ".local/share/CipSoft GmbH/Tibia/packages/Tibia/assets"
-)
+CLIENT_ASSETS = Path.home() / ".local/share/CipSoft GmbH/Tibia/packages/Tibia/assets"
 #: The client's Qt resource file (fonts, icons, cursors), next to ``assets``.
 RESOURCES = "bin/graphics_resources.rcc"
 SHEET = 384  # px, every sprite sheet
@@ -45,9 +43,21 @@ SPRITE_SIZE = {0: (32, 32), 1: (32, 64), 2: (64, 32), 3: (64, 64)}  # spritetype
 _KINDS = {1: "object", 2: "outfit", 3: "effect", 4: "missile"}
 #: AppearanceFlags field numbers the bot uses (the client's appearances.proto).
 FLAGS = {
-    5: "container", 6: "stackable", 7: "usable", 9: "multiuse", 12: "liquidpool",
-    13: "unpassable", 14: "unmovable", 16: "avoid", 18: "pickupable", 19: "liquidcontainer",
-    23: "light", 29: "animated", 36: "market", 42: "corpse", 43: "player_corpse",
+    5: "container",
+    6: "stackable",
+    7: "usable",
+    9: "multiuse",
+    12: "liquidpool",
+    13: "unpassable",
+    14: "unmovable",
+    16: "avoid",
+    18: "pickupable",
+    19: "liquidcontainer",
+    23: "light",
+    29: "animated",
+    36: "market",
+    42: "corpse",
+    43: "player_corpse",
 }
 SOUTH = 2  # outfit pattern column of a creature facing the player
 #: Stack sizes of a stackable item's 8 looks, in sprite order.
@@ -233,8 +243,11 @@ def read_sheet(path: Path) -> np.ndarray:
     props, dict_size = b[i], int.from_bytes(b[i + 1 : i + 5], "little")
     i += 13  # LZMA properties and the 8-byte size
     lzma1 = {
-        "id": lzma.FILTER_LZMA1, "dict_size": dict_size,
-        "lc": props % 9, "lp": props // 9 % 5, "pb": props // 45,
+        "id": lzma.FILTER_LZMA1,
+        "dict_size": dict_size,
+        "lc": props % 9,
+        "lp": props // 9 % 5,
+        "pb": props // 45,
     }
     raw = lzma.decompress(b[i:], format=lzma.FORMAT_RAW, filters=[lzma1])
     return np.array(Image.open(io.BytesIO(raw)).convert("RGBA"))
@@ -327,7 +340,10 @@ def extract(out: Path, folder: Path = CLIENT_ASSETS) -> dict[str, int]:
         picture = f"objects/{a.id}.png"
         Image.fromarray(pictures[sprite]).save(out / picture)
         entry: dict[str, object] = {
-            "name": a.name, "flags": a.flags, "picture": picture, "frames": len(a.sprites),
+            "name": a.name,
+            "flags": a.flags,
+            "picture": picture,
+            "frames": len(a.sprites),
         }
         stack = {}
         for count, s in a.stack_sprites().items():

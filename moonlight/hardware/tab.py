@@ -95,17 +95,13 @@ class HardwareTab(Tab):
                 ("Disconnect", self._disconnect),
             )
         ):
-            ctk.CTkButton(btns, text=text, command=cmd).grid(
-                row=0, column=col, padx=4, sticky="ew"
-            )
+            ctk.CTkButton(btns, text=text, command=cmd).grid(row=0, column=col, padx=4, sticky="ew")
             btns.grid_columnconfigure(col, weight=1)
 
         self.lbl_ports = Label(
             box_grid, text="", anchor="w", justify="left", font=ctk.CTkFont(size=theme.SIZE_TITLE)
         )
-        self.lbl_ports.grid(
-            row=5, column=0, columnspan=2, sticky="ew", padx=10, pady=(0, 10)
-        )
+        self.lbl_ports.grid(row=5, column=0, columnspan=2, sticky="ew", padx=10, pady=(0, 10))
 
     # -- actions -----------------------------------------------------------
 
@@ -136,9 +132,7 @@ class HardwareTab(Tab):
                 self._msg = f"connect failed: {exc!r}"
             self._refresh()
 
-        threading.Thread(
-            target=worker, daemon=True, name="gui-hw-connect"
-        ).start()
+        threading.Thread(target=worker, daemon=True, name="gui-hw-connect").start()
 
     def _ping(self) -> None:
         try:
@@ -149,9 +143,7 @@ class HardwareTab(Tab):
             if pong is None:
                 self._msg = "not connected — nothing to ping"
             else:
-                self._msg = (
-                    "PONG received — device alive" if pong else "no PONG — unresponsive"
-                )
+                self._msg = "PONG received — device alive" if pong else "no PONG — unresponsive"
         self._last_pong = self._msg or self._last_pong
         self._refresh()
 

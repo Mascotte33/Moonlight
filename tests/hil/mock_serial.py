@@ -81,6 +81,4 @@ class MockBus:
 
     def connect(self, heartbeat_interval: float = 60.0) -> ArduinoInput:
         """Open an ``ArduinoInput`` on this bus (slow heartbeat: tests drive I/O)."""
-        return ArduinoInput(
-            PORT, heartbeat_interval=heartbeat_interval, reconnect_backoff=0.01
-        )
+        return ArduinoInput(PORT, heartbeat_interval=heartbeat_interval, reconnect_backoff=0.01)

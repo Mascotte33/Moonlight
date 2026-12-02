@@ -91,9 +91,7 @@ class TestBarPercentMP:
     @pytest.mark.parametrize("pct", [0.0, 40.0, 65.0, 100.0])
     def test_mp_percentages(self, pct: float) -> None:
         frame = make_bar_frame(pct, fill_rgb=MP_FILL_RGB)
-        assert bar_percent(
-            frame, FULL_REGION, MP_FILL_RGB
-        ) == pytest.approx(pct, abs=0.5)
+        assert bar_percent(frame, FULL_REGION, MP_FILL_RGB) == pytest.approx(pct, abs=0.5)
 
 
 class TestTolerance:
@@ -129,9 +127,9 @@ class TestTolerance:
         fill = self._perturbed_fill(25)
         frame = make_bar_frame(50.0, fill_rgb=fill)
         # A looser tolerance (30) recognises the bar again.
-        assert bar_percent(
-            frame, FULL_REGION, HP_FILL_RGB, tolerance=30
-        ) == pytest.approx(50.0, abs=1.0)
+        assert bar_percent(frame, FULL_REGION, HP_FILL_RGB, tolerance=30) == pytest.approx(
+            50.0, abs=1.0
+        )
 
 
 class TestEdgeCases:
@@ -314,7 +312,7 @@ class TestPerformance:
         frame[:] = (10, 20, 30)
         bar = frame[400:423, 1000:1094]
         bar[:] = BAR_BACKGROUND_RGB
-        bar[:, : 47] = HP_FILL_RGB
+        bar[:, :47] = HP_FILL_RGB
         frame[423, 1000:1094] = BORDER_RGB
         region = (1000, 400, 94, 23)
 

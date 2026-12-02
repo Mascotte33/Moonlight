@@ -171,6 +171,4 @@ class TestFloorGolden:
             assert bgr is not None, f"could not decode golden frame {name!r}"
             frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             got = reader.read_floor(frame)
-            assert got == expected, (
-                f"{name!r}: read_floor={got} but label says {expected}"
-            )
+            assert got == expected, f"{name!r}: read_floor={got} but label says {expected}"

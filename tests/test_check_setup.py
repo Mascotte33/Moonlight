@@ -19,9 +19,7 @@ check_setup = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check_setup)
 
 
-def test_missing_region_reports_fail(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_missing_region_reports_fail(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     p = CalibrationProfile(landmark=(100, 100))
     for i, name in enumerate(REGIONS):
         p.set_region(name, Region(10 + 40 * i, 20, 30, 10))

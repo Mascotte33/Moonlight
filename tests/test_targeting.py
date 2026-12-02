@@ -527,12 +527,16 @@ def test_row_click_point_lands_on_the_row_and_varies() -> None:
 # Battle-list targeting (only_attack_within_range off) with the walk map
 # (owner 2026-11-29: elf scouts behind fences were attacked from the battle list).
 
+
 def _battle_list(
-    slots: tuple[tuple[int, int], ...], hps: tuple[float, ...], selected: Monster | None = None,
+    slots: tuple[tuple[int, int], ...],
+    hps: tuple[float, ...],
+    selected: Monster | None = None,
 ) -> tuple[TargetingDecision, WorldState]:
     targeting = TargetingDecision(TargetingConfig(), wall=_x_wall)
-    s = state([Monster("Elf Scout", hp, name_hash=f"e{i}", battle_list_row=i)
-               for i, hp in enumerate(hps)])
+    s = state(
+        [Monster("Elf Scout", hp, name_hash=f"e{i}", battle_list_row=i) for i, hp in enumerate(hps)]
+    )
     s.position = Position(100, 100, 7)
     s.creature_slots, s.creature_hp_percents = slots, hps
     s.selected_target = selected

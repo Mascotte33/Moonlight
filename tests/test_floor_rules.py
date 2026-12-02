@@ -169,9 +169,7 @@ def test_bot_has_label_reads_the_running_route() -> None:
     assert Bot(runner).has_label("FromThais") and not Bot(runner).has_label("FromCarlin")
 
 
-def test_recorded_hole_is_never_walked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_recorded_hole_is_never_walked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A hole the map does not show, listed as kind ``hole``, counts as a floor change."""
     from moonlight.cavebot import floor_changes
     from moonlight.cavebot.pathing import CostMap

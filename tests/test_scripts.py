@@ -220,14 +220,11 @@ def test_find_takes_an_item_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     rgba[6:26, 4:28, 3] = 255
     look = tmp_path / "rope_look.png"
     cv2.imwrite(str(look), cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA))
-    monkeypatch.setattr(
-        catalogue, "item_pictures", lambda name: [look] if name == "rope" else []
-    )
+    monkeypatch.setattr(catalogue, "item_pictures", lambda name: [look] if name == "rope" else [])
     frame = np.full((200, 300, 3), 60, np.uint8)
     frame[100:132, 200:232] = np.where(rgba[:, :, 3:] > 0, rgba[:, :, :3], 60)
     src = (
-        'def run(bot):\n    spot = bot.find("rope")\n'
-        '    yield bot.press(f"{spot[0]}x{spot[1]}")\n'
+        'def run(bot):\n    spot = bot.find("rope")\n    yield bot.press(f"{spot[0]}x{spot[1]}")\n'
     )
     r, inp = runner(tmp_path, s=src), FakeInput()
     r.grab = lambda: frame

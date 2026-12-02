@@ -163,7 +163,6 @@ def test_dropping_the_last_route_turns_the_cavebot_off(tmp_path: Path) -> None:
     assert off.cavebot is None and picked_route(off) == ""
 
 
-
 def test_picked_waypoint_skips_the_header_and_blank_lines() -> None:
     assert picked_waypoint(1, 3) is None  # header
     assert picked_waypoint(2, 3) == 0

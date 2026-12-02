@@ -32,7 +32,14 @@ import numpy as np
 from moonlight.perception.creatures import PLAYER_SLOT
 
 __all__ = [
-    "DOT_PIXELS", "FARTHEST", "GAP", "RING_SHAPE", "Ring", "RingWatch", "ring_shape", "slot_ring",
+    "DOT_PIXELS",
+    "FARTHEST",
+    "GAP",
+    "RING_SHAPE",
+    "Ring",
+    "RingWatch",
+    "ring_shape",
+    "slot_ring",
 ]
 
 _COLS, _ROWS = 15, 11
@@ -118,16 +125,20 @@ class RingWatch:
         # half a tile of blank around the grid: a ring at its edge is matched whole
         pad_x, pad_y = round(tw / 2), round(th / 2)
         specks = np.pad(_bright(frame[self._box].astype(np.int16)), ((pad_y,), (pad_x,)))
-        scores = np.array([
+        scores = np.array(
             [
-                ring_shape(specks[
-                    round(row * th) : round(row * th + 2 * th),
-                    round(col * tw) : round(col * tw + 2 * tw),
-                ])
-                for col in range(_COLS)
+                [
+                    ring_shape(
+                        specks[
+                            round(row * th) : round(row * th + 2 * th),
+                            round(col * tw) : round(col * tw + 2 * tw),
+                        ]
+                    )
+                    for col in range(_COLS)
+                ]
+                for row in range(_ROWS)
             ]
-            for row in range(_ROWS)
-        ])
+        )
         # A ring between two tiles (mid-step) matches on both; it belongs to the better one.
         padded = np.pad(scores, 1)
         around = [padded[r : r + _ROWS, c : c + _COLS] for r in range(3) for c in range(3)]

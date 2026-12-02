@@ -147,8 +147,13 @@ def _cases() -> list[Case]:
         image = golden_dir / name
         if image.is_file():
             cases.append(
-                (name, image, entry.get("position_x"), entry.get("position_y"),
-                 entry.get("position_z"))
+                (
+                    name,
+                    image,
+                    entry.get("position_x"),
+                    entry.get("position_y"),
+                    entry.get("position_z"),
+                )
             )
     return cases
 
@@ -195,14 +200,11 @@ class TestMinimapZGolden:
     Skips additionally when floor templates are not yet provided.
     """
 
-    _Z_SKIP = (
-        _SKIP_REASON
-        or (
-            None
-            if _templates_present()
-            else "floor templates missing (data/templates/floorLevels/) -- "
-            "provide the 0-15 level icons first"
-        )
+    _Z_SKIP = _SKIP_REASON or (
+        None
+        if _templates_present()
+        else "floor templates missing (data/templates/floorLevels/) -- "
+        "provide the 0-15 level icons first"
     )
 
     @pytest.mark.skipif(_Z_SKIP is not None, reason=_Z_SKIP or "")

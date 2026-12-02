@@ -247,9 +247,7 @@ def make_backend(config: BotConfig, hardware: HardwareController) -> InputBacken
         logger.warning("Simulation is on (Hardware tab): no Arduino, no keys are pressed")
         backend = FakeInput()
     else:
-        backend = hardware.connect(
-            port=config.serial_port or None, baudrate=config.serial_baudrate
-        )
+        backend = hardware.connect(port=config.serial_port or None, baudrate=config.serial_baudrate)
         if sys.platform == "linux":
             from moonlight.core.wiring import _absolute_screen
             from moonlight.hardware.cursor_chase import CursorChaseInput
@@ -415,7 +413,9 @@ class LayoutWatch:
             self._checks += 1
             try:
                 check_layout(
-                    self._profile, self._frame, lambda _: None,
+                    self._profile,
+                    self._frame,
+                    lambda _: None,
                     grid=self._checks % GRID_EVERY == 0,
                 )
                 fits = True
@@ -548,7 +548,9 @@ def _build_on(
         _login_first(real_config, capture, backend, log)
     # doc: docs/prs/auto-calibration.md#on-start
     profile = start_calibration(
-        calibration_file or data_dir() / CALIBRATION_FILE, capture.get_frame, log,
+        calibration_file or data_dir() / CALIBRATION_FILE,
+        capture.get_frame,
+        log,
         capture.is_focused,
     )  # before the Arduino opens
     require_side_panel(capture.get_frame, real_config)
@@ -557,7 +559,11 @@ def _build_on(
     watch = watch_layout(profile, capture.get_frame, log, in_front=capture.is_focused)
     providers["focus_check"] = watch
     loop = build_loop(
-        real_config, profile, backend, state=state, client_is_foreground=capture.is_focused,
+        real_config,
+        profile,
+        backend,
+        state=state,
+        client_is_foreground=capture.is_focused,
         **providers,
     )
     loop.layout_lost_for = watch.lost_for  # the GUI recalibrates on a lasting change

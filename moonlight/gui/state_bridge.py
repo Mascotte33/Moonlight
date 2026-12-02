@@ -188,9 +188,7 @@ class BotController:
             if self.is_running:
                 raise RuntimeError("bot loop already running")
             self.last_error = None
-            thread = threading.Thread(
-                target=self._run, name="moonlight-gui-bot", daemon=True
-            )
+            thread = threading.Thread(target=self._run, name="moonlight-gui-bot", daemon=True)
             self._thread = thread
         thread.start()
         if self.log is not None:

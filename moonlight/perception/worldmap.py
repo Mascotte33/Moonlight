@@ -90,9 +90,9 @@ def _lit(radar_rgb: np.ndarray) -> np.ndarray:
     total = radar_rgb[:, :, :3].astype(np.int32).sum(axis=2)
     lit = (total > 30).astype(np.uint8)
     near_lit = cv2.dilate(lit, np.ones((2 * _BORDER + 1,) * 2, np.uint8))
-    compare: np.ndarray = (
-        (near_lit > 0) & (total < 700) & ~_off_palette(radar_rgb)
-    ).astype(np.float32)
+    compare: np.ndarray = ((near_lit > 0) & (total < 700) & ~_off_palette(radar_rgb)).astype(
+        np.float32
+    )
     return compare
 
 

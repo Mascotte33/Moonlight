@@ -262,9 +262,7 @@ class ScreenCapture:
 
     # -- capture ------------------------------------------------------------
 
-    def capture_region(
-        self, x: int, y: int, width: int, height: int
-    ) -> np.ndarray:
+    def capture_region(self, x: int, y: int, width: int, height: int) -> np.ndarray:
         """Capture a screen region and return it as RGB ``(H, W, 3)``.
 
         Coordinates are physical pixels. This is the low-level capture primitive;
@@ -343,11 +341,17 @@ class ScreenCapture:
         # dxcam keeps its outputs on a private factory; there is no public lookup.
         outputs = mod.__dict__["__factory"].outputs[self._device_idx]
         screens = [output.desc.DesktopCoordinates for output in outputs]
-        output_idx = next((
-            index for index, screen in enumerate(screens)
-            if screen.left <= left and screen.top <= top
-            and left + width <= screen.right and top + height <= screen.bottom
-        ), None)
+        output_idx = next(
+            (
+                index
+                for index, screen in enumerate(screens)
+                if screen.left <= left
+                and screen.top <= top
+                and left + width <= screen.right
+                and top + height <= screen.bottom
+            ),
+            None,
+        )
         if output_idx is None:
             raise CaptureError(
                 f"The client window {rect} is not on one monitor: move it fully onto one"
@@ -366,9 +370,7 @@ class ScreenCapture:
             self._last_frame = None  # a frame of the other monitor
         return self._dxcam_cam, (screen.left, screen.top)
 
-    def get_frame(
-        self, regions: Sequence[tuple[int, int, int, int]] | None = None
-    ) -> np.ndarray:
+    def get_frame(self, regions: Sequence[tuple[int, int, int, int]] | None = None) -> np.ndarray:
         """Return the current client-window frame as RGB ``(H, W, 3)``.
 
         Uses the configured backend. For ``dxcam``, if no new frame has been
@@ -397,9 +399,7 @@ class ScreenCapture:
             # Window vanished but we remember where it was; capture that region.
             rect = self._last_rect
         else:
-            raise WindowNotFoundError(
-                f"Client window {self.window_title!r} not found on screen"
-            )
+            raise WindowNotFoundError(f"Client window {self.window_title!r} not found on screen")
 
         if self.backend == "dxcam":
             frame, is_new = self._grab_dxcam(rect)
@@ -443,8 +443,7 @@ class ScreenCapture:
         left, top, width, height = rect
         frame = np.zeros((height, width, 3), dtype=np.uint8)
         boxes = [
-            (max(0, x), max(0, y), min(width, x + w), min(height, y + h))
-            for x, y, w, h in regions
+            (max(0, x), max(0, y), min(width, x + w), min(height, y + h)) for x, y, w, h in regions
         ]
         boxes = [b for b in boxes if b[2] > b[0] and b[3] > b[1]]
         if not boxes:

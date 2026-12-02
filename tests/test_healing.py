@@ -46,7 +46,10 @@ def cures_on(*conditions: str) -> tuple[CureRule, ...]:
 def test_defaults() -> None:
     cfg = HealingConfig()
     assert [(r.kind, r.hotkey) for r in cfg.rules] == [
-        ("spell", "F2"), ("spell", "F1"), ("potion", "F3"), ("potion", "F4"),
+        ("spell", "F2"),
+        ("spell", "F1"),
+        ("potion", "F3"),
+        ("potion", "F4"),
     ]
     assert [(c.condition, c.enabled, c.hotkey) for c in cfg.cures] == [
         (c, False, f"shift+F{i}") for i, c in enumerate(CONDITIONS, start=1)

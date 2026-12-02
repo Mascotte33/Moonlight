@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from moonlight.perception.battle import BattleEntry
     from moonlight.perception.capture import ScreenCapture
     from moonlight.perception.worldmap import WorldMap
-    from moonlight.targeting.seen_monsters import SeenMonsters
 
 __all__ = [
     "MODULE_REGIONS",
@@ -195,9 +194,7 @@ def _enabled_modules(config: BotConfig) -> list[str]:
     return [name for name in MODULES if getattr(config, name) is not None]
 
 
-def check_module_regions(
-    profile: CalibrationProfile, config: BotConfig
-) -> dict[str, list[str]]:
+def check_module_regions(profile: CalibrationProfile, config: BotConfig) -> dict[str, list[str]]:
     """Missing calibration regions per enabled module (F-11).
 
     Returns a mapping from each enabled module name to the list of its
@@ -209,6 +206,7 @@ def check_module_regions(
         required = MODULE_REGIONS.get(name, ())
         report[name] = [r for r in required if r not in profile.regions]
     return report
+
 
 # -- integration seam ---------------------------------------------------------
 
@@ -254,7 +252,6 @@ def make_perceive(
     start: Position | None = None,
     map_dir: Path = MAP_DIR,
     conditions_dir: Path = CONDITION_TEMPLATES_DIR,
-    seen_monsters: SeenMonsters | None = None,
     creature_grid: Rect | None = None,
     client_is_foreground: Callable[[], bool] | None = None,
 ) -> Callable[[], None]:
@@ -264,11 +261,9 @@ def make_perceive(
     ``screen_ok = False``, which gates every input in the loop.
 
     The position comes from matching the radar on the map in *map_dir*;
-    *start* is the last known position, searched first. *seen_monsters*
-    fills the battle entries' names from their name hashes. With
+    *start* is the last known position, searched first. With
     *creature_grid* (the ``game_grid`` region) the creature slots are scanned
-    into ``creature_slots``. While *client_is_foreground* is False no new name
-    hash is learned (another window may cover the battle list).
+    into ``creature_slots``.
     """
     from moonlight.calibration.autofind import ANCHORS_DIR, PLAYERS_HEADER, PlayerListFollower
     from moonlight.perception.battle import BattleReader, entries_to_state
@@ -340,8 +335,6 @@ def make_perceive(
                 except BarHiddenError:
                     if attempt == REDRAW_GRABS - 1:
                         raise
-            if seen_monsters is not None and client_is_foreground is not None:
-                seen_monsters.learns_new_names = client_is_foreground()
             # doc: docs/prs/client-hotkeys.md#mana-points
             if time.monotonic() - max_mp_read_at >= (MAX_MP_READ_SECONDS if max_mp else 1.0):
                 max_mp_read_at = time.monotonic()
@@ -448,7 +441,6 @@ def _absolute_screen() -> tuple[int, int, int, int]:
     return (mon["left"], mon["top"], mon["width"], mon["height"])
 
 
-
 # doc: docs/prs/near-targeting.md#park-cursor
 def _park_point(profile: CalibrationProfile) -> tuple[int, int] | None:
     """Where the cursor rests after a minimap or battle-list click: just left of the minimap."""
@@ -520,16 +512,21 @@ def build_loop(
 
     def modules(cfg: BotConfig, old: tuple[BotConfig, DecisionModules] | None) -> DecisionModules:
         return build_modules(
-            cfg, profile, backend, state, frames, old=old, clock=clock,
-            roi_provider=roi_provider, window_origin=window_origin, on_clicker=on_clicker,
-            screen_grab=screen_grab, live=live,
+            cfg,
+            profile,
+            backend,
+            state,
+            frames,
+            old=old,
+            clock=clock,
+            roi_provider=roi_provider,
+            window_origin=window_origin,
+            on_clicker=on_clicker,
+            screen_grab=screen_grab,
+            live=live,
         )
 
     live = LiveConfig(config)
-    from moonlight.calibration.calibrate import SEEN_MONSTERS_FILE, data_dir
-    from moonlight.targeting.seen_monsters import SeenMonsters
-
-    seen_monsters = SeenMonsters(data_dir() / SEEN_MONSTERS_FILE)
     current = config
     m = modules(config, None)
     loop = GameLoop(
@@ -545,7 +542,6 @@ def build_loop(
             # Search near where the last loop or the stopped-bot reader was.
             start=state.position,
             map_dir=MAP_DIR,
-            seen_monsters=seen_monsters,
             creature_grid=(
                 profile.get_region("game_grid").to_tuple
                 if config.targeting is not None or config.walk_keys
@@ -568,7 +564,6 @@ def build_loop(
         return True
 
     loop.reconfigure = reconfigure
-    loop.seen_monsters = seen_monsters
     loop.screen_grab = screen_grab
     if client_is_foreground is not None and loop.all_modules.scripts is not None:
         loop.all_modules.scripts.client_is_foreground = client_is_foreground

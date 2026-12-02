@@ -139,9 +139,7 @@ class TestProfileSerialization:
 
     def test_from_dict_bad_region_shape(self) -> None:
         with pytest.raises(CalibrationError):
-            CalibrationProfile.from_dict(
-                {"landmark": [0, 0], "regions": {"hp_bar": [1, 2, 3]}}
-            )
+            CalibrationProfile.from_dict({"landmark": [0, 0], "regions": {"hp_bar": [1, 2, 3]}})
 
 
 class TestProfileValidation:

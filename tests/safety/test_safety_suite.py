@@ -259,8 +259,11 @@ def test_11_loot_key_only_when_focused() -> None:
     ]
     tick = iter(range(100))
     looting = Looting(
-        inp, LootingConfig(loot_hotkey="alt+q"),
-        clock=lambda: now[0], frames=lambda: frames[next(tick) % 2], game_region=(0, 0, 1440, 1056),
+        inp,
+        LootingConfig(loot_hotkey="alt+q"),
+        clock=lambda: now[0],
+        frames=lambda: frames[next(tick) % 2],
+        game_region=(0, 0, 1440, 1056),
     )
     ws.client_focused = False
     for now[0] in (0.0, 0.1):

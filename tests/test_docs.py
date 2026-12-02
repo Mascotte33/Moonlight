@@ -25,8 +25,9 @@ def load_checker() -> ModuleType:
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=REPO,
-                          capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args], cwd=REPO, capture_output=True, text=True
+    )
 
 
 @NO_DOCS
@@ -41,8 +42,7 @@ def test_broken_docs_are_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     (tmp_path / "docs" / "prs").mkdir(parents=True)
     demo = tmp_path / "docs" / "prs" / "demo.md"
     demo.write_text("# Demo\n\n### Real concept\n\nSee [gone](other.md).\n", encoding="utf-8")
-    (tmp_path / "x.py").write_text(f"# {TAG} docs/prs/demo.md#missing-concept\n",
-                                   encoding="utf-8")
+    (tmp_path / "x.py").write_text(f"# {TAG} docs/prs/demo.md#missing-concept\n", encoding="utf-8")
 
     problems = "\n".join(checker.check())
 

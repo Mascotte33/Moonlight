@@ -35,10 +35,7 @@ def test_rows_become_default_monster_named_rows_and_area_rules() -> None:
     assert targeting is not None
     assert (targeting.default_monster.priority, targeting.default_monster.hotkey) == (2, "F5")
     assert targeting.default_monster.minimum_mana == 10
-    assert [
-        (r.name, r.priority, r.ignore, r.hotkey, r.movement)
-        for r in targeting.monsters
-    ] == [
+    assert [(r.name, r.priority, r.ignore, r.hotkey, r.movement) for r in targeting.monsters] == [
         ("Troll", 4, False, "F6", "none"),
         ("Rat", 1, True, "", "follow"),
     ]

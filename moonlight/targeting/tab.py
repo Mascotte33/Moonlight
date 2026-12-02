@@ -1,8 +1,7 @@
-"""Targeting tab: monster rows, area rules and the settings; seen monsters on their own page.
+"""Targeting tab: Attack and Ignore lists, area rules and the settings.
 
 # doc: docs/prs/targeting.md#monster-rows
 # doc: docs/prs/targeting.md#area-rules
-# doc: docs/prs/targeting.md#seen-monsters
 # doc: docs/prs/attack-types.md#inner-tabs
 
 Every change saves at once into the picked config, like the other tabs. A
@@ -19,10 +18,10 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import customtkinter as ctk
-from PIL import Image
 
 from moonlight.core.config import BotConfig, ConfigError
 from moonlight.gui import theme
+from moonlight.gui.item_list import ItemList, picture_frames
 from moonlight.gui.loop_factory import load_real_config, picked_config
 from moonlight.gui.tab_base import (
     HotkeyBox,
@@ -35,7 +34,7 @@ from moonlight.gui.tab_base import (
     row_entry,
     section,
 )
-from moonlight.targeting.seen_monsters import SeenMonster, SeenMonsters
+from moonlight.targeting.monster_catalogue import is_boss, monster_pictures, search_monsters
 from moonlight.targeting.targeting import (
     AREA_GRID_RADIUS,
     AREA_KINDS,
@@ -211,6 +210,22 @@ def _place(widgets: Sequence[Any], grid_row: int) -> None:
         widget.grid(row=grid_row, column=column, sticky="w", padx=(0, theme.UNIT), pady=(2, 0))
 
 
+def _retire_seen_monsters() -> None:
+    """The old Seen Monsters screenshots go to a backup kept a week."""
+    from moonlight.calibration.calibrate import SEEN_MONSTERS_FILE, data_dir
+    from moonlight.looting.item_catalogue import back_up, prune_backups
+
+    old = data_dir() / SEEN_MONSTERS_FILE
+    folder = data_dir() / "old_seen_monsters"
+    back_up([old, old.with_suffix("")], folder)
+    if folder.exists():
+        prune_backups(folder)
+
+
+def _boss_tag(name: str) -> str:
+    return "boss" if is_boss(name) else ""
+
+
 def _blank_zero(percent: float) -> str:
     return "" if percent == 0.0 else f"{percent:g}"
 
@@ -219,9 +234,8 @@ def _blank_zero(percent: float) -> str:
 class _MonsterLine:
     """The controls of one monster row."""
 
-    name: ctk.CTkEntry | None
+    name: str
     priority: ctk.CTkEntry
-    ignore: ctk.CTkCheckBox
     hotkey: HotkeyBox
     mana: ctk.CTkEntry
     movement: ctk.CTkOptionMenu
@@ -232,9 +246,9 @@ class _MonsterLine:
         label = self.movement.get()
         movement = next(value for value, text in MOVEMENT_LABELS.items() if text == label)
         return MonsterRowFields(
-            self.name.get() if self.name is not None else "",
+            self.name,
             self.priority.get(),
-            bool(self.ignore.get()),
+            False,
             self.hotkey.get(),
             self.mana.get(),
             movement,
@@ -346,7 +360,7 @@ def _edit_area_window(parent: ctk.CTkFrame, line: _AreaLine, on_change: Callable
 
 
 class TargetingTab(Tab):
-    """Pages Targeting (monster rows, area spells, Settings) and Seen Monsters; saves the config."""
+    """Attack and Ignore lists, area spells and Settings; saves the config."""
 
     title = "Targeting"
     polls_hidden = True  # a script's range toggle ticks the box even while hidden
@@ -355,37 +369,17 @@ class TargetingTab(Tab):
 
     def build(self, parent: ctk.CTkFrame) -> None:
         # doc: docs/prs/profiles.md#module-switches
+        self._monster_lines: list[_MonsterLine] = []
         top = Row(parent)
         top.pack(fill="x", padx=10, pady=(10, 0))
         module_switch(self.ctx, top, "targeting", "Targeting on")
-        holder = Row(parent)
-        pages = {name: Row(holder) for name in ("Targeting", "Seen Monsters")}
-
-        def show(name: str) -> None:
-            for key, page in pages.items():
-                page.pack_forget() if key != name else page.pack(fill="x")
-
-        switch = ctk.CTkSegmentedButton(
-            parent,
-            values=list(pages),
-            command=show,
-            selected_color=theme.HOVER,
-            selected_hover_color=theme.HOVER,
-        )
-        switch.pack(fill="x", padx=10, pady=(10, 0))
-        holder.pack(fill="x")
-        switch.set("Targeting")
-        show("Targeting")
-        targeting_page, seen_page = pages["Targeting"], pages["Seen Monsters"]
+        targeting_page = Row(parent)
+        targeting_page.pack(fill="x")
         settings_box = section(targeting_page, "Settings")  # packed below Area spells
         line = Row(settings_box)
         line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(line, text="Attack key every (ms)", text_color=theme.TEXT_DIM).pack(side="left")
         self._cooldown_entry = row_entry(line, "", 64, self._save)
-        Label(line, text="Give up on a target after (s)", text_color=theme.TEXT_DIM).pack(
-            side="left", padx=(theme.PAD, 0)
-        )
-        self._unreachable_entry = row_entry(line, "", 48, self._save)
         chase_line = Row(settings_box)
         chase_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(chase_line, text="Client key: Toggle Chase Mode", text_color=theme.TEXT_DIM).pack(
@@ -398,8 +392,27 @@ class TargetingTab(Tab):
         )
         self._next_target_hotkey = HotkeyBox(chase_line, self._save)
         self._next_target_hotkey.pack(side="left", padx=(theme.UNIT, 0))
+        more = Row(settings_box)
+        more_button = row_button(settings_box, "More settings ▸", lambda: None, width=140)
+        more_button.pack_configure(padx=theme.PAD, pady=theme.UNIT, anchor="w")
+
+        def toggle_more() -> None:
+            if more.winfo_ismapped():
+                more.pack_forget()
+                more_button.configure(text="More settings ▸")
+            else:
+                more.pack(fill="x", after=more_button)
+                more_button.configure(text="More settings ▾")
+
+        more_button.configure(command=toggle_more)
+        give_up_line = Row(more)
+        give_up_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
+        Label(give_up_line, text="Give up on a target after (s)", text_color=theme.TEXT_DIM).pack(
+            side="left"
+        )
+        self._unreachable_entry = row_entry(give_up_line, "", 48, self._save)
         # doc: docs/prs/GUI_visual_changes.md#target-order
-        order_line = Row(settings_box)
+        order_line = Row(more)
         order_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(order_line, text="Same priority: attack first the", text_color=theme.TEXT_DIM).pack(
             side="left"
@@ -415,7 +428,7 @@ class TargetingTab(Tab):
         )
         self._target_order.pack(side="left", padx=(theme.UNIT, 0))
         # doc: docs/prs/near-targeting.md#in-range
-        range_line = Row(settings_box)
+        range_line = Row(more)
         range_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         self._only_attack_within_range = ctk.CTkCheckBox(
             range_line, text="Ignore monsters more than", command=self._save
@@ -426,7 +439,7 @@ class TargetingTab(Tab):
             side="left", padx=(theme.UNIT, 0)
         )
         # doc: docs/prs/attack-types.md#keep-distance
-        distance_line = Row(settings_box)
+        distance_line = Row(more)
         distance_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(distance_line, text="Keep distance:", text_color=theme.TEXT_DIM).pack(side="left")
         self._keep_distance_tiles_entry = row_entry(distance_line, "", 32, self._save)
@@ -434,7 +447,7 @@ class TargetingTab(Tab):
             side="left", padx=(theme.UNIT, 0)
         )
         # doc: docs/prs/kiting.md#kiting
-        kite_line = Row(settings_box)
+        kite_line = Row(more)
         kite_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         self._kite_when_in_danger = ctk.CTkCheckBox(kite_line, text="Kite when", command=self._save)
         self._kite_when_in_danger.pack(side="left")
@@ -447,12 +460,31 @@ class TargetingTab(Tab):
             side="left", padx=(theme.UNIT, 0)
         )
 
-        monsters_box, self._monsters_frame = _card(targeting_page, "Targeting")
+        lists = Row(targeting_page)
+        lists.pack(fill="x", padx=10, pady=(10, 0))
+        attack_box = section(lists, "Attack")
+        attack_box.pack(side="left", fill="both", expand=True, anchor="n")
+        self._attack_search = ItemList(
+            attack_box, load=self._attack_names, save=self._save_attack_names,
+            search=search_monsters, pictures=monster_pictures, tag=_boss_tag,
+        )  # fmt: skip
+        self._attack_search.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self._attack_search._rows.pack_forget()  # the grid below shows the rows
+        self._monsters_frame = Row(attack_box)
+        self._monsters_frame.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         _header(
             self._monsters_frame,
-            ["Monster", "Priority", "", "Attack key", "Min mana", "Cooldown ms", "Movement", ""],
+            ["", "Monster", "Priority", "Attack key", "Min mana", "Cooldown ms", "Movement", ""],
         )
-        _add_button(monsters_box, "+ Add monster", self._add_monster)
+        ignore_box = section(lists, "Ignore")
+        ignore_box.pack(side="left", fill="both", padx=(10, 0), anchor="n")
+        self._ignored: list[str] = []
+        self._ignore_list = ItemList(
+            ignore_box, load=lambda: list(self._ignored), save=self._save_ignored,
+            search=search_monsters, pictures=monster_pictures, tag=_boss_tag,
+            empty_text="Nothing ignored",
+        )  # fmt: skip
+        self._ignore_list.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
 
         area_box, self._area_frame = _card(
             targeting_page,
@@ -464,32 +496,16 @@ class TargetingTab(Tab):
         )
         _add_button(area_box, "+ Add area spell", self._add_area_rule)
 
-        _seen_box, self._seen_frame = _card(
-            seen_page,
-            "Seen monsters",
-            "Monsters the battle list showed that have no row yet. Check the name, then add it.",
-        )
-        self._seen_empty = Label(
-            self._seen_frame,
-            text="nothing new (the running bot adds what it sees)",
-            text_color=theme.TEXT_DIM,
-        )
-        self._seen_empty.grid(row=0, column=0, sticky="w")
-        #: Name hash -> (name box, the line's widgets) of each shown seen monster.
-        self._seen_lines: dict[str, tuple[ctk.CTkEntry, list[Any]]] = {}
-        self._seen_last_grid_row = 0
         settings_box.pack(fill="x", padx=10, pady=(10, 0))
 
         self.lbl_msg = Label(parent, text="", anchor="w", text_color=theme.AMBER)
         self.lbl_msg.pack(fill="x", padx=10)
-        self.lbl_live = Label(seen_page, text="", anchor="w", font=ctk.CTkFont(family=theme.MONO))
-        self.lbl_live.pack(fill="x", padx=10)
 
-        self._monster_lines: list[_MonsterLine] = []
         self._area_lines: list[_AreaLine] = []
         #: Last used grid row; removed rows leave empty grid rows, which take no space.
         self._last_grid_row = 0
         self._load_rows()
+        _retire_seen_monsters()
 
     def _load_rows(self) -> None:
         """Fill every row and the settings from the picked config."""
@@ -501,7 +517,9 @@ class TargetingTab(Tab):
         for widget in old_widgets:
             widget.destroy()
         self._monster_lines, self._area_lines = [], []
-        for row in (targeting.default_monster, *targeting.monsters):
+        self._ignored = [row.name for row in targeting.monsters if row.ignore]
+        attack = [row for row in targeting.monsters if not row.ignore]
+        for row in (targeting.default_monster, *attack):
             self._add_monster_line(
                 MonsterRowFields(
                     row.name,
@@ -525,6 +543,7 @@ class TargetingTab(Tab):
                     _blank_zero(rule.cooldown_ms),
                 )
             )
+        self._ignore_list.refresh()
         for entry, value in (
             (self._cooldown_entry, str(targeting.attack_cooldown_ms)),
             (self._unreachable_entry, f"{targeting.unreachable_after_seconds:g}"),
@@ -554,16 +573,13 @@ class TargetingTab(Tab):
     def _add_monster_line(self, row: MonsterRowFields) -> None:
         rows = self._monsters_frame
         first = not self._monster_lines
-        name: ctk.CTkEntry | None = None
-        name_widget: Any
-        if first:
-            name_widget = ctk.CTkLabel(rows, text="all others", width=120, anchor="w")
-        else:
-            name = name_widget = row_entry(rows, row.name, 120, self._save, pack_left=False)
+        frames = [] if first else picture_frames(monster_pictures(row.name), 24)
+        picture = ctk.CTkLabel(rows, text="", image=frames[0] if frames else None, width=24)
+        label = "Default (all others)" if first else row.name
+        if not first and is_boss(row.name):
+            label += "  [boss]"
+        name_widget = ctk.CTkLabel(rows, text=label, width=120, anchor="w")
         priority = row_entry(rows, row.priority, 40, self._save, pack_left=False)
-        ignore = ctk.CTkCheckBox(rows, text="never attack", width=100, command=self._save)
-        if row.ignore:
-            ignore.select()
         hotkey = HotkeyBox(rows, self._save)
         hotkey.set(row.hotkey)
         mana = row_entry(rows, row.minimum_mana, 48, self._save, pack_left=False)
@@ -578,14 +594,35 @@ class TargetingTab(Tab):
         )
         movement.set(MOVEMENT_LABELS[row.movement])
         cooldown = row_entry(rows, row.cooldown_ms, 56, self._save, pack_left=False)
-        widgets: list[Any] = [name_widget, priority, ignore, hotkey, mana, cooldown, movement]
-        line = _MonsterLine(name, priority, ignore, hotkey, mana, movement, cooldown, widgets)
+        widgets: list[Any] = [picture, name_widget, priority, hotkey, mana, cooldown, movement]
+        line = _MonsterLine(row.name, priority, hotkey, mana, movement, cooldown, widgets)
         if not first:
             widgets.append(
                 row_button(rows, "✕", partial(self._delete_monster, line), pack_left=False)
             )
         _place(widgets, self._next_grid_row())
         self._monster_lines.append(line)
+
+    def _attack_names(self) -> list[str]:
+        return [line.name for line in self._monster_lines[1:]]
+
+    def _save_attack_names(self, names: list[str]) -> None:
+        """The search box added a name: a new attack row (and off the Ignore list)."""
+        for name in names:
+            if name not in self._attack_names():
+                self._ignored = [n for n in self._ignored if n.lower() != name.lower()]
+                self._ignore_list.refresh()
+                self._add_monster(name)
+
+    def _save_ignored(self, names: list[str]) -> None:
+        """Ignore list changed; a name put on it leaves the Attack rows."""
+        self._ignored = list(names)
+        wanted = {n.lower() for n in names}
+        for line in [x for x in self._monster_lines[1:] if x.name.lower() in wanted]:
+            for widget in line.widgets:
+                widget.destroy()
+            self._monster_lines.remove(line)
+        self._save()
 
     def _add_area_line(self, row: AreaRuleFields) -> None:
         rows = self._area_frame
@@ -627,11 +664,10 @@ class TargetingTab(Tab):
         _place(line.widgets, self._next_grid_row())
         self._area_lines.append(line)
 
-    def _add_monster(self, name: str = "") -> None:
-        """A blank named row at the bottom; it saves once it has a name."""
+    def _add_monster(self, name: str) -> None:
+        """A new attack row for *name* at the bottom."""
         self._add_monster_line(MonsterRowFields(name, "1", False, "", "", "follow"))
-        if name:
-            self._save()
+        self._save()
 
     def _delete_monster(self, line: _MonsterLine) -> None:
         for widget in line.widgets:
@@ -708,7 +744,8 @@ class TargetingTab(Tab):
         cfg = load_real_config(path)
         cfg = apply_targeting(
             cfg,
-            [line.fields() for line in self._monster_lines],
+            [line.fields() for line in self._monster_lines]
+            + [MonsterRowFields(n, "1", True, "", "", "follow") for n in self._ignored],
             [line.fields() for line in self._area_lines],
             self._settings(),
         )
@@ -718,85 +755,6 @@ class TargetingTab(Tab):
     def reload_options(self) -> None:
         super().reload_options()
         self._load_rows()
-
-    def _seen_monsters(self) -> SeenMonsters | None:
-        """The running bot's seen-monsters store; None while no bot is built."""
-        controller = self.ctx.controller
-        return controller.loop.seen_monsters if controller is not None else None
-
-    def _add_seen_line(self, monster: SeenMonster, store: SeenMonsters) -> None:
-        """One seen monster: its picture, a name box, an add and a remove button."""
-        rows = self._seen_frame
-        picture_path = store.image_path(monster.name_hash)
-        picture_widget: Any
-        if picture_path.exists():
-            with Image.open(picture_path) as opened:
-                picture = opened.convert("RGB")
-            image = ctk.CTkImage(picture, size=picture.size)
-            picture_widget = ctk.CTkLabel(rows, text="", image=image)
-        else:
-            picture_widget = Label(rows, text=monster.name_hash[:8], anchor="w")
-        entry = row_entry(rows, monster.display_name, 140, lambda: None, pack_left=False)
-        rename = partial(self._rename_seen, store, monster.name_hash, entry)
-        for event in ("<Return>", "<FocusOut>"):
-            entry.bind(event, lambda _e, rename=rename: rename())
-        add = row_button(
-            rows,
-            "Add to monsters",
-            partial(self._add_seen_to_monsters, store, monster.name_hash, entry),
-            130,
-            False,
-        )
-        remove = row_button(
-            rows, "✕", partial(self._remove_seen, store, monster.name_hash), 28, False
-        )
-        widgets = [picture_widget, entry, add, remove]
-        self._seen_last_grid_row += 1
-        _place(widgets, self._seen_last_grid_row)
-        self._seen_lines[monster.name_hash] = (entry, widgets)
-
-    @staticmethod
-    def _rename_seen(store: SeenMonsters, name_hash: str, entry: ctk.CTkEntry) -> None:
-        store.rename(name_hash, entry.get().strip())
-
-    def _add_seen_to_monsters(
-        self, store: SeenMonsters, name_hash: str, entry: ctk.CTkEntry
-    ) -> None:
-        name = entry.get().strip()
-        if not name:
-            self.lbl_msg.configure(text="type the monster's name first")
-            return
-        store.rename(name_hash, name)
-        self._add_monster(name)
-
-    def _remove_seen(self, store: SeenMonsters, name_hash: str) -> None:
-        store.forget(name_hash)
-        self._drop_seen_line(name_hash)
-
-    def _drop_seen_line(self, name_hash: str) -> None:
-        for widget in self._seen_lines.pop(name_hash)[1]:
-            widget.destroy()
-
-    def _show_seen_monsters(self, store: SeenMonsters) -> None:
-        """A line per seen monster that has no monster row yet."""
-        names_with_a_row = {
-            line.name.get().strip().lower() for line in self._monster_lines if line.name is not None
-        }
-        for monster in store.entries():
-            name = monster.display_name.lower()
-            line = self._seen_lines.get(monster.name_hash)
-            if name and name in names_with_a_row:
-                if line is not None:
-                    self._drop_seen_line(monster.name_hash)
-            elif line is None:
-                self._add_seen_line(monster, store)
-            elif monster.display_name and not line[0].get():
-                # The guess came after the line was drawn; a typed name is never replaced.
-                line[0].insert(0, monster.display_name)
-        if self._seen_lines:
-            self._seen_empty.grid_forget()
-        else:
-            self._seen_empty.grid(row=0, column=0, sticky="w")
 
     def on_poll(self, snap: WorldState) -> None:
         # doc: docs/prs/near-targeting.md#range-script
@@ -810,12 +768,3 @@ class TargetingTab(Tab):
                 else:
                     self._only_attack_within_range.deselect()
                 self._save()
-        if not self.lbl_live.winfo_ismapped():
-            return
-        names = ", ".join(m.name or "?" for m in snap.monsters) or "none"
-        text = f"creatures on screen: {names}"
-        if self.lbl_live.cget("text") != text:
-            self.lbl_live.configure(text=text)
-        store = self._seen_monsters()
-        if store is not None:
-            self._show_seen_monsters(store)

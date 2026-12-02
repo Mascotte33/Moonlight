@@ -25,9 +25,7 @@ from moonlight.core.state import WorldState
 from moonlight.healing.healing import check_hotkey
 from moonlight.perception.pictures import for_this_os
 
-__all__ = [
-    "ICONS", "ICONS_DIR", "Extras", "ExtrasConfig", "locate", "pm_shown", "save_screenshot"
-]
+__all__ = ["ICONS", "ICONS_DIR", "Extras", "ExtrasConfig", "locate", "pm_shown", "save_screenshot"]
 
 logger = logging.getLogger(__name__)
 

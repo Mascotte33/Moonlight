@@ -50,7 +50,10 @@ class RingFrames:
 
 
 def make_ring(
-    clock: Clock, flash: bool = False, x: int = 800, inp: FakeInput | None = None,
+    clock: Clock,
+    flash: bool = False,
+    x: int = 800,
+    inp: FakeInput | None = None,
     **cfg: object,
 ) -> Looting:
     config = LootingConfig(**{"wait_ms": 400, **cfg})  # type: ignore[arg-type]
@@ -172,8 +175,9 @@ def test_rings_that_stay_get_one_more_press_then_are_left_until_the_character_mo
         assert not looting.ring_due(NEAR, WS) and not looting.should_loot(WS)
         clock.t += 0.125
     assert inp.sent_lines == ["K alt+q"] * 3
-    moved = WorldState(client_focused=True, screen_ok=True, hp_percent=100.0,
-                       position=Position(1, 0, 7))
+    moved = WorldState(
+        client_focused=True, screen_ok=True, hp_percent=100.0, position=Position(1, 0, 7)
+    )
     assert looting.ring_due(NEAR, moved)  # walked on: rings here are new
 
 
@@ -245,7 +249,9 @@ def test_a_kill_waits_a_moment_for_its_ring_before_the_next_attack() -> None:
     looting = make_ring(clock)
     hide_ring(looting)
     dying = WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0,
+        client_focused=True,
+        screen_ok=True,
+        hp_percent=100.0,
         selected_target=Monster(name="swamp troll", hp_percent=10.0),
     )
     assert not looting.loot_first(dying)  # the fight goes on
@@ -253,7 +259,9 @@ def test_a_kill_waits_a_moment_for_its_ring_before_the_next_attack() -> None:
     clock.t += KILL_RING_WAIT * 1.2
     assert not looting.loot_first(WS)  # no ring came: the next attack goes
     walked = WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0,
+        client_focused=True,
+        screen_ok=True,
+        hp_percent=100.0,
         selected_target=Monster(name="swamp troll", hp_percent=100.0),
     )
     looting.loot_first(walked)
@@ -287,7 +295,10 @@ def test_a_kill_next_to_the_player_presses_loot_at_once(
     looting = make_ring(clock, inp=inp)
     hide_ring(looting)  # no ring shows yet
     fighting = WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0, creature_slots=(slot,),
+        client_focused=True,
+        screen_ok=True,
+        hp_percent=100.0,
+        creature_slots=(slot,),
         selected_target=Monster(name="swamp troll", hp_percent=10.0),
     )
     looting.loot_first(fighting)
@@ -309,7 +320,10 @@ def test_a_kill_next_to_the_player_is_looted_twice() -> None:
     looting = make_ring(clock, inp=inp)
     hide_ring(looting)
     fighting = WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0, creature_slots=((8, 5),),
+        client_focused=True,
+        screen_ok=True,
+        hp_percent=100.0,
+        creature_slots=((8, 5),),
         selected_target=Monster(name="witch", hp_percent=60.0),
     )
     looting.loot_first(fighting)
@@ -330,11 +344,16 @@ def test_a_kill_next_to_the_player_is_looted_twice() -> None:
 
 # -- kill tiles (owner 2026-11-29: "missing way too much loot") ----------------
 
+
 def _at(x: int, y: int = 100, **kw: object) -> WorldState:
     """Focused, full HP, standing at x, y, 7 (a known map position)."""
     return WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0,
-        position=Position(x, y, 7), position_status="map", **kw,  # type: ignore[arg-type]
+        client_focused=True,
+        screen_ok=True,
+        hp_percent=100.0,
+        position=Position(x, y, 7),
+        position_status="map",
+        **kw,  # type: ignore[arg-type]
     )
 
 
@@ -342,10 +361,14 @@ def _kill(looting: Looting, slot: tuple[int, int], x: int = 100) -> None:
     """The target at *slot* (10 % HP), then gone from the battle list."""
     from moonlight.core.state import Monster
 
-    looting.loot_first(_at(
-        x, creature_slots=(slot,), creature_hp_percents=(10.0,),
-        selected_target=Monster(name="elf scout", hp_percent=10.0),
-    ))
+    looting.loot_first(
+        _at(
+            x,
+            creature_slots=(slot,),
+            creature_hp_percents=(10.0,),
+            selected_target=Monster(name="elf scout", hp_percent=10.0),
+        )
+    )
     looting.loot_first(_at(x))
 
 
@@ -424,10 +447,16 @@ def test_a_kill_with_no_known_position_keeps_the_old_kill_press() -> None:
     hide_ring(looting)
     from moonlight.core.state import Monster
 
-    looting.loot_first(WorldState(
-        client_focused=True, screen_ok=True, hp_percent=100.0, creature_slots=((8, 5),),
-        creature_hp_percents=(10.0,), selected_target=Monster(name="x", hp_percent=10.0),
-    ))
+    looting.loot_first(
+        WorldState(
+            client_focused=True,
+            screen_ok=True,
+            hp_percent=100.0,
+            creature_slots=((8, 5),),
+            creature_hp_percents=(10.0,),
+            selected_target=Monster(name="x", hp_percent=10.0),
+        )
+    )
     looting.loot_first(WS)
     assert looting._corpses == []
     assert looting.ring_due(NEAR, WS)
@@ -438,8 +467,9 @@ def test_a_corpse_behind_a_wall_is_left_without_a_step() -> None:
     clock, inp = Clock(), FakeInput()
     config = LootingConfig(wait_ms=400)
     fence = lambda x, y, z: not (x == 102 and abs(y - 100) < 20)  # noqa: E731
-    looting = Looting(inp, config, clock=clock, frames=RingFrames(False, 800),
-                      game_region=GRID, walkable=fence)
+    looting = Looting(
+        inp, config, clock=clock, frames=RingFrames(False, 800), game_region=GRID, walkable=fence
+    )
     hide_ring(looting)
     _kill(looting, (10, 5))  # 103,100: past the fence
     clock.t += 1.0
