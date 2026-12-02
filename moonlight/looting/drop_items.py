@@ -186,6 +186,12 @@ _ITEM_MIN_PIXELS = 30
 #: item. A burnt torch (70 dark pixels) fit inside a sword ring and rainbow waffles
 #: and threw them away (owner 2026-12-02); around a real item the slot is plain.
 _EMPTY_MAX_ITEM_SHARE = 0.1
+#: The slot's usual colour is no brighter than this ...
+_SLOT_MAX_BRIGHT = 110
+#: ... and its pixels stray from it by at most this much.
+_SLOT_MAX_OFF = 50
+#: Pixels at the slot's edge left out.
+_SLOT_EDGE = 3
 
 
 def _empty_is_plain(frame: np.ndarray, x: int, y: int, path: Path) -> bool:
@@ -196,12 +202,19 @@ def _empty_is_plain(frame: np.ndarray, x: int, y: int, path: Path) -> bool:
     h, w = raw.shape[:2]
     empty = raw[:, :, 3] == 0
     empty[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    # The slot's edge may be drawn over (a green frame around a hovered slot).
+    empty[:_SLOT_EDGE], empty[-_SLOT_EDGE:] = False, False
+    empty[:, :_SLOT_EDGE], empty[:, -_SLOT_EDGE:] = False, False
     if not empty.any():
         return True
-    px = frame[y : y + h, x : x + w].astype(np.int32)
-    spread = px.max(axis=2) - px.min(axis=2)
-    item_like = (spread > _ITEM_SATURATION) | (px.max(axis=2) >= _ITEM_BRIGHT)
-    return float(item_like[empty].mean()) <= _EMPTY_MAX_ITEM_SHARE
+    px = frame[y : y + h, x : x + w].astype(np.int32)[empty]
+    # Slots are dark and even but not always gray (a green-tinted slot held a
+    # swampling club that was then never deposited, 2026-12-02).
+    middle = np.median(px, axis=0)
+    if middle.max() > _SLOT_MAX_BRIGHT:
+        return False
+    off = np.abs(px - middle).max(axis=1) > _SLOT_MAX_OFF
+    return float(off.mean()) <= _EMPTY_MAX_ITEM_SHARE
 
 
 #: Per picture file: (mtime, mask, mask * picture, sum of mask * picture², kept count).
