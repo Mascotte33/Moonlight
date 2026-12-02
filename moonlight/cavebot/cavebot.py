@@ -251,7 +251,10 @@ RESYNC_LOOP_SECONDS = 20.0
 #: A floor that flips back within this many seconds was misread: the route goes
 #: on from where it was (a one-tick 11 on floor 12 sent the bot to town by the
 #: stairs of the way back, StonerefinerCave 2026-12-02 13:36).
-FLOOR_BLIP_SECONDS = 3.0
+FLOOR_BLIP_SECONDS = 15.0
+#: ... while the player is still this close to where the floor first changed
+#: (the misread lasted 3.2 s, 2026-12-02 13:50).
+FLOOR_BLIP_TILES = 3
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -552,8 +555,8 @@ class Cavebot:
         #: Waypoint index -> when it was skipped as unreachable (loop guard).
         self._unreachable_skips: dict[int, list[float]] = {}
         self._resyncs: dict[int, list[float]] = {}
-        #: The last floor resync: (waypoint before it, its floor, when).
-        self._last_resync: tuple[int, int, float] | None = None
+        #: The last floor resync: (waypoint before it, its floor, when, where).
+        self._last_resync: tuple[int, int, float, Position] | None = None
         self._callback = on_waypoint_reached
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
@@ -1909,7 +1912,12 @@ class Cavebot:
         wps = self.route.waypoints
         n, z = len(wps), pos.z
         blip, self._last_resync = self._last_resync, None
-        if blip is not None and blip[1] == z and self._clock() - blip[2] < FLOOR_BLIP_SECONDS:
+        if (
+            blip is not None
+            and blip[1] == z
+            and self._clock() - blip[2] < FLOOR_BLIP_SECONDS
+            and max(abs(pos.x - blip[3].x), abs(pos.y - blip[3].y)) <= FLOOR_BLIP_TILES
+        ):
             logger.info("cavebot: floor back to %d at once, going on from waypoint %d", z, blip[0])
             self.route.current = blip[0]
             self._expected_z = None
@@ -1934,7 +1942,7 @@ class Cavebot:
                 and max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= _RESYNC_SQM
                 and self._map_reaches(pos, wp)
             ):
-                self._resync_to(k, z)
+                self._resync_to(k, z, pos)
                 return
         # Nearby only: after a fall in Yalahar the Ab'Dendriel floor-8 ladder
         # counted as on the floor and the bot went on down (bot.log 2026-11-29 23:42).
@@ -1945,7 +1953,7 @@ class Cavebot:
         ]  # fmt: skip
         reachable = [i for i in on_floor if self._map_reaches(pos, wps[i])]
         if reachable:
-            self._resync_to(reachable[0], z)
+            self._resync_to(reachable[0], z, pos)
             return
         left_by, route_z, before = self._left_by, wps[self.route.current].z, self._previous_pos
         # doc: docs/prs/client-hotkeys.md#climb-back-after-a-fall
@@ -1970,7 +1978,7 @@ class Cavebot:
         if self._leave_floor(pos, route_z):
             return
         if on_floor:
-            self._resync_to(on_floor[0], z)
+            self._resync_to(on_floor[0], z, pos)
             return
         # doc: docs/prs/position-lost.md#wait-on-an-unknown-floor
         # The route used to stop here for good: a floor misread for one tick
@@ -1982,7 +1990,7 @@ class Cavebot:
             )  # fmt: skip
             self.alarm = "lost"
 
-    def _resync_to(self, index: int, z: int) -> None:
+    def _resync_to(self, index: int, z: int, pos: Position) -> None:
         now = self._clock()
         times = [t for t in self._resyncs.get(index, []) if now - t < RESYNC_LOOP_SECONDS]
         times.append(now)
@@ -1999,7 +2007,7 @@ class Cavebot:
             return
         logger.info("cavebot: floor changed to %d, resync to waypoint %d", z, index)
         before = self.route.current
-        self._last_resync = (before, self.route.waypoints[before].z, now)
+        self._last_resync = (before, self.route.waypoints[before].z, now, pos)
         self.route.current = index
         self._expected_z = None
         self._last_cmd = float("-inf")
