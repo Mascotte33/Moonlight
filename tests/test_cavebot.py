@@ -2579,3 +2579,27 @@ def test_started_near_a_waypoint_goes_on_from_it() -> None:
     sim = Sim(wps, Position(590, 100, 7))
     sim.bot.start(nearest=True)
     assert sim.route.current == 2
+
+
+def test_use_logs_each_echo_raid_seen_and_why_it_waits(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 2026-12-03 Poacher Caves: an echo raid in view was never clicked and the log
+    # said nothing about it.
+    caplog.set_level(logging.INFO, logger="moonlight.cavebot.echo_raids")
+    sim = _echo_sim(monkeypatch, [walk(100, 104)], [(9, 5)], trigger_echo_raids=True)
+    sim.state.hp_percent = 30.0
+    sim.step()
+    sim.step()
+    sim.step()
+    text = caplog.text
+    assert "echo raid seen at 102,100,7, to trigger" in text
+    assert text.count("HP 30 % under 50 %") == 1  # once, not every tick
+
+
+def test_a_kill_looks_for_echo_raids_mid_fight(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _echo_sim(monkeypatch, [walk(100, 104)], [], trigger_echo_raids=True)
+    monkeypatch.setattr("moonlight.cavebot.echo_raids.find_echo_raids", lambda _f, _g: [(9, 5)])
+    sim.now += 5.0  # standing in the fight: the view is settled
+    sim.bot.on_target_killed()
+    assert sim.bot.echo_raids.tiles == {(102, 100)}

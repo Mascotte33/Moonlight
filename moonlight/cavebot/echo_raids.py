@@ -189,6 +189,8 @@ class EchoRaids:
         #: The last settled look at each sprite, and the ones seen turning.
         self._looks: dict[Tile, np.ndarray] = {}
         self._moving: set[Tile] = set()
+        #: Why each seen trigger is not walked to yet, as last logged.
+        self._why: dict[Tile, str] = {}
 
     @property
     def goal(self) -> Tile3 | None:
@@ -205,9 +207,14 @@ class EchoRaids:
         """Read the triggers from a settled *frame*; *px*, *py* is the world
         tile of the game grid's top-left slot."""
         tiles = {(px + c, py + r) for c, r in find_echo_raids(frame, region)}
-        if not self.trigger:
-            for tile in sorted(tiles - self.tiles):
-                logger.info("cavebot: echo raid seen at %s,%s,%s, avoiding", *tile, pos.z)
+        for tile in sorted(tiles - self.tiles):
+            logger.info(
+                "cavebot: echo raid seen at %s,%s,%s, %s", *tile, pos.z,
+                "to trigger" if self.trigger else "avoiding",
+            )  # fmt: skip
+        for tile in sorted(self.tiles - tiles):
+            logger.info("cavebot: echo raid at %s,%s,%s no longer seen", *tile, pos.z)
+        self._why = {t: why for t, why in self._why.items() if t in tiles}
         gone_next_to_player = [
             t for t in self.tiles - tiles if max(abs(t[0] - pos.x), abs(t[1] - pos.y)) <= 1
         ]
@@ -263,6 +270,8 @@ class EchoRaids:
         candidates = (self.tiles & self._moving) - self._ignored.keys()
         if self._duds:
             candidates = {t for t in candidates if (*t, pos.z) not in self._duds}
+        if self.trigger:
+            self._log_waits(pos, candidates, fight=not safe and hp >= ECHO_RAID_MIN_HP, hp=hp)
         replan = False
         if not safe:
             self._drop_goal()
@@ -284,6 +293,27 @@ class EchoRaids:
             )  # fmt: skip
             return EchoStep(skip=True)
         return EchoStep(walk=wp)
+
+    def _log_waits(self, pos: Position, candidates: set[Tile], *, fight: bool, hp: float) -> None:
+        """Log once, per seen trigger, why it is not walked to (yet)."""
+        for tile in sorted(self.tiles):
+            if (*tile, pos.z) == self._goal:
+                why = ""
+            elif (*tile, pos.z) in self._duds:
+                why = "a dud (it never triggered before)"
+            elif tile in self._ignored:
+                why = "ignored for now (no way, or 3 tries)"
+            elif fight:
+                why = "waiting: a fight is on"
+            elif hp < ECHO_RAID_MIN_HP:
+                why = f"waiting: HP {hp:.0f} % under {ECHO_RAID_MIN_HP:.0f} %"
+            elif tile not in candidates:
+                why = "waiting: its swirl not seen turning yet"
+            else:
+                why = ""
+            if why and self._why.get(tile) != why:
+                logger.info("cavebot: echo raid at %s,%s,%s: %s", *tile, pos.z, why)
+            self._why[tile] = why
 
     def give_up(self, now: float) -> bool:
         """No way to the goal: ignore it. False when there is no goal."""
