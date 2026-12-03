@@ -1175,6 +1175,11 @@ class Cavebot:
         self.stuck_on_creatures = False
         self._blocked.clear()  # ponytail: a wall is bumped once more, cheap
         self._bumped_into_creature.clear()
+        # A look for echo raids mid-fight too: the scans run only while walking,
+        # so one seen and gone in a fight left no trace (2026-12-03 Poacher Caves).
+        pos = self._read_position()
+        if pos is not None and self._frames is not None and self._active:
+            self._scan(pos, self._clock())
 
     # -- internals ----------------------------------------------------------
 
