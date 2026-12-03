@@ -43,6 +43,7 @@ from moonlight.gui.loop_factory import (
     gui_bot_config,
     picked_config,
 )
+from moonlight.gui.rotation_tab import RotationTab
 from moonlight.gui.settings_tab import SettingsTab
 from moonlight.gui.state_bridge import (
     BotController,
@@ -142,6 +143,7 @@ TAB_ORDER = (
     DashboardTab,
     CavebotTab,
     ScriptsTab,
+    RotationTab,
     MapTab,
     HealingTab,
     TargetingTab,

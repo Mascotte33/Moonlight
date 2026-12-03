@@ -1,0 +1,167 @@
+"""Rotation tab: every profile's level range and Cavebot Rotate tick, plus account rotation.
+
+``cavebot_rotate`` only picks a ticked profile whose level range holds the
+character's level; the Dashboard shows those only for the loaded profile,
+so here every profile gets a row (owner 2026-12-03). A change is saved to
+that profile's file at once; for the loaded profile the bot takes it live.
+The account rotation settings (this PC's) moved here from the Scripts tab.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+from tkinter import filedialog
+
+import customtkinter as ctk
+
+from moonlight.core.config import BotConfig, ConfigError
+from moonlight.gui import theme
+from moonlight.gui.loop_factory import CONFIGS_DIR, config_names, config_path, picked_config
+from moonlight.gui.settings_tab import ROTATION_OPTIONS
+from moonlight.gui.tab_base import Label, Row, Tab, row_button, row_entry, section
+
+__all__ = ["ProfileRotation", "RotationTab", "profile_rotations", "set_profile_rotation"]
+
+
+@dataclass(frozen=True)
+class ProfileRotation:
+    """One profile's row: its name, level range and Cavebot Rotate tick."""
+
+    name: str
+    min_level: int
+    max_level: int
+    rotate: bool
+
+
+def profile_rotations(configs_dir: str | Path = CONFIGS_DIR) -> list[ProfileRotation]:
+    """Every profile's row, sorted by name; a broken profile file is left out."""
+    rows = []
+    for name in config_names(configs_dir):
+        try:
+            cfg = BotConfig.load(config_path(name, configs_dir))
+        except ConfigError:
+            continue
+        rows.append(ProfileRotation(name, cfg.min_level, cfg.max_level, cfg.rotate))
+    return rows
+
+
+def set_profile_rotation(row: ProfileRotation, configs_dir: str | Path = CONFIGS_DIR) -> None:
+    """Save *row*'s level range and tick into its profile file.
+
+    Raises:
+        ConfigError: For a bad range (negative, or min over max); nothing is saved then.
+    """
+    path = config_path(row.name, configs_dir)
+    cfg = replace(
+        BotConfig.load(path), min_level=row.min_level, max_level=row.max_level, rotate=row.rotate
+    ).validate()
+    cfg.save(path)
+
+
+def _level(text: str) -> int:
+    text = text.strip()
+    if not text:
+        return 0
+    if not text.isdigit():
+        raise ConfigError(f"level {text!r}: type a whole number")
+    return int(text)
+
+
+class RotationTab(Tab):
+    """Every profile with its level range and Cavebot Rotate tick; account rotation."""
+
+    title = "Rotation"
+    options = ROTATION_OPTIONS
+
+    def build(self, parent: ctk.CTkFrame) -> None:
+        switches = section(parent, "Rotation")
+        switches.pack(fill="x", padx=10, pady=(10, 4))
+        self.build_options(switches)
+        for row, field, title in zip(
+            [w for w in switches.winfo_children() if isinstance(w, Row)][-2:],
+            ("rotation.accounts_file", "rotation.client_exe"),
+            ("The accounts text file (login password per line)", "The Tibia program"),
+            strict=True,
+        ):
+            row_button(
+                row, "Browse", partial(self._browse_file, field, title), width=80, pack_left=False
+            ).pack(side="right", before=row.pack_slaves()[-1])
+
+        box = section(parent, "Profiles")
+        box.pack(fill="x", padx=10, pady=(4, 10))
+        Label(
+            box,
+            text=(
+                "Cavebot rotation picks a ticked profile whose levels hold the character's"
+                " level. Max 0: never picked."
+            ),
+            anchor="w",
+            justify="left",
+            wraplength=520,
+            text_color=theme.TEXT_DIM,
+        ).pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self._table = Row(box)
+        self._table.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, theme.PAD))
+        self._names: list[str] = []
+        self._cells: dict[str, tuple[ctk.CTkEntry, ctk.CTkEntry, ctk.CTkCheckBox]] = {}
+        self.lbl_msg = Label(box, text="", anchor="w", text_color=theme.BLOOD)
+        self.lbl_msg.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
+        self._fill_profiles()
+        self.ctx.config_listeners.append(self._fill_profiles)
+
+    def _browse_file(self, field: str, title: str) -> None:
+        name = filedialog.askopenfilename(title=title)
+        if name:
+            self._writers[field](name)
+            self.submit()
+
+    def _fill_profiles(self) -> None:
+        """Rows for every profile: rebuilt when profiles came or went, else refilled."""
+        rows = profile_rotations()
+        names = [r.name for r in rows]
+        if names != self._names:
+            self._build_rows(names)
+        focused = str(self._table.focus_get() or "")
+        for r in rows:
+            low, high, tick = self._cells[r.name]
+            for entry, value in ((low, r.min_level), (high, r.max_level)):
+                if not focused.startswith(str(entry)):  # leave a value being typed
+                    entry.delete(0, "end")
+                    entry.insert(0, str(value))
+            (tick.select if r.rotate else tick.deselect)()
+
+    def _build_rows(self, names: list[str]) -> None:
+        for widget in self._table.winfo_children():
+            widget.destroy()
+        self._cells.clear()
+        self._names = names
+        for col, text in enumerate(("Profile", "Min level", "Max level", "Cavebot Rotate")):
+            Label(self._table, text=text, anchor="w", text_color=theme.TEXT_DIM).grid(
+                row=0, column=col, sticky="w", padx=(0, theme.PAD), pady=(0, theme.UNIT)
+            )
+        for i, name in enumerate(names, start=1):
+            save = partial(self._save, name)
+            Label(self._table, text=name, anchor="w").grid(
+                row=i, column=0, sticky="w", padx=(0, theme.PAD)
+            )
+            low = row_entry(self._table, "", 70, save, pack_left=False)
+            high = row_entry(self._table, "", 70, save, pack_left=False)
+            low.grid(row=i, column=1, sticky="w", padx=(0, theme.PAD), pady=1)
+            high.grid(row=i, column=2, sticky="w", padx=(0, theme.PAD), pady=1)
+            tick = ctk.CTkCheckBox(self._table, text="", width=24, command=save)
+            tick.grid(row=i, column=3, sticky="w", pady=1)
+            self._cells[name] = (low, high, tick)
+
+    def _save(self, name: str) -> None:
+        low, high, tick = self._cells[name]
+        try:
+            row = ProfileRotation(name, _level(low.get()), _level(high.get()), bool(tick.get()))
+            set_profile_rotation(row)
+        except ConfigError as exc:
+            self.lbl_msg.configure(text=f"{name}: {exc}")
+            return
+        self.lbl_msg.configure(text="")
+        if picked_config().stem == name:
+            self.ctx.config_changed()  # the loaded profile: the bot and Dashboard take it

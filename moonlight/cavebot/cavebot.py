@@ -294,6 +294,8 @@ _REACH = {
 _RESYNC_SQM = 30
 #: Waypoints looked back through for the floor change that leads to the route's floor.
 _RESYNC_BACK = 15
+#: Waypoints ahead a floor changed by accident may resync to; further on, go back instead.
+_RESYNC_AHEAD = 15
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
 _ROPE_SETTLE = 0.2
@@ -1257,7 +1259,19 @@ class Cavebot:
                 ):
                     logger.info("cavebot: going on from waypoint %d, where the bot was", index)
                     return index
-        return self._nearest_waypoint()
+        nearest = self._nearest_waypoint()
+        wp = wps[nearest]
+        if pos is not None and not (
+            has_tile(wp)
+            and wp.z == pos.z
+            and max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= RESUME_TILES
+        ):
+            # Far from every waypoint (2026-12-03: in the Yalahar depot on a
+            # Venore route, the nearest was 450 sqm off on the Ab'Dendriel way):
+            # the start, whose go_to_city picks the way from this depot.
+            logger.info("cavebot: no waypoint within %d sqm, starting the route", RESUME_TILES)
+            return 0
+        return nearest
 
     def _after_detour(self) -> int:
         """The waypoint to go on with after a detour: the one we were walking to
@@ -1992,7 +2006,22 @@ class Cavebot:
             and max(abs(wps[i].x - pos.x), abs(wps[i].y - pos.y)) <= _RESYNC_SQM
         ]  # fmt: skip
         reachable = [i for i in on_floor if self._map_reaches(pos, wps[i])]
+        # Only a waypoint just ahead is the route going on. A fight on the way to
+        # refill stepped onto tower stairs and the resync went on with the hunt
+        # loop up there: the refill was lost (YalaharMagicians bot.log 2026-12-03
+        # 17:42:44). Anywhere else, first go back down (or up) the way it came.
+        ahead = [i for i in reachable if (i - self.route.current) % n <= _RESYNC_AHEAD]
+        if ahead:
+            self._resync_to(ahead[0], z, pos)
+            return
         if reachable:
+            logger.info(
+                "cavebot: floor changed to %d off the route (waypoint %d is not just ahead), "
+                "going back to floor %d",
+                z, reachable[0], wps[self.route.current].z,
+            )  # fmt: skip
+            if self._leave_floor(pos, wps[self.route.current].z):
+                return
             self._resync_to(reachable[0], z, pos)
             return
         left_by, route_z, before = self._left_by, wps[self.route.current].z, self._previous_pos
