@@ -347,3 +347,34 @@ def test_each_profile_starts_from_the_shared_lists_then_keeps_its_own(tmp_path) 
     set_dropping(a, ["fish"])
     assert dropping(profile_lists_dir(tmp_path, "Cave A")) == ["fish"]
     assert dropping(b) == ["torch"]
+
+
+def test_one_look_finds_every_slot_of_the_same_item(tmp_path: Path) -> None:
+    # 2026-12-03 Swamp Trolls: 17 torches, one found per look; the next torch slid
+    # into the dragged one's slot, counted as "stayed" and the rest were left.
+    picture = boots(tmp_path)
+    slots = [(200, 40), (230, 40), (260, 40)]
+    clock, inp = Clock(), Input()
+
+    def grab() -> np.ndarray:
+        frame = np.zeros((120, 300, 3), np.uint8)
+        left = len(slots) - sum(1 for s in inp.sent if s[0] == "up")
+        for x, y in slots[:left]:  # a drop shifts the later slots back
+            frame[y : y + 16, x : x + 16] = picture
+        return frame
+
+    drop = DropItems(
+        inp,  # type: ignore[arg-type]
+        lambda point: point,
+        grab,
+        GRID,
+        lambda: sorted(tmp_path.glob("*.png")),
+        clock=clock,
+        rng=random.Random(0),
+    )
+    clock.now = 180.0
+    run_round(drop, clock, snap(), ticks=400)
+    assert not drop.in_round
+    downs = [i for i, s in enumerate(inp.sent) if s[0] == "down"]
+    assert len(downs) == 3
+    assert [inp.sent[i - 1][1:] for i in downs] == [(268, 48), (238, 48), (208, 48)]
