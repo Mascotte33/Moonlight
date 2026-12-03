@@ -54,6 +54,7 @@ __all__ = [
     "drop_pictures",
     "dropping",
     "find_item",
+    "find_items",
     "free_drop_slots",
     "retire_clipped_pictures",
     "set_depositing",
@@ -323,19 +324,27 @@ def find_item(frame: np.ndarray, path: Path) -> Point | None:
     return x + w // 2, y + h // 2
 
 
-def count_items(frame: np.ndarray, path: Path) -> int:
-    """How many slots in *frame* hold the item at *path*."""
+def find_items(frame: np.ndarray, path: Path) -> list[Point]:
+    """Centre of every slot in *frame* holding the item at *path* (as :func:`find_item`)."""
     found = _scores(frame, path)
     if found is None:
-        return 0
-    hits = (found[0] <= DROP_MATCH_MAX).astype(np.uint8)
+        return []
+    scores, w, h = found
+    hits = (scores <= DROP_MATCH_MAX).astype(np.uint8)
     n, labels = cv2.connectedComponents(hits)
-    count = 0
+    spots = []
     for label in range(1, n):
         ys, xs = np.nonzero(labels == label)
-        best = int(np.argmin(found[0][ys, xs]))
-        count += _empty_is_plain(frame, int(xs[best]), int(ys[best]), path)
-    return count
+        best = int(np.argmin(scores[ys, xs]))
+        x, y = int(xs[best]), int(ys[best])
+        if _empty_is_plain(frame, x, y, path):
+            spots.append((x + w // 2, y + h // 2))
+    return spots
+
+
+def count_items(frame: np.ndarray, path: Path) -> int:
+    """How many slots in *frame* hold the item at *path*."""
+    return len(find_items(frame, path))
 
 
 def free_drop_slots(
@@ -599,21 +608,28 @@ class DropItems:
         self._next_round_at = now + (self._rng.uniform(*ROUND_EVERY_SECONDS) if wait else 0.0)
 
     def _find_all_in(self, frame: np.ndarray) -> list[tuple[Path, Point]]:
-        """Every picked item seen right of the game window in *frame*, not left
-        this round (also run on the worker thread).
+        """Every slot of every picked item right of the game window in *frame*,
+        not left this round (also run on the worker thread).
 
-        # ponytail: the best match per picture only; a second stack waits for
-        # the next look.
+        Every slot, not the best match per picture: 2026-12-03 with 17 torches,
+        the next torch slid into the dragged one's slot, looked like it stayed,
+        and after 3 such "tries" the rest were left. Dragged last slot first,
+        no drop moves a slot still queued.
         """
         right = self._game_region[0] + self._game_region[2]
         side = np.ascontiguousarray(frame[:, right:])
-        found = []
+        found: list[tuple[Path, Point]] = []
         for path in self.pictures():
-            at = find_item(side, path)
-            if at is None:
-                continue
-            item = (path, (at[0] + right, at[1]))
-            if not any(self._same(item, left) for left in self._left):
+            for at in find_items(side, path):
+                item = (path, (at[0] + right, at[1]))
+                if any(self._same(item, left) for left in self._left):
+                    continue
+                if any(
+                    abs(item[1][0] - f[1][0]) <= SAME_SPOT_PIXELS
+                    and abs(item[1][1] - f[1][1]) <= SAME_SPOT_PIXELS
+                    for f in found
+                ):
+                    continue  # two looks of one item: one drag
                 found.append(item)
         return found
 
