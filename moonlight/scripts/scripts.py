@@ -477,12 +477,12 @@ class ScriptRunner:
         path = self.scripts_dir / f"{name}.py"
         try:
             if name == "account_rotate":
-                if self.rotation is None:  # switched off (Scripts tab): the waypoint does nothing
+                if self.rotation is None:  # switched off (Rotation tab): the waypoint does nothing
                     log.info("script account_rotate: account rotation is off, skipped")
                     return False
                 self._script = self.rotation.run(Bot(self))  # built in, no file
             elif name == "cavebot_rotate":
-                if not self.cavebot_rotate_on:  # switched off (Scripts tab)
+                if not self.cavebot_rotate_on:  # switched off (Rotation tab)
                     log.info("script cavebot_rotate: cavebot rotation is off, skipped")
                     return False
                 from moonlight.scripts import cavebot_rotate
@@ -664,7 +664,7 @@ class ScriptRunner:
 
     @property
     def cavebot_rotate_on(self) -> bool:
-        """The Scripts tab's Cavebot rotation switch."""
+        """The Rotation tab's Cavebot rotation switch."""
         return self.settings is None or self.settings.current.cavebot_rotate
 
     # doc: docs/prs/scripts.md#script-priority

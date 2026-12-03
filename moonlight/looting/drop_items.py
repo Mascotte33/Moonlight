@@ -1,7 +1,7 @@
 """Drop unwanted items: drag each picked item out of the open backpacks.
 
 A free account has no loot sorting, so the owner picks the items to throw
-away (Cavebot tab, Settings: "+" cuts each item's picture). Every 1-3 min
+away (Cavebot tab, Settings: "+" cuts each item's picture). Every 20-60 s
 (random), once the mouse is free and no town action is on, a round starts:
 also with monsters in view and between a fight's clicks (owner 2026-11-27:
 the mouse sat idle while the items waited for an empty battle list).
@@ -63,7 +63,7 @@ __all__ = [
 #: The picked item pictures, ``<name>.png``, in the profiles folder.
 DROP_ITEMS_DIR = "drop_items"
 #: A round starts this many seconds (random in between) after the last one.
-ROUND_EVERY_SECONDS = (60.0, 180.0)
+ROUND_EVERY_SECONDS = (20.0, 60.0)
 #: Items land at most this many sqm from the character.
 DROP_REACH = 2
 #: Sqm tried for one item before it is left for this round.

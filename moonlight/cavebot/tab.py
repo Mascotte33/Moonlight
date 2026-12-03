@@ -136,7 +136,7 @@ LOOT_OPTIONS = [
     Option("Wait after looting (ms)", "looting.wait_ms", "entry"),
     Option("Loot only at HP % or above", "looting.min_hp_to_loot", "entry", min=0, max=100),
     # doc: docs/prs/drop-items.md#drop-items
-    Option("Drop the items below every 1-3 min", "looting.drop_items", "checkbox"),
+    Option("Drop the items below every 20-60 s", "looting.drop_items", "checkbox"),
 ]
 REFILL_OPTIONS = [
     Option("cap <", "refill.cap_below", "entry", min=0, off_at_zero=True),

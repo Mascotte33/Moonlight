@@ -156,7 +156,7 @@ class BotConfig:
     log_commands: bool = field(default=False, metadata=_MACHINE)
     #: The cavebot walks with arrow keys along a path instead of clicking the minimap.
     walk_keys: bool = field(default=False, metadata=_MACHINE)
-    #: The cavebot_rotate waypoint picks the hunt by level (Scripts tab switch).
+    #: The cavebot_rotate waypoint picks the hunt by level (Rotation tab switch).
     cavebot_rotate: bool = field(default=True, metadata=_MACHINE)
     #: Same as ``perception.capture.TIBIA_WINDOW_TITLE``; not imported, that pulls in mss.
     window_title: str = "Tibia"

@@ -2522,3 +2522,60 @@ def test_a_blocked_way_far_from_the_script_stand_does_not_run_it_again() -> None
     sim.route.current = 2
     far = Position(100, 90, 7)  # chased far off
     assert not sim.bot._redo_script(far)
+
+
+def _two_floor_corridor(tmp_path: Path) -> CostMap:
+    """The corridor x 4..6 on floors 6 and 7, stairs between them at 5,10."""
+    (tmp_path / "cost").mkdir()
+    for z in (6, 7):
+        cost = np.full((256, 256, 3), (0, 255, 255), np.uint8)
+        cost[0:30, 4:7] = 100
+        colour = np.full((256, 256, 3), 80, np.uint8)
+        colour[10, 5] = (0, 255, 255)
+        cv2.imwrite(str(tmp_path / "cost" / f"0_0_{z}.png"), cost)
+        cv2.imwrite(str(tmp_path / f"0_0_{z}.png"), colour)
+    return CostMap(tmp_path / "cost")
+
+
+def test_stairs_taken_by_accident_lead_back_not_into_the_hunt_loop(tmp_path: Path) -> None:
+    """YalaharMagicians 2026-12-03 17:42: on the way to refill a fight stepped onto
+    tower stairs; the resync went on with the hunt loop's waypoint up there."""
+    costs = _two_floor_corridor(tmp_path)
+    route = [walk(5, 4, 6), walk(5, 6, 6)] + [walk(5, 12 + k % 10, 7) for k in range(38)]
+    sim = Sim(route, Position(5, 12, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.route.current = 20  # the way to refill
+    sim.step()
+    sim.pos = Position(5, 9, 6)  # up the stairs
+    sim.step()
+    sim.step()
+    assert sim.route.current == 20  # the refill goes on
+    assert sim.bot._floor_exit is not None and sim.bot._floor_exit.z == 6  # back down
+
+
+def test_stairs_taken_by_accident_just_before_the_route_does_go_on(tmp_path: Path) -> None:
+    costs = _two_floor_corridor(tmp_path)
+    route = [walk(5, 14, 7), walk(5, 12, 7), walk(5, 6, 6), walk(5, 4, 6)]
+    sim = Sim(route, Position(5, 14, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.route.current = 1
+    sim.step()
+    sim.pos = Position(5, 9, 6)
+    sim.step()
+    assert sim.route.current == 2
+
+
+def test_started_far_from_every_waypoint_begins_at_the_start() -> None:
+    # 2026-12-03: started in the Yalahar depot on a Venore route; the nearest
+    # waypoint, 450 sqm off on the Ab'Dendriel way, was taken and never reached.
+    wps = [Waypoint(0, 0, 0, "label", "Start"), walk(100, 100, 7), walk(600, 100, 7)]
+    sim = Sim(wps, Position(1000, 100, 7))
+    sim.bot.start(nearest=True)
+    assert sim.route.current == 0
+
+
+def test_started_near_a_waypoint_goes_on_from_it() -> None:
+    wps = [Waypoint(0, 0, 0, "label", "Start"), walk(100, 100, 7), walk(600, 100, 7)]
+    sim = Sim(wps, Position(590, 100, 7))
+    sim.bot.start(nearest=True)
+    assert sim.route.current == 2
