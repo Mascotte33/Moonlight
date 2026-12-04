@@ -1131,7 +1131,7 @@ class Cavebot:
             self._target = None  # stand still while a target is selected
             self.release_walk_key()
             self._stuck_allowed_until = now + _STUCK_WINDOW  # the fight may have closed the way
-        elif self._creatures_moved(pos, now):
+        elif self._creatures_moved(pos, now) and self._way_taken():
             planned_target = self._target
             if planned_target is not None and planned_target[:2] in self._creatures:
                 self._stuck_allowed_until = now + _STUCK_WINDOW  # like a bump: it may close the way
@@ -2288,6 +2288,15 @@ class Cavebot:
         """
         seen_before = self._creatures
         return self._scan(pos, now) and self._creatures != seen_before
+
+    def _way_taken(self) -> bool:
+        """A creature now stands on the planned way (or none is planned): plan again.
+
+        Owner 2026-12-04: in a busy depot every player's step planned the way
+        again, and the shortest way flipped between two rows: up, down, up.
+        A creature moving elsewhere keeps the way chosen.
+        """
+        return not self.planned_path or any(t in self._creatures for t in self.planned_path)
 
     def _fight(self) -> bool:
         """A fight is on: the loop's :attr:`fight_in_range`, else any battle-list monster."""

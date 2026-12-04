@@ -2603,3 +2603,28 @@ def test_a_kill_looks_for_echo_raids_mid_fight(monkeypatch: pytest.MonkeyPatch) 
     sim.now += 5.0  # standing in the fight: the view is settled
     sim.bot.on_target_killed()
     assert sim.bot.echo_raids.tiles == {(102, 100)}
+
+
+def test_walk_keys_keep_the_way_when_a_creature_moves_off_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Owner 2026-12-04: in a busy depot every player's step planned the way again
+    # and the character went up, down, up between two rows.
+    seen: list[tuple[int, int]] = []
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: seen)
+    sim = Sim(
+        [walk(104, 100)],
+        Position(100, 100, 7),
+        walk_keys=True,
+        frames=lambda: np.zeros((1, 1, 3), np.uint8),
+    )
+    sim.bot.start()
+    sim.step()
+    assert pressed(sim) == ["d"]
+    seen.append((8, 5))  # a player steps onto the tile right
+    sim.step(0.5)
+    around = pressed(sim)[-1]
+    assert around != "d"
+    seen[:] = [(6, 4)]  # it walks off, behind the character
+    sim.step(0.5)
+    assert pressed(sim)[-1] == around  # the way chosen, not back and forth
