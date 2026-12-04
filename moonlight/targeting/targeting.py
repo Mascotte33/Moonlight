@@ -94,6 +94,9 @@ Rect = tuple[int, int, int, int]
 
 #: Seconds an unreachable target (or a skipped on-screen tile) is left alone.
 _IGNORE_SECONDS = 10.0
+#: Seconds a selected target with no way to it is left alone (owner 2026-12-04:
+#: one stepping out from behind others is attacked again soon).
+_NO_WAY_SECONDS = 3.0
 #: A skipped creature seen up to this many tiles from its skipped tile is the
 #: same one, walked on (it can step twice between looks, 2026-11-28).
 _FOLLOW_TILES = 2
@@ -601,7 +604,7 @@ class TargetingDecision:
         if selected in candidates:
             assert selected is not None
             if with_way is not None and not self._target_has_way(state, selected, with_way):
-                self._ignored_until[self._key(selected)] = now + _IGNORE_SECONDS
+                self._ignored_until[self._key(selected)] = now + _NO_WAY_SECONDS
                 self._watched = None
                 logger.info(
                     "targeting: %s at %.0f %% has no way, leaving it",
@@ -716,18 +719,43 @@ class TargetingDecision:
     ) -> TargetingAction | None:
         """A ``step_closer`` toward a "follow" target: the bot walks, not the client's chase.
 
-        Once the position shows the last step taken, the next step of the same
-        path goes out at once, while the screen still slides: the client walks
-        on without a stop between steps (owner 2026-12-02: "very bad").
+        # doc: docs/prs/fast-chase.md#fast-chase
+        Owner 2026-12-04 (walking "clanky" with mobs): once the position shows
+        the last step taken, a fresh path to where the target stands now goes
+        out at once, while the screen still slides, so the client walks on
+        without a stop and turns with the monster. A step not taken after
+        about 0.4 s is planned again. While the screen slides the creatures
+        can show a tile off: a fresh step straight back is not taken then,
+        the old path goes on instead.
         """
-        queued = self._next_walk_step(state)
-        if queued is not None:
-            step, left = queued
-            self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
-            reason = f"walking to {selected.name or '?'}, {left} steps"
-            return TargetingAction("step_closer", selected.battle_list_row, step, reason)
-        if state.game_view_sliding or now < self._next_step_away_at:
-            return None
+        queued: tuple[tuple[int, int], int] | None = None
+        if self._walk is not None:
+            if state.position.x == 0 or state.position == self._walk[0]:
+                if now < self._next_step_away_at:
+                    return None  # not taken yet (or no position to tell)
+                self._walk = None  # lost: plan again
+            else:
+                last_step = self._walk[1]
+                queued = self._next_walk_step(state)
+                fresh = self._plan_walk(state)
+                if fresh is not None and not (
+                    state.game_view_sliding
+                    and (fresh[0][0] - PLAYER_SLOT[0], fresh[0][1] - PLAYER_SLOT[1])
+                    == (-last_step[0], -last_step[1])
+                    and queued is not None
+                ):
+                    return self._send_walk(state, now, selected, fresh)
+                if queued is not None:
+                    step, left = queued
+                    self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
+                    reason = f"walking to {selected.name or '?'}, {left} steps"
+                    return TargetingAction("step_closer", selected.battle_list_row, step, reason)
+                return None
+        fresh = self._plan_walk(state)
+        return None if fresh is None else self._send_walk(state, now, selected, fresh)
+
+    def _plan_walk(self, state: WorldState) -> list[tuple[int, int]] | None:
+        """The slots walked to the selected target as the screen shows it now."""
         if len(state.creature_slots) == len(state.creature_hp_percents):
             target = target_slot(state)
         else:
@@ -736,9 +764,11 @@ class TargetingDecision:
             return None
         blocked = (set(state.creature_slots) | set(state.echo_raid_slots)) - {target}
         blocked |= wall_slots(state, self._walkable)
-        path = _walk_to_target(target, blocked)
-        if path is None:
-            return None
+        return _walk_to_target(target, blocked)
+
+    def _send_walk(
+        self, state: WorldState, now: float, selected: Monster, path: list[tuple[int, int]]
+    ) -> TargetingAction:
         self._next_step_away_at = now + random_delay(_STEP_AWAY_EVERY_SECONDS)
         step = (path[0][0] - PLAYER_SLOT[0], path[0][1] - PLAYER_SLOT[1])
         self._walk = (state.position, step, path[1:])
