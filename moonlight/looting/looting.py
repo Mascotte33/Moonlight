@@ -321,6 +321,10 @@ class Looting:
         if self._rings_around_gone(now):
             log.info("looting: rings around the player gone")
             self._pressed_at, self._presses = None, 0
+            if not self._corpses:
+                # Looted: the kill's ring wait has nothing left to wait for
+                # (owner 2026-12-04: it held the next attack 0.2 s more).
+                self._kill_wait_until = now
             # The looted rings' sightings: kept, they held the next attack up to
             # RING_FORGET_SECONDS more as a ring "being confirmed" (2026-11-29).
             assert self._game_region is not None
@@ -432,16 +436,19 @@ class Looting:
                         *self._target_tile,
                         _tiles_apart(self._target_tile, self._player_tile(snap)),
                     )
-                    # The corpse is pressed for once it lies: no blind second press.
-                    self._kill_presses = KILL_PRESSES - 1
+                    # The corpse is pressed for once it lies (CORPSE_LAND_SECONDS):
+                    # one press per kill, not one at the kill and one for the
+                    # corpse (owner 2026-12-04: 0.8 s of loot per kill mid-fight).
+                    self._kill_press = False
             self._target_hp, self._target_near, self._target_tile = None, False, None
+        holding = self._holding(now, snap.position)  # first: a finished loot ends the kill wait
         busy = (
-            self._ring is not None
+            holding
+            or self._ring is not None
             or self._kill_press
             or self._second_press_at is not None
             or self._checking
             or now < self._kill_wait_until
-            or self._holding(now, snap.position)
         )
         return busy and not self._hp_too_low(snap)
 

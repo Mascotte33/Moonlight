@@ -379,12 +379,11 @@ def test_a_kill_in_reach_is_pressed_for_once_its_corpse_lies() -> None:
     looting = make_ring(clock, inp=inp)
     hide_ring(looting)  # no ring shows at all
     _kill(looting, (8, 5))  # one tile east
-    if looting.ring_due(NEAR, _at(100)):  # the kill press at once
-        looting.press_ring()
+    assert not looting.ring_due(NEAR, _at(100))  # no blind press at the kill
     clock.t += CORPSE_LAND_SECONDS + 0.5
     assert looting.ring_due(NEAR, _at(100))  # the kill tile, no ring needed
     looting.press_ring()
-    assert inp.sent_lines == ["K alt+q"] * 2
+    assert inp.sent_lines == ["K alt+q"]  # one press per kill (owner 2026-12-04)
     assert looting._corpses == []
     clock.t += 2.0
     assert not looting.ring_due(NEAR, _at(100)) and not looting.should_loot(_at(100))
@@ -476,3 +475,19 @@ def test_a_corpse_behind_a_wall_is_left_without_a_step() -> None:
     looting.ring_due(NEAR, _at(100))
     assert not looting.step(_at(100))
     assert inp.sent_lines == [] and looting._corpses == []
+
+
+def test_once_a_kill_is_looted_the_next_attack_needs_no_more_wait() -> None:
+    # Owner 2026-12-04: the kill's 0.8 s ring wait held the next attack 0.2 s
+    # after the loot was done.
+    from moonlight.looting.looting import CORPSE_LAND_SECONDS
+
+    clock = Clock()
+    looting = make_ring(clock, wait_ms=50)
+    hide_ring(looting)
+    _kill(looting, (8, 5))
+    clock.t += CORPSE_LAND_SECONDS + 0.01
+    assert looting.ring_due(NEAR, _at(100))
+    looting.press_ring()
+    clock.t += 0.1  # the wait passed, no ring around: looted
+    assert not looting.loot_first(_at(100))
