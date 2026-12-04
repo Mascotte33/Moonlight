@@ -693,3 +693,79 @@ def test_target_slot_follows_the_red_square() -> None:
     assert target_slot(s) == (6, 5)  # nearest by HP alone
     s.target_square_slot = (10, 5)
     assert target_slot(s) == (10, 5)
+
+
+# Faster chase (owner 2026-12-04: walking "clanky" with mobs).
+
+
+def test_follow_row_turns_with_the_monster_after_each_step() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = keep_distance_state((11, 5))
+    s.position = Position(100, 100, 7)
+    assert targeting.decide(s, 0.0) is not None  # right, toward it
+    s.position = Position(101, 100, 7)  # taken; the wolf ran up meanwhile
+    s.creature_slots = ((7, 1),)
+    action = targeting.decide(s, 0.05)
+    assert action is not None and action.step[1] == -1  # at once, toward where it is now
+
+
+def test_follow_row_walks_on_while_the_screen_slides_with_no_wait() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = keep_distance_state((11, 5))
+    s.position = Position(100, 100, 7)
+    targeting.decide(s, 0.0)
+    s.position = Position(101, 100, 7)
+    s.game_view_sliding = True
+    s.creature_slots = ((10, 5),)  # it came one closer
+    action = targeting.decide(s, 0.01)
+    assert action is not None and action.step == (1, 0)
+
+
+def test_follow_row_takes_no_step_back_on_a_sliding_frame() -> None:
+    # While the screen slides a creature can show a tile off: not straight back.
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = keep_distance_state((11, 5))
+    s.position = Position(100, 100, 7)
+    targeting.decide(s, 0.0)
+    s.position = Position(101, 100, 7)
+    s.game_view_sliding = True
+    s.creature_slots = ((4, 5),)  # shows behind on the sliding frame
+    action = targeting.decide(s, 0.01)
+    assert action is not None and action.step == (1, 0)  # the old path goes on
+    s.position = Position(102, 100, 7)
+    s.game_view_sliding = False
+    s.creature_slots = ((4, 5),)  # still behind on a still frame: turn back
+    action = targeting.decide(s, 0.3)
+    assert action is not None and action.step[0] == -1
+
+
+def test_follow_row_plans_again_when_a_step_is_lost() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = keep_distance_state((11, 5))
+    s.position = Position(100, 100, 7)
+    assert targeting.decide(s, 0.0) is not None
+    assert targeting.decide(s, 0.2) is None  # not taken yet
+    assert targeting.decide(s, 0.6) is not None  # never taken: again
+
+
+def test_a_target_with_no_way_is_left_only_3_s() -> None:
+    scout = Monster("Elf Scout", 100.0, name_hash="e0", battle_list_row=0)
+    targeting, s = _battle_list(((10, 5),), (100.0,), selected=scout)
+    targeting.decide(s, 0.0)
+    assert targeting.is_unreachable(scout)
+    targeting.decide(s, 3.1)
+    assert targeting.is_unreachable(scout)  # still no way: left again
+    s.creature_slots = ((6, 5),)  # it stepped out to this side
+    targeting.decide(s, 6.3)
+    assert not targeting.is_unreachable(scout)
+
+
+def test_a_selected_runner_is_chased_past_the_attack_range() -> None:
+    targeting = TargetingDecision(
+        TargetingConfig(
+            monsters=(MonsterRow(name="Wolf"),), only_attack_within_range=True, attack_range_tiles=3
+        )
+    )
+    s = keep_distance_state((13, 5))  # 6 tiles away
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "step_closer"

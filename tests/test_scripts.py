@@ -363,6 +363,13 @@ def test_drop_when_cap_low_drops_only_under_the_cap() -> None:
                 command()
         assert bool(started) is dropped
         assert runner.run_again_in_seconds == module.CHECK_EVERY
+    runner = ScriptRunner()
+    runner.free_cap = lambda: module.CAP_VERY_LOW - 1  # nearly full: every 5-10 s
+    attach(runner, drop_items=Drops())
+    for _ in module.run(Bot(runner)):
+        pass
+    low, high = module.VERY_LOW_EVERY
+    assert low <= runner.run_again_in_seconds <= high
 
 
 def test_ring_scripts_toggle_extras_ring(tmp_path: Path) -> None:
