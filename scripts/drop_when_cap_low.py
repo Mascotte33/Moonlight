@@ -17,13 +17,19 @@ CHECK_EVERY = 30
 CAP_VERY_LOW = 20
 #: ... every this many seconds (random in between); owner 2026-12-04.
 VERY_LOW_EVERY = (5.0, 10.0)
+#: Under this free capacity (oz) the items are dropped at once, checked every
+#: ALMOST_FULL_EVERY seconds (owner 2026-12-04).
+CAP_ALMOST_FULL = 5
+ALMOST_FULL_EVERY = 1.0
 
 
 def run(bot: Bot) -> Iterator[object]:
     cap = bot.free_cap
     if cap is not None and cap < CAP_BELOW:
         yield bot.drop_items()
-    if cap is not None and cap < CAP_VERY_LOW:
+    if cap is not None and cap < CAP_ALMOST_FULL:
+        bot.run_again_in(ALMOST_FULL_EVERY)
+    elif cap is not None and cap < CAP_VERY_LOW:
         bot.run_again_in(random.uniform(*VERY_LOW_EVERY))
     else:
         bot.run_again_in(CHECK_EVERY)
