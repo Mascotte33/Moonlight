@@ -378,3 +378,31 @@ def test_one_look_finds_every_slot_of_the_same_item(tmp_path: Path) -> None:
     downs = [i for i, s in enumerate(inp.sent) if s[0] == "down"]
     assert len(downs) == 3
     assert [inp.sent[i - 1][1:] for i in downs] == [(268, 48), (238, 48), (208, 48)]
+
+
+def test_backpacks_left_of_the_game_window_are_looked_at_too(tmp_path: Path) -> None:
+    # Owner 2026-12-04: backpacks open in the left panel were never emptied.
+    picture = boots(tmp_path)
+    slots = [(20, 40), (250, 40)]  # left panel, right panel
+    clock, inp = Clock(), Input()
+
+    def grab() -> np.ndarray:
+        frame = np.zeros((120, 300, 3), np.uint8)
+        dropped = sum(1 for s in inp.sent if s[0] == "up")
+        for x, y in slots[: len(slots) - dropped]:
+            frame[y : y + 16, x : x + 16] = picture
+        return frame
+
+    drop = DropItems(
+        inp,  # type: ignore[arg-type]
+        lambda point: point,
+        grab,
+        (60, 0, 150, 110),  # game window from x 60 to 210
+        lambda: sorted(tmp_path.glob("*.png")),
+        clock=clock,
+        rng=random.Random(0),
+    )
+    clock.now = 180.0
+    run_round(drop, clock, snap(), ticks=400)
+    downs = [i for i, s in enumerate(inp.sent) if s[0] == "down"]
+    assert sorted(inp.sent[i - 1][1:] for i in downs) == [(28, 48), (258, 48)]
