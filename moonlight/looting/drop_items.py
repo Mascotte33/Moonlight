@@ -5,8 +5,8 @@ away (Cavebot tab, Settings: "+" cuts each item's picture). Every 20-60 s
 (random), once the mouse is free and no town action is on, a round starts:
 also with monsters in view and between a fight's clicks (owner 2026-11-27:
 the mouse sat idle while the items waited for an empty battle list).
-Each round looks right of the game window for every
-picture. Each found item is dragged (a whole stack moves in one drag) to a
+Each round looks left and right of the game window (both side panels hold
+backpacks) for every picture. Each found item is dragged (a whole stack moves in one drag) to a
 random free walkable sqm within 2 of the character. If the item is still in
 the same place 0.6 s later, another free sqm is tried, 3 tries in all. With
 no free sqm the round ends and the next timer tries again.
@@ -608,29 +608,33 @@ class DropItems:
         self._next_round_at = now + (self._rng.uniform(*ROUND_EVERY_SECONDS) if wait else 0.0)
 
     def _find_all_in(self, frame: np.ndarray) -> list[tuple[Path, Point]]:
-        """Every slot of every picked item right of the game window in *frame*,
-        not left this round (also run on the worker thread).
+        """Every slot of every picked item in the side panels (left and right of
+        the game window) in *frame*, not left this round (also run on the worker thread).
 
         Every slot, not the best match per picture: 2026-12-03 with 17 torches,
         the next torch slid into the dragged one's slot, looked like it stayed,
         and after 3 such "tries" the rest were left. Dragged last slot first,
         no drop moves a slot still queued.
         """
-        right = self._game_region[0] + self._game_region[2]
-        side = np.ascontiguousarray(frame[:, right:])
+        left_end = self._game_region[0]
+        right = left_end + self._game_region[2]
+        sides = [(np.ascontiguousarray(frame[:, right:]), right)]
+        if left_end > 0:  # owner 2026-12-04: backpacks open in the left panel too
+            sides.append((np.ascontiguousarray(frame[:, :left_end]), 0))
         found: list[tuple[Path, Point]] = []
         for path in self.pictures():
-            for at in find_items(side, path):
-                item = (path, (at[0] + right, at[1]))
-                if any(self._same(item, left) for left in self._left):
-                    continue
-                if any(
-                    abs(item[1][0] - f[1][0]) <= SAME_SPOT_PIXELS
-                    and abs(item[1][1] - f[1][1]) <= SAME_SPOT_PIXELS
-                    for f in found
-                ):
-                    continue  # two looks of one item: one drag
-                found.append(item)
+            for side, x0 in sides:
+                for at in find_items(side, path):
+                    item = (path, (at[0] + x0, at[1]))
+                    if any(self._same(item, left) for left in self._left):
+                        continue
+                    if any(
+                        abs(item[1][0] - f[1][0]) <= SAME_SPOT_PIXELS
+                        and abs(item[1][1] - f[1][1]) <= SAME_SPOT_PIXELS
+                        for f in found
+                    ):
+                        continue  # two looks of one item: one drag
+                    found.append(item)
         return found
 
     @staticmethod
