@@ -406,3 +406,31 @@ def test_backpacks_left_of_the_game_window_are_looked_at_too(tmp_path: Path) -> 
     run_round(drop, clock, snap(), ticks=400)
     downs = [i for i, s in enumerate(inp.sent) if s[0] == "down"]
     assert sorted(inp.sent[i - 1][1:] for i in downs) == [(28, 48), (258, 48)]
+
+
+def test_a_round_starts_at_once_under_5_cap_also_mid_fight(tmp_path: Path) -> None:
+    # Owner 2026-12-04: the drop script waits out fights; nearly full must not.
+    boots(tmp_path)
+    clock, cap = Clock(), [50]
+    drop = DropItems(
+        Input(),  # type: ignore[arg-type]
+        lambda point: point,
+        lambda: frame_with(None),
+        GRID,
+        lambda: sorted(tmp_path.glob("*.png")),
+        clock=clock,
+        rng=random.Random(0),
+        free_cap=lambda: cap[0],
+    )
+    fight = snap(monsters=2)
+    drop._fight_round_done = True  # this fight had its round already
+    clock.now = 1.0  # long before the 20-60 s timer
+    assert not drop.due(fight)
+    cap[0] = 3
+    clock.now = 1.5
+    assert not drop.due(fight)  # the cap is read once a second
+    clock.now = 2.1
+    assert drop.due(fight)
+    cap[0] = 50
+    clock.now = 2.2
+    assert drop.due(fight)  # stays due until the round runs

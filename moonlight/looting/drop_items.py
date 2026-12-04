@@ -65,6 +65,10 @@ __all__ = [
 DROP_ITEMS_DIR = "drop_items"
 #: A round starts this many seconds (random in between) after the last one.
 ROUND_EVERY_SECONDS = (20.0, 60.0)
+#: Under this free capacity (oz) a round starts at once, also mid-fight ...
+ALMOST_FULL_CAP = 5
+#: ... the cap read at most every this many seconds (owner 2026-12-04).
+CAP_LOOK_EVERY_SECONDS = 1.0
 #: Items land at most this many sqm from the character.
 DROP_REACH = 2
 #: Sqm tried for one item before it is left for this round.
@@ -388,6 +392,7 @@ class DropItems:
         clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
         background: bool = False,
+        free_cap: Callable[[], int | None] | None = None,
     ) -> None:
         #: *background*: the backpack look runs on a worker thread (a look over
         #: every picture takes about a second; the loop walks on meanwhile).
@@ -403,6 +408,9 @@ class DropItems:
         self._clock = clock
         self._rng = rng or random.Random()
         self._next_round_at = clock() + self._rng.uniform(*ROUND_EVERY_SECONDS)
+        #: Reads the "Cap:" number (oz); None when it does not read.
+        self._free_cap = free_cap
+        self._cap_looked_at = float("-inf")
         #: This fight already had its round.
         self._fight_round_done = False
         self.in_round = False
@@ -439,10 +447,23 @@ class DropItems:
         starts (owner 2026-11-28: drop at once when a fight starts)."""
         if self.in_round or self._clock() >= self._next_round_at:
             return True
+        if self._almost_full():
+            self._next_round_at = self._clock()  # stays due until the round runs
+            return True
         fighting = self.hand is not None and not self.hand.moving and bool(snap.monsters)
         if not fighting:
             self._fight_round_done = False
         return fighting and not self._fight_round_done
+
+    def _almost_full(self) -> bool:
+        """Free cap under ALMOST_FULL_CAP: a round now, in fights too (owner
+        2026-12-04; the script that drops waits out fights)."""
+        now = self._clock()
+        if self._free_cap is None or now - self._cap_looked_at < CAP_LOOK_EVERY_SECONDS:
+            return False
+        self._cap_looked_at = now
+        cap = self._free_cap()
+        return cap is not None and cap < ALMOST_FULL_CAP
 
     # doc: docs/prs/drop-items.md#drop-items
     def wants(self, snap: WorldState) -> bool:

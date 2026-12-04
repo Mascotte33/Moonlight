@@ -851,6 +851,7 @@ def build_modules(
             if config.looting.drop_items and screen_grab is not None:
                 from moonlight.calibration.calibrate import data_dir
                 from moonlight.looting.drop_items import DROP_ITEMS_DIR, DropItems, drop_pictures
+                from moonlight.perception.cap import CapReader
 
                 if not clicker.absolute:
                     raise ValueError("drop items needs the absolute clicker (it drags)")
@@ -863,6 +864,7 @@ def build_modules(
                     walkable,
                     clock=clock or time.monotonic,
                     background=True,
+                    free_cap=CapReader(screen_grab).cap,
                 )
     return m
 
