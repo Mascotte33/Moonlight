@@ -194,8 +194,18 @@ def _padded(path: Path, pad: int = 8, gray: int = 64) -> np.ndarray | None:
 DROP_MATCH_MAX = 50.0
 #: The stack count's corner, left out of the match: rows from this share down ...
 _COUNT_TOP = 0.6
-#: ... and columns from this share right.
+#: ... and columns from this share right ...
 _COUNT_LEFT = 0.35
+#: ... from this share for a stack picture: "100" is three digits wide and
+#: covered the item past 0.35 (owner 2026-12-06: arrows by 100 never dropped).
+_COUNT_LEFT_STACK = 0.15
+
+
+def _count_left(path: Path) -> float:
+    """Where the count corner starts for the picture at *path* (``<id>_<count>``: a stack)."""
+    return _COUNT_LEFT_STACK if "_" in path.stem else _COUNT_LEFT
+
+
 #: An item pixel: channels this far apart (the slot is gray) ...
 _ITEM_SATURATION = 12
 #: ... or this bright (the slot is darker).
@@ -223,7 +233,7 @@ def _empty_is_plain(frame: np.ndarray, x: int, y: int, path: Path) -> bool:
         return True  # an old clip holds its slot already
     h, w = raw.shape[:2]
     empty = raw[:, :, 3] == 0
-    empty[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    empty[int(h * _COUNT_TOP) :, int(w * _count_left(path)) :] = False
     # The slot's edge may be drawn over (a green frame around a hovered slot).
     empty[:_SLOT_EDGE], empty[-_SLOT_EDGE:] = False, False
     empty[:, :_SLOT_EDGE], empty[:, -_SLOT_EDGE:] = False, False
@@ -263,10 +273,11 @@ def _load(path: Path) -> tuple[np.ndarray, np.ndarray] | None:
         spread = px.max(axis=2) - px.min(axis=2)
         keep = (spread > _ITEM_SATURATION) | (px.max(axis=2) >= _ITEM_BRIGHT)
     h, w = pic.shape[:2]
-    keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+    left = _count_left(path)
+    keep[int(h * _COUNT_TOP) :, int(w * left) :] = False
     if keep.sum() < _ITEM_MIN_PIXELS:  # a plain gray item: the whole picture
         keep[:] = raw.shape[2] != 4 or raw[:, :, 3] > 0
-        keep[int(h * _COUNT_TOP) :, int(w * _COUNT_LEFT) :] = False
+        keep[int(h * _COUNT_TOP) :, int(w * left) :] = False
     return pic, keep
 
 
