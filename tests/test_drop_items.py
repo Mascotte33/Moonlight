@@ -434,3 +434,18 @@ def test_a_round_starts_at_once_under_5_cap_also_mid_fight(tmp_path: Path) -> No
     cap[0] = 50
     clock.now = 2.2
     assert drop.due(fight)  # stays due until the round runs
+
+
+def test_a_stack_of_100_is_found_under_its_wide_count(tmp_path: Path) -> None:
+    # Owner 2026-12-06: arrows by 100 were never dropped; "100" covers more of
+    # the picture than a one- or two-digit count.
+    from moonlight.looting.drop_items import find_item
+
+    rgba = np.random.default_rng(2).integers(60, 255, (32, 32, 4), dtype=np.uint8)
+    rgba[:, :, 3] = 255
+    path = tmp_path / "3447_50.png"
+    cv2.imwrite(str(path), rgba)
+    frame = np.full((60, 60, 3), 40, np.uint8)
+    frame[10:42, 10:42] = cv2.cvtColor(rgba, cv2.COLOR_BGRA2RGB)
+    frame[10 + 21 : 10 + 30, 10 + 6 : 10 + 30] = 255  # the white "100"
+    assert find_item(frame, path) == (26, 26)
