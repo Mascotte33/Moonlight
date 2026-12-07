@@ -418,7 +418,7 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
         stops.append(reason)
         running[0] = False
 
-    ctrl = SimpleNamespace(loop=loop, stop=stop)
+    ctrl = SimpleNamespace(loop=loop, stop=stop, server=None)
     app = SimpleNamespace(
         ctx=SimpleNamespace(controller=ctrl, bot_running=lambda: running[0]),
         log=SimpleNamespace(info=lambda _: None),
@@ -628,3 +628,28 @@ def test_a_covered_client_is_no_lasting_layout_change(anchors: Path) -> None:
     front[0] = True
     now[0] = 11 * LAYOUT_EVERY
     assert watch.lost_for() == LAYOUT_EVERY  # counted from when it came in front
+
+
+@pytest.mark.parametrize("login", [True, False])
+def test_a_build_under_a_hold_types_no_credentials(
+    monkeypatch: pytest.MonkeyPatch, login: bool
+) -> None:
+    from types import SimpleNamespace
+
+    typed: list[str] = []
+
+    class Built(Exception):
+        pass
+
+    def calibrate(*_: object) -> None:
+        raise Built
+
+    monkeypatch.setattr(loop_factory, "_login_first", lambda *_: typed.append("login"))
+    monkeypatch.setattr(loop_factory, "make_backend", lambda *_: object())
+    monkeypatch.setattr(loop_factory, "start_calibration", calibrate)
+    cfg: Any = SimpleNamespace(rotation=SimpleNamespace(accounts_file=Path("accounts.txt")))
+    hardware: Any = SimpleNamespace(log=None)
+    capture = SimpleNamespace(get_frame=None, is_focused=None)
+    with pytest.raises(Built):
+        loop_factory._build_on(capture, cfg, hardware, WorldState(), None, False, login)
+    assert typed == (["login"] if login else [])

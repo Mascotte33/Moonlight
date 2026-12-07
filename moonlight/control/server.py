@@ -7,6 +7,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -47,8 +48,11 @@ def _answering(ctx: zmq.Context[zmq.Socket[bytes]], endpoint: str) -> bool:
 class ControlServer:
     """Runs *loop* on its own thread and exposes it to Moonlight Control.
 
-    Every pause, stop, estop and new safety trip calls :meth:`GameLoop.hold`,
-    which releases all inputs. The server keeps publishing after the loop ends.
+    Every pause, stop, estop and new safety trip releases all inputs: a new
+    ``hp_critical`` keeps only the heals going, every other one calls
+    :meth:`GameLoop.hold`. *reload* applies the config file again and returns
+    False when the change needs a restart. The server keeps publishing after
+    the loop ends.
     """
 
     def __init__(
@@ -58,17 +62,21 @@ class ControlServer:
         rules: SafetyRules,
         *,
         publish_every: float = 0.2,
+        reload: Callable[[], bool] | None = None,
+        run_loop: bool = True,
     ) -> None:
         self.loop = loop
         self.endpoints = endpoints
         self.rules = rules
         self.publish_every = publish_every
+        self.reload = reload
+        self.run_loop = run_loop
         self.version = _version()
         self._started = time.monotonic()
         self._seq = 0
         self._tripped: set[str] = set()
         self._ticks: object = -1
-        self._stop_commanded = False
+        self.stop_commanded = False
         self._closing = threading.Event()
         self._ctx: zmq.Context[zmq.Socket[bytes]] | None = None
         self._threads: list[threading.Thread] = []
@@ -78,7 +86,7 @@ class ControlServer:
             return "stopped"
         if self.loop.stop_requested or self.loop.kill_switch_active:
             return "stopping"
-        if self.loop.stopped or tripped:
+        if self.loop.stopped or self.loop.healing_only or tripped:
             return "paused"
         return "running"
 
@@ -112,35 +120,47 @@ class ControlServer:
         if command.cmd == "pause":
             loop.hold("remote pause")
         elif command.cmd == "stop":
-            self._stop_commanded = True
+            self.stop_commanded = True
             loop.hold("remote stop")
             loop.stop("remote stop")
         elif command.cmd == "estop":
-            self._stop_commanded = True
+            self.stop_commanded = True
             loop.kill()
             loop.hold("remote estop")
         elif command.cmd == "resume":
             if loop.ended.is_set() or loop.stop_requested or loop.kill_switch_active:
                 return "the bot is stopped"
-            tripped = self.rules.tripped()
-            if tripped:
-                return f"safety rules tripped: {', '.join(tripped)}"
-            loop.stopped = False
+            return self.rules.resume(loop)
         elif command.cmd == "reload_config":
-            return "reload_config is not supported"
+            return self._reload()
         return None
+
+    def _reload(self) -> str | None:
+        if self.reload is None:
+            return "reload_config is not supported"
+        try:
+            applied = self.reload()
+        except Exception as exc:  # noqa: BLE001 - a bad config file is a refused command, not a crash
+            logger.exception("reload_config failed")
+            return f"reload_config failed: {exc}"
+        return None if applied else "the new config needs a restart"
 
     def step(self) -> dict[str, Any]:
         """Apply the safety rules, then publish one snapshot."""
-        tripped = self.rules.tripped()
-        new = set(tripped) - self._tripped
-        self._tripped = set(tripped)
-        if new and not self.loop.ended.is_set():
-            self.loop.hold(f"safety rule tripped: {', '.join(sorted(new))}")
+        with self.rules.lock:
+            tripped = self.rules.tripped()
+            new = set(tripped) - self._tripped
+            self._tripped = set(tripped)
+            if new and not self.loop.ended.is_set():
+                reason = f"safety rule tripped: {', '.join(sorted(new))}"
+                if new == {"hp_critical"}:
+                    self.loop.hold_all_but_heals(reason)
+                else:
+                    self.loop.hold(reason)
         snap = self.snapshot(tripped)
         self._write_state_file(snap)
         ticks = self.loop.get_stats()["tick_count"]
-        if self._stop_commanded or (not self.loop.ended.is_set() and ticks != self._ticks):
+        if self.stop_commanded or (not self.loop.ended.is_set() and ticks != self._ticks):
             sd_notify("WATCHDOG=1")
         self._ticks = ticks
         return snap
@@ -152,11 +172,12 @@ class ControlServer:
         os.replace(tmp, path)
 
     def start(self) -> None:
-        """Bind, start the loop and the server threads, and tell systemd we are ready."""
+        """Bind, start the server thread (and the loop unless *run_loop* is off), tell systemd."""
         private_dir(self.endpoints.state_file.parent)
         self._ctx = zmq.Context()
         if _answering(self._ctx, self.endpoints.command):
             self._ctx.term()
+            self._ctx = None
             raise RuntimeError(f"another bot already answers on {self.endpoints.command}")
         pub = self._ctx.socket(zmq.PUB)
         rep = self._ctx.socket(zmq.REP)
@@ -164,9 +185,12 @@ class ControlServer:
         pub.bind(self.endpoints.telemetry)
         rep.bind(self.endpoints.command)
         self._threads = [
-            threading.Thread(target=self.loop.run, name="moonlight-loop", daemon=True),
-            threading.Thread(target=self._serve, args=(pub, rep), name="moonlight-control"),
+            threading.Thread(target=self._serve, args=(pub, rep), name="moonlight-control")
         ]
+        if self.run_loop:
+            self._threads.append(
+                threading.Thread(target=self.loop.run, name="moonlight-loop", daemon=True)
+            )
         for thread in self._threads:
             thread.start()
         sd_notify("READY=1")
@@ -193,7 +217,9 @@ class ControlServer:
             rep.close(linger=0)
 
     def close(self) -> None:
-        """Stop the loop (inputs released) and the server."""
+        """Stop the loop (inputs released) and the server; once."""
+        if self._closing.is_set():
+            return
         self.loop.hold("control server closing")
         self.loop.stop("control server closing")
         self._closing.set()

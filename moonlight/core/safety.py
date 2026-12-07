@@ -18,9 +18,14 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from moonlight import x11
+from moonlight.core.state import WorldState
 from moonlight.hardware.input import ArduinoInput, ClickSide, InputBackend
+
+if TYPE_CHECKING:
+    from moonlight.core.loop import GameLoop
 
 __all__ = [
     "VK_F12",
@@ -271,12 +276,23 @@ class F12Monitor:
             prev_down = down
 
 
+def innermost(backend: InputBackend) -> InputBackend:
+    """The device under every wrapper (rate limit, cursor chase, logging)."""
+    while True:
+        nxt = getattr(backend, "inner", None) or getattr(backend, "backend", None)
+        if not isinstance(nxt, InputBackend):
+            return backend
+        backend = nxt
+
+
 class SafetyRules:
-    """The contract's safety rules that hold the bot: dead-man switch and Arduino link.
+    """The contract's safety rules that hold the bot.
 
     ``pc_silent`` trips when no command arrived for *pc_silent_after* seconds
     (``None`` turns the dead-man switch off); ``arduino_disconnected`` trips
-    while a real Arduino backend has lost its link.
+    while a real Arduino backend has lost its link. With *world*,
+    ``player_nearby`` trips while another player is on a readable screen and
+    ``hp_critical`` while a read HP is below *hp_critical_below* percent.
     """
 
     def __init__(
@@ -284,15 +300,23 @@ class SafetyRules:
         backend: InputBackend,
         pc_silent_after: float | None = None,
         clock: Callable[[], float] | None = None,
+        *,
+        world: Callable[[], WorldState] | None = None,
+        hp_critical_below: float | None = None,
     ) -> None:
         if pc_silent_after is not None and not (
             math.isfinite(pc_silent_after) and pc_silent_after > 0
         ):
             raise ValueError("pc_silent_after must be a finite number > 0")
-        self._backend = backend.backend if isinstance(backend, RateLimitedInput) else backend
+        if hp_critical_below is not None and not (0 < hp_critical_below <= 100):
+            raise ValueError("hp_critical_below must be a number in (0, 100]")
+        self._backend = innermost(backend)
         self.pc_silent_after = pc_silent_after
+        self.hp_critical_below = hp_critical_below
+        self._world = world
         self._clock = clock if clock is not None else time.monotonic
         self._last_heard = self._clock()
+        self.lock = threading.RLock()
 
     def heard(self) -> None:
         """A command arrived from the control PC."""
@@ -305,6 +329,21 @@ class SafetyRules:
             return self._backend.is_alive
         return None
 
+    def refusal(self) -> str | None:
+        """Why a resume is refused now, or None; ``hp_critical`` alone allows heals."""
+        blocking = [rule for rule in self.tripped() if rule != "hp_critical"]
+        return f"safety rules tripped: {', '.join(blocking)}" if blocking else None
+
+    def resume(self, loop: GameLoop) -> str | None:
+        """Lift a hold on *loop*, heals only under ``hp_critical``; the refusal or None."""
+        with self.lock:
+            refused = self.refusal()
+            if refused is not None:
+                return refused
+            loop.healing_only = "hp_critical" in self.tripped()
+            loop.stopped = False
+            return None
+
     def tripped(self) -> list[str]:
         """The rules active right now, in contract names."""
         rules = []
@@ -313,4 +352,11 @@ class SafetyRules:
             rules.append("pc_silent")
         if self.arduino_connected is False:
             rules.append("arduino_disconnected")
+        world = self._world() if self._world is not None else None
+        if world is not None and world.screen_ok:
+            if world.players_on_screen > 0 or world.players:
+                rules.append("player_nearby")
+            threshold = self.hp_critical_below
+            if threshold is not None and 0 < world.hp_percent < threshold:
+                rules.append("hp_critical")
         return rules

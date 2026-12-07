@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock
@@ -11,12 +14,23 @@ from unittest.mock import Mock
 import pytest
 from mock_serial import MockBus, MockSerial
 
+from moonlight.control.attach import attach
 from moonlight.control.endpoints import Endpoints
 from moonlight.control.server import ControlServer
-from moonlight.core.loop import GameLoop, LoopConfig
-from moonlight.core.safety import SafetyRules
+from moonlight.core.loop import DecisionModules, GameLoop, LoopConfig
+from moonlight.core.safety import RateLimitedInput, RateLimiter, SafetyRules
 from moonlight.core.state import WorldState
-from moonlight.hardware.input import ArduinoInput, ArduinoInputError
+from moonlight.gui.loop_factory import LoggedInput
+from moonlight.gui.state_bridge import BotController
+from moonlight.hardware.cursor_chase import CursorChaseInput
+from moonlight.hardware.input import ArduinoInput, ArduinoInputError, ClickSide
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
 
 
 class Clock:
@@ -34,7 +48,13 @@ class Rig:
         self.clock = Clock()
         self.loop = GameLoop(WorldState(), ard, LoopConfig(enable_f12_monitor=False))
         endpoints = Endpoints("ipc://unused/t", "ipc://unused/c", tmp_path / "state.json")
-        rules = SafetyRules(self.loop.input, pc_silent_after=2.0, clock=self.clock)
+        rules = SafetyRules(
+            self.loop.input,
+            pc_silent_after=2.0,
+            clock=self.clock,
+            world=self.loop.state.snapshot,
+            hp_critical_below=30.0,
+        )
         self.server = ControlServer(self.loop, endpoints, rules)
 
     @property
@@ -44,6 +64,12 @@ class Rig:
     def pressed(self) -> None:
         self.ard.hold_combo("shift")
         self.serial.lines_written.clear()
+
+    def see(self, **fields: object) -> None:
+        state = self.loop.state
+        with state.lock():
+            for name, value in {"client_focused": True, "screen_ok": True, **fields}.items():
+                setattr(state, name, value)
 
     def send(self, cmd: str) -> dict[str, object]:
         raw = json.dumps({"schema_version": 1, "id": f"t-{cmd}", "cmd": cmd}).encode()
@@ -68,6 +94,7 @@ def test_remote_command_releases_all_inputs(rig: Rig, cmd: str) -> None:
     assert rig.send(cmd)["ok"] is True
     assert "X" in rig.serial.lines_written
     assert rig.loop.stopped
+    assert rig.server.stop_commanded is (cmd != "pause")
 
 
 def test_stop_and_estop_end_the_loop(rig: Rig) -> None:
@@ -105,6 +132,19 @@ def test_arduino_disconnected_trip_holds_the_bot(rig: Rig) -> None:
     assert snap["safety"]["tripped"] == ["arduino_disconnected"]
     assert snap["safety"]["arduino_connected"] is False
     assert rig.loop.stopped
+
+
+def test_live_mode_and_disconnect_see_through_every_input_wrapper(rig: Rig) -> None:
+    chased = CursorChaseInput(rig.ard, lambda: None, (0, 0, 800, 600))
+    wrapped = RateLimitedInput(LoggedInput(chased, lambda _: None), RateLimiter(10.0, 10.0))
+    rules = SafetyRules(wrapped)
+    assert rules.arduino_connected is True
+    rig.bus.plugged = False
+    rig.serial.drop()
+    with pytest.raises(ArduinoInputError):
+        rig.ard.press_combo("F1")
+    assert rules.arduino_connected is False
+    assert rules.tripped() == ["arduino_disconnected"]
 
 
 def test_resume_after_pause_runs_again(rig: Rig) -> None:
@@ -185,3 +225,168 @@ def test_a_new_process_starts_held_and_releases(rig: Rig, tmp_path: Path) -> Non
         assert rig.server.snapshot()["bot"]["state"] == "paused"
     finally:
         rig.server.close()
+
+
+def test_player_nearby_trip_releases_all_inputs_and_holds(rig: Rig) -> None:
+    rig.server.step()
+    rig.pressed()
+    rig.see(players_on_screen=1)
+    snap = rig.server.step()
+    assert "X" in rig.serial.lines_written
+    assert snap["safety"]["tripped"] == ["player_nearby"]
+    assert snap["bot"]["state"] == "paused"
+    assert rig.loop.stopped
+
+
+def test_a_resume_racing_a_new_trip_never_lifts_its_hold(rig: Rig) -> None:
+    rig.server.step()
+    rig.loop.hold("test")
+    clean = rig.loop.state.snapshot()
+    stepped = threading.Event()
+    real = rig.server.rules._world
+    assert real is not None
+
+    def trip() -> None:
+        rig.server.step()
+        stepped.set()
+
+    def world() -> WorldState:
+        if not stepped.is_set() and rig.server.rules._world is world:
+            rig.server.rules._world = real
+            rig.see(players_on_screen=1)
+            threading.Thread(target=trip, daemon=True).start()
+            stepped.wait(1.0)
+            return clean
+        return real()
+
+    rig.server.rules._world = world
+    rig.pressed()
+    rig.server.rules.resume(rig.loop)
+    assert stepped.wait(5.0)
+    assert rig.loop.stopped
+    assert "X" in rig.serial.lines_written
+
+
+def test_hp_critical_releases_all_inputs_and_keeps_only_heals(rig: Rig) -> None:
+    rig.server.step()
+    rig.pressed()
+    rig.see(hp_percent=12.0)
+    snap = rig.server.step()
+    assert rig.serial.lines_written == ["X"]
+    assert snap["safety"]["tripped"] == ["hp_critical"]
+    assert snap["bot"]["state"] == "paused"
+    assert not rig.loop.stopped
+    world = rig.loop.state.snapshot()
+    attack = rig.loop._send(world, lambda: rig.loop.input.press_combo("F5"))
+    heal = rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
+    assert (attack, heal) == (False, True)
+    assert len(rig.serial.lines_written) == 2
+
+
+@pytest.mark.parametrize("hold", ["hold_all_but_heals", "hold"])
+def test_a_drag_in_flight_when_a_hold_comes_is_released(rig: Rig, hold: str) -> None:
+    rig.see(hp_percent=80.0)
+    world = rig.loop.state.snapshot()
+
+    def drag() -> None:
+        getattr(rig.loop, hold)("test")
+        rig.loop.input.mouse_down(ClickSide.LEFT)
+
+    rig.loop._send(world, drag)
+    assert rig.serial.lines_written[-1] == "X"
+
+
+def test_hp_critical_benches_moving_and_attacking_modules(rig: Rig) -> None:
+    cavebot, targeting, hotkeys, healing = Mock(), Mock(), Mock(), Mock()
+    healing.decide.return_value = []
+    rig.loop.all_modules = DecisionModules(
+        cavebot=cavebot, targeting=targeting, attack_hotkeys=hotkeys, healing=healing
+    )
+    rig.see(hp_percent=12.0)
+    rig.server.step()
+    running = rig.loop.modules
+    assert (running.cavebot, running.targeting, running.attack_hotkeys) == (None, None, None)
+    assert running.healing is healing
+    rig.loop.tick()
+    cavebot.release_walk_key.assert_called()
+    cavebot.step.assert_not_called()
+    healing.decide.assert_called()
+
+
+def test_resume_at_critical_hp_heals_only_until_the_next_resume(rig: Rig) -> None:
+    rig.see(hp_percent=12.0)
+    rig.server.step()
+    assert rig.send("resume")["ok"] is True
+    assert (rig.loop.stopped, rig.loop.healing_only) == (False, True)
+    rig.see(hp_percent=60.0)
+    assert rig.server.step()["bot"]["state"] == "paused"
+    assert rig.loop.healing_only
+    assert rig.send("resume")["ok"] is True
+    assert not rig.loop.healing_only
+    assert rig.server.step()["bot"]["state"] == "running"
+
+
+def test_a_restart_at_critical_hp_starts_held_then_resumes_to_heals_only(
+    rig: Rig, tmp_path: Path
+) -> None:
+    run = tmp_path / "run"
+    rig.server.endpoints = Endpoints(f"ipc://{run}/t", f"ipc://{run}/c", run / "state.json")
+    rig.see(hp_percent=12.0)
+    rig.server.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while not rig.loop.healing_only and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert rig.loop.healing_only
+        assert rig.loop.stopped
+        world = rig.loop.state.snapshot()
+        assert not rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
+        assert rig.send("resume")["ok"] is True
+        heal = rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
+        attack = rig.loop._send(world, lambda: rig.loop.input.press_combo("F5"))
+        assert (heal, attack) == (True, False)
+    finally:
+        rig.server.close()
+
+
+def test_resume_is_refused_while_hp_critical_has_company(rig: Rig) -> None:
+    rig.see(hp_percent=12.0, players_on_screen=1)
+    rig.server.step()
+    reply = rig.send("resume")
+    assert reply["ok"] is False
+    assert reply["error"] == "safety rules tripped: player_nearby"
+    assert rig.loop.stopped
+
+
+def test_a_player_during_hp_critical_holds_everything(rig: Rig) -> None:
+    rig.see(hp_percent=12.0)
+    rig.server.step()
+    rig.serial.lines_written.clear()
+    rig.see(hp_percent=12.0, players_on_screen=1)
+    rig.server.step()
+    assert rig.serial.lines_written == ["X"]
+    assert rig.loop.stopped
+
+
+@pytest.mark.parametrize("how", ["stop", "kill"])
+def test_gui_controller_starts_held_and_releases_on_every_exit(
+    rig: Rig, tmp_path: Path, how: str
+) -> None:
+    endpoints = Endpoints(
+        f"tcp://127.0.0.1:{free_port()}", f"tcp://127.0.0.1:{free_port()}", tmp_path / "g.json"
+    )
+    server = attach(
+        rig.loop, pc_silent_after=None, hp_critical_below=30.0, reload=None, endpoints=endpoints
+    )
+    controller = BotController(rig.loop, join_timeout=5.0, server=server)
+    rig.pressed()
+    controller.start()
+    try:
+        assert rig.loop.stopped
+        assert "X" in rig.serial.lines_written
+        rig.pressed()
+        getattr(controller, how)()
+        assert "X" in rig.serial.lines_written
+        assert server._closing.is_set()
+    finally:
+        controller.stop("test end")
