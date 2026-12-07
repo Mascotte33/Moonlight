@@ -1013,6 +1013,64 @@ def test_no_skip_when_the_option_is_off_or_not_after_a_fight() -> None:
     assert sim.route.current == 0
 
 
+def _room_fight(route: list[Waypoint], stood: list[tuple[int, int]], **kw: Any) -> Sim:
+    """A fight from waypoint 0 that stood on *stood*, ending back at the first tile."""
+    sim = Sim(route, Position(100, 100, 7), **kw)
+    sim.bot.start()
+    for x, y in stood:
+        sim.pos = Position(x, y, 7)
+        sim.bot.note_fight_tile()
+    sim.pos = Position(*stood[0], 7)
+    return sim
+
+
+_ROOM = [walk(100, 100), walk(105, 100), walk(110, 100), walk(115, 100), walk(140, 100)]
+
+
+def test_after_a_fight_the_waypoints_it_came_near_are_skipped() -> None:
+    sim = _room_fight(_ROOM, [(101, 101), (106, 102), (110, 97), (113, 100), (101, 100)])
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 4  # the way out
+
+
+def test_after_a_fight_a_waypoint_not_come_near_stops_the_skip() -> None:
+    sim = _room_fight(_ROOM, [(101, 101), (106, 102), (115, 100), (101, 100)])
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 2  # 110 was never near: walk there
+
+
+def test_after_a_fight_an_action_waypoint_and_its_approach_are_never_skipped() -> None:
+    route = [walk(100, 100), walk(105, 100), Waypoint(110, 100, 7, "stairs"), walk(115, 100)]
+    sim = _room_fight(route, [(101, 101), (106, 100), (110, 101), (114, 100), (101, 100)])
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 1  # the walk waypoint leading onto the stairs
+
+
+def test_after_a_fight_the_walk_before_an_action_waypoint_is_kept() -> None:
+    route = [walk(100, 100), walk(103, 100), walk(106, 100), Waypoint(108, 100, 7, "stairs")]
+    sim = _room_fight(route, [(101, 101), (103, 101), (106, 101), (101, 100)])
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 2
+
+
+def test_fight_tiles_count_for_one_fight_only() -> None:
+    sim = _room_fight(_ROOM, [(101, 101), (106, 102), (110, 97), (113, 100), (101, 100)])
+    sim.bot.resume()  # not after a fight: nothing skipped, tiles forgotten
+    assert sim.route.current == 0
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 0
+
+
+def test_covered_skip_off_with_the_option() -> None:
+    sim = _room_fight(
+        _ROOM,
+        [(101, 101), (106, 102), (110, 97), (113, 100), (101, 100)],
+        skip_waypoints_passed_in_fight=False,
+    )
+    sim.bot.resume(after_fight=True)
+    assert sim.route.current == 0
+
+
 def test_walk_keys_hold_the_key_until_the_way_turns_or_stops() -> None:
     sim = Sim([walk(100, 103), walk(96, 102)], Position(100, 100, 7), walk_keys=True)
     sim.bot.start()

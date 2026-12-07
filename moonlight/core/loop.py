@@ -905,6 +905,8 @@ class GameLoop:
         # doc: docs/prs/pause-stop.md#action-order
         # Healing, then the fight and loot, then scripts, extras and walking.
         self.hand.moving = self._state is BotState.MOVE
+        if self._state in (BotState.ATTACK, BotState.LOOT) and self.modules.cavebot is not None:
+            self.modules.cavebot.note_fight_tile()  # waypoints the fight came near
         match self._state:
             case BotState.ATTACK:
                 # doc: docs/prs/near-targeting.md#same-tick
