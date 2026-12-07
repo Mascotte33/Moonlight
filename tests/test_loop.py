@@ -333,6 +333,7 @@ class TestGameLoopStates:
         steps: list[int] = []
         released: list[int] = []
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: True,
             step=lambda: steps.append(1),
             resume=lambda after_fight=False: None,
@@ -363,7 +364,9 @@ class TestGameLoopStates:
 
     def test_replacing_the_cavebot_lets_go_of_its_walk_key(self) -> None:
         released: list[int] = []
-        cavebot = SimpleNamespace(release_walk_key=lambda: released.append(1))
+        cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None, release_walk_key=lambda: released.append(1)
+        )
         gl, _ = make_loop(
             make_state(), FakeInput(), modules=DecisionModules(cavebot=cast(Cavebot, cavebot))
         )
@@ -874,6 +877,7 @@ class TestSelectClick:
             ws.monsters = [wolf]
             ws.selected_target = wolf
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: False,
             holds_attacks=lambda: False,
             route=SimpleNamespace(current=0),
@@ -896,6 +900,7 @@ class TestSelectClick:
         with ws.lock():
             ws.monsters = [Monster("Bat", name_hash="b")]  # row 0, not in the way
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: True,
             step=lambda: None,
             holds_attacks=lambda: False,
@@ -1013,6 +1018,7 @@ class TestAttackHotkeys:
 
     def test_no_key_while_luring(self) -> None:
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: False,
             holds_attacks=lambda: True,
             route=SimpleNamespace(current=0),
@@ -1026,6 +1032,7 @@ class TestAttackHotkeys:
 
     def test_stuck_cavebot_alerts_once_and_attack_goes_on(self) -> None:
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: False,
             holds_attacks=lambda: False,
             route=SimpleNamespace(current=0),
@@ -1200,6 +1207,7 @@ class TestGameLoopStats:
 
 #: A cavebot that is on but walks nowhere: looting runs only with the cavebot on.
 IDLE_CAVEBOT = SimpleNamespace(
+    note_fight_tile=lambda: None,
     route=SimpleNamespace(current=0),
     release_walk_key=lambda: None,
     is_active=lambda: False,
@@ -1241,6 +1249,7 @@ class TestCurrentTask:
 
     def test_walking_to_waypoint(self) -> None:
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             route=SimpleNamespace(current=2),
             release_walk_key=lambda: None,
             is_active=lambda: True,
@@ -1375,6 +1384,7 @@ class TestExtras:
         clock = FakeClock()
         config = ExtrasConfig(player_minutes=1.0, player_alarm=True, player_refill=True)
         cavebot = SimpleNamespace(
+            note_fight_tile=lambda: None,
             is_active=lambda: False,
             holds_attacks=lambda: False,
             resume=lambda after_fight=False: None,

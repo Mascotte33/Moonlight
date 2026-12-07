@@ -258,6 +258,12 @@ FLOOR_BLIP_TILES = 3
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
+# After a fight: a waypoint counts as covered when the character stood within
+# this many tiles of it, at most this walk cost away (3 diagonal steps).
+_COVERED_TILES = 3
+_COVERED_WALK_COST = 3 * 3
+_COVERED_LOOKAHEAD = 20  # waypoints looked at past the current one
+_FIGHT_TILES_MAX = 2000
 #: Seconds the route holds after a hand action (a wait: its label).
 #: The most stacks one ``deposit`` drags onto the stash.
 MAX_DEPOSITS = 200
@@ -472,9 +478,10 @@ class Cavebot:
             rope_hotkey: Combo bound to "use rope" in the client.
             shovel_hotkey: Combo bound to "use shovel" in the client.
             npc_tab_hotkey: Combo that opens the NPCs chat tab in the client.
-            skip_waypoints_passed_in_fight: After a fight or loot, walk on from
-                the farthest of the next 5 walk/node waypoints that is no farther
-                than the current one.
+            skip_waypoints_passed_in_fight: After a fight or loot, skip the
+                walk/node waypoints the fight came within 3 tiles of, then walk
+                on from the farthest of the next 5 that is no farther than the
+                current one. Action waypoints are never skipped.
             trigger_echo_raids: Walk onto echo raid triggers when safe
                 instead of only walking around them (*walk_keys* only).
             stuck_timeout: Seconds without movement before alarm "stuck".
@@ -519,6 +526,7 @@ class Cavebot:
         self._hotkeys = {"rope": rope_hotkey, "shovel": shovel_hotkey}
         self._npc_tab_hotkey = npc_tab_hotkey
         self._skip_waypoints_passed_in_fight = skip_waypoints_passed_in_fight
+        self._fight_tiles: set[tuple[int, int, int]] = set()
         self._stuck_timeout = float(stuck_timeout)
         self._reclick_interval = float(reclick_interval)
         self._sidestep_after = float(sidestep_after)
@@ -746,7 +754,9 @@ class Cavebot:
         *after_fight*: back from ATTACK or LOOT, skip waypoints the chase passed.
         """
         if after_fight and self._skip_waypoints_passed_in_fight:
+            self._skip_waypoints_covered_in_fight()
             self._skip_waypoints_passed_in_fight_now()
+        self._fight_tiles.clear()
         self._last_move = self._clock()
         self._last_cmd = float("-inf")
         self._sidesteps = 0
@@ -755,6 +765,76 @@ class Cavebot:
         self._last_pos = self._previous_pos = None
 
     # doc: docs/prs/near-targeting.md#skip-passed-waypoints
+    def note_fight_tile(self) -> None:
+        """Remember the tile the character stands on during a fight or loot."""
+        pos = self._read_position()
+        if pos is not None and len(self._fight_tiles) < _FIGHT_TILES_MAX:
+            self._fight_tiles.add((pos.x, pos.y, pos.z))
+
+    def _skip_waypoints_covered_in_fight(self) -> None:
+        """Go on from the first waypoint the fight did not come near.
+
+        Owner 2026-12-07: a room cleared from its first waypoint need not be
+        walked again. A walk/node waypoint is covered when the character stood
+        within ``_COVERED_TILES`` of it during the fight. Only an unbroken run
+        of covered waypoints from the current one is skipped; an action
+        waypoint (stairs, rope, script...) ends the run and is never skipped,
+        nor is the walk waypoint leading to it.
+        """
+        if not self._fight_tiles:
+            return
+        current = self._positional_from(self.route.current)
+        if current is None:
+            return
+        wps = self.route.waypoints
+        index = current
+        while index < len(wps) and index - current < _COVERED_LOOKAHEAD:
+            wp = wps[index]
+            if wp.action not in ("walk", "node") or not self._covered(
+                wp
+            ):  # other floor: not covered
+                break
+            index += 1
+        if index == current:
+            return
+        # Walk on to the last covered one when the run ends at an action
+        # waypoint (it is the way onto the stairs or hole: approach from it,
+        # 2026-12-07 a skip straight to a step stood on the hole next to it),
+        # at the route's end or the look-ahead limit.
+        if (
+            index >= len(wps)
+            or index - current >= _COVERED_LOOKAHEAD
+            or wps[index].action not in ("walk", "node")
+        ):
+            index -= 1
+            if index == current:
+                return
+        logger.info(
+            "cavebot: the fight came near waypoints %d-%d, going on from %d",
+            current,
+            index - 1,
+            index,
+        )
+        self.route.current = index
+        self._target = self._retried_target = None
+
+    def _covered(self, wp: Waypoint) -> bool:
+        """True when a fight tile on *wp*'s floor is within reach of *wp* (no wall between)."""
+        near = [
+            (x, y)
+            for x, y, z in self._fight_tiles
+            if z == wp.z and max(abs(x - wp.x), abs(y - wp.y)) <= _COVERED_TILES
+        ]
+        if not near:
+            return False
+        if self._cost_map is None or self._cost_map.empty:
+            return True
+        x, y = min(near, key=lambda t: max(abs(t[0] - wp.x), abs(t[1] - wp.y)))
+        if (x, y) == (wp.x, wp.y):
+            return True
+        found = next_step((x, y, wp.z), (wp.x, wp.y, wp.z), self._map_walkable, margin=8)
+        return found is not None and found[1] <= _COVERED_WALK_COST
+
     def _skip_waypoints_passed_in_fight_now(self) -> None:
         """Go on from the farthest of the next 5 walk/node waypoints that is no
         farther to walk than the current one. Never past an action waypoint or
