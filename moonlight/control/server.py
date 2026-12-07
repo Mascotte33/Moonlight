@@ -68,6 +68,7 @@ class ControlServer:
         self._seq = 0
         self._tripped: set[str] = set()
         self._ticks: object = -1
+        self._stop_commanded = False
         self._closing = threading.Event()
         self._ctx: zmq.Context[zmq.Socket[bytes]] | None = None
         self._threads: list[threading.Thread] = []
@@ -111,9 +112,11 @@ class ControlServer:
         if command.cmd == "pause":
             loop.hold("remote pause")
         elif command.cmd == "stop":
+            self._stop_commanded = True
             loop.hold("remote stop")
             loop.stop("remote stop")
         elif command.cmd == "estop":
+            self._stop_commanded = True
             loop.kill()
             loop.hold("remote estop")
         elif command.cmd == "resume":
@@ -137,7 +140,7 @@ class ControlServer:
         snap = self.snapshot(tripped)
         self._write_state_file(snap)
         ticks = self.loop.get_stats()["tick_count"]
-        if not self.loop.ended.is_set() and ticks != self._ticks:
+        if self._stop_commanded or (not self.loop.ended.is_set() and ticks != self._ticks):
             sd_notify("WATCHDOG=1")
         self._ticks = ticks
         return snap
@@ -157,6 +160,7 @@ class ControlServer:
             raise RuntimeError(f"another bot already answers on {self.endpoints.command}")
         pub = self._ctx.socket(zmq.PUB)
         rep = self._ctx.socket(zmq.REP)
+        self.loop.hold("started held until a resume command")
         pub.bind(self.endpoints.telemetry)
         rep.bind(self.endpoints.command)
         self._threads = [

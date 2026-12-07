@@ -49,7 +49,13 @@ def test_server_publishes_and_answers_over_zmq(tmp_path: Path) -> None:
         assert req.poll(5000)
         reply = json.loads(req.recv())
         assert reply["ok"] is True
-        assert reply["snapshot"]["bot"]["state"] == "running"
+        assert reply["snapshot"]["bot"]["state"] == "paused"
+        req.send(json.dumps({"schema_version": 1, "id": "s2", "cmd": "resume"}).encode())
+        assert req.poll(5000)
+        assert json.loads(req.recv())["ok"] is True
+        req.send(json.dumps({"schema_version": 1, "id": "s3", "cmd": "get_snapshot"}).encode())
+        assert req.poll(5000)
+        assert json.loads(req.recv())["snapshot"]["bot"]["state"] == "running"
         req.send(b"{}")
         assert req.poll(5000)
         assert json.loads(req.recv())["ok"] is False
@@ -84,6 +90,23 @@ def test_no_watchdog_once_the_loop_has_ended(
     loop.ended.set()
     server.step()
     assert sent == ["WATCHDOG=1"]
+
+
+@pytest.mark.parametrize("cmd", ["stop", "estop"])
+def test_watchdog_keeps_being_fed_after_a_commanded_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cmd: str
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr("moonlight.control.server.sd_notify", sent.append)
+    backend = FakeInput()
+    loop = GameLoop(WorldState(), backend, LoopConfig(enable_f12_monitor=False))
+    endpoints = Endpoints("ipc://unused/t", "ipc://unused/c", tmp_path / "state.json")
+    server = ControlServer(loop, endpoints, SafetyRules(backend))
+    server.handle(json.dumps({"schema_version": 1, "id": "x", "cmd": cmd}).encode())
+    loop.ended.set()
+    server.step()
+    server.step()
+    assert sent == ["WATCHDOG=1", "WATCHDOG=1"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ipc endpoints are Unix sockets")

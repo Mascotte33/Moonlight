@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock
@@ -170,3 +171,17 @@ def test_no_input_after_hold_even_mid_tick(rig: Rig) -> None:
     rig.loop.kill()
     assert rig.loop._send(snap, lambda: rig.loop.input.press_combo("F1")) is False
     assert rig.serial.lines_written == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ipc endpoints are Unix sockets")
+def test_a_new_process_starts_held_and_releases(rig: Rig, tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    rig.server.endpoints = Endpoints(f"ipc://{run}/t", f"ipc://{run}/c", run / "state.json")
+    rig.pressed()
+    rig.server.start()
+    try:
+        assert rig.loop.stopped
+        assert rig.serial.lines_written[0] == "X"
+        assert rig.server.snapshot()["bot"]["state"] == "paused"
+    finally:
+        rig.server.close()
