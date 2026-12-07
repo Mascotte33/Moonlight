@@ -769,3 +769,37 @@ def test_a_selected_runner_is_chased_past_the_attack_range() -> None:
     s = keep_distance_state((13, 5))  # 6 tiles away
     action = targeting.decide(s, 0.0)
     assert action is not None and action.kind == "step_closer"
+
+
+def _two_wolves() -> WorldState:
+    s = keep_distance_state((9, 5))
+    s.creature_slots = ((9, 5), (3, 5))  # same HP: two tiles right, four left
+    s.creature_hp_percents = (60.0, 60.0)
+    s.position = Position(100, 100, 7)
+    return s
+
+
+def test_follow_waits_for_the_red_square_when_two_creatures_share_the_hp() -> None:
+    # Owner 2026-12-07: a step to the nearest wolf, then back to the selected one.
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = _two_wolves()
+    assert targeting.decide(s, 0.0) is None  # no guess yet
+    s.target_square_slot = (3, 5)  # the selected one is on the left
+    action = targeting.decide(s, 0.1)
+    assert action is not None and action.step[0] == -1
+
+
+def test_follow_guesses_the_nearest_when_the_red_square_never_shows() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = _two_wolves()
+    assert targeting.decide(s, 0.0) is None
+    action = targeting.decide(s, 0.6)
+    assert action is not None and action.step == (1, 0)
+
+
+def test_follow_walks_at_once_when_one_creature_shows_the_hp() -> None:
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = _two_wolves()
+    s.creature_hp_percents = (60.0, 100.0)
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.step == (1, 0)
