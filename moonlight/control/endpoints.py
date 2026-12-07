@@ -15,6 +15,16 @@ def runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "moonlight"
 
 
+def private_dir(path: Path) -> Path:
+    """*path*, created 0700; refuses a directory another user owns or can reach."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if hasattr(os, "getuid"):
+        st = path.stat()
+        if st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise PermissionError(f"refusing {path}: not owned by this user with mode 0700")
+    return path
+
+
 def check_endpoint(endpoint: str) -> str:
     """*endpoint* if it is ipc, or tcp bound to 127.0.0.1 or a Tailscale IP."""
     if endpoint.startswith("ipc://"):

@@ -972,6 +972,8 @@ class GameLoop:
         An *action* returning ``False`` (a module declined to send) or
         losing a command to the limit is not counted as sent.
         """
+        if self.stopped or self._kill_event.is_set():
+            return False
         focused = snap.client_focused if in_front is None else in_front
         if not (focused and (snap.screen_ok or login_screen)):
             self._actions_dropped_unfocused += 1

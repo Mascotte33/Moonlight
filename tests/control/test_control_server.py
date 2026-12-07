@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import math
 import socket
+import sys
 from pathlib import Path
 
+import pytest
 import zmq
 
 from moonlight.control.endpoints import Endpoints
@@ -59,3 +62,41 @@ def test_server_publishes_and_answers_over_zmq(tmp_path: Path) -> None:
         server.close()
     assert loop.ended.is_set()
     assert server.step()["bot"]["state"] == "stopped"
+
+
+@pytest.mark.parametrize("seconds", [0.0, -1.0, math.nan, math.inf])
+def test_the_dead_man_needs_a_finite_positive_delay(seconds: float) -> None:
+    with pytest.raises(ValueError):
+        SafetyRules(FakeInput(), seconds)
+
+
+def test_no_watchdog_once_the_loop_has_ended(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr("moonlight.control.server.sd_notify", sent.append)
+    backend = FakeInput()
+    loop = GameLoop(WorldState(), backend, LoopConfig(enable_f12_monitor=False))
+    endpoints = Endpoints("ipc://unused/t", "ipc://unused/c", tmp_path / "state.json")
+    server = ControlServer(loop, endpoints, SafetyRules(backend))
+    server.step()
+    assert sent == ["WATCHDOG=1"]
+    loop.ended.set()
+    server.step()
+    assert sent == ["WATCHDOG=1"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ipc endpoints are Unix sockets")
+def test_a_second_bot_does_not_take_over_the_command_socket(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    endpoints = Endpoints(f"ipc://{run}/t", f"ipc://{run}/c", run / "state.json")
+    first_backend, second_backend = FakeInput(), FakeInput()
+    first = GameLoop(WorldState(), first_backend, LoopConfig(enable_f12_monitor=False))
+    second = GameLoop(WorldState(), second_backend, LoopConfig(enable_f12_monitor=False))
+    server = ControlServer(first, endpoints, SafetyRules(first_backend))
+    server.start()
+    try:
+        with pytest.raises(RuntimeError, match="already answers"):
+            ControlServer(second, endpoints, SafetyRules(second_backend)).start()
+    finally:
+        server.close()

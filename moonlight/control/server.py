@@ -8,12 +8,13 @@ import os
 import threading
 import time
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import zmq
 
 from moonlight.control.commands import BadCommand, Command, encode_reply, parse
-from moonlight.control.endpoints import Endpoints
+from moonlight.control.endpoints import Endpoints, private_dir
 from moonlight.control.sd_notify import sd_notify
 from moonlight.control.snapshot import build_snapshot
 from moonlight.core.safety import SafetyRules
@@ -29,6 +30,18 @@ def _version() -> str:
         return version("moonlight")
     except PackageNotFoundError:
         return "unknown"
+
+
+def _answering(ctx: zmq.Context[zmq.Socket[bytes]], endpoint: str) -> bool:
+    if endpoint.startswith("ipc://") and not Path(endpoint.removeprefix("ipc://")).exists():
+        return False
+    req = ctx.socket(zmq.REQ)
+    try:
+        req.connect(endpoint)
+        req.send(json.dumps({"schema_version": 1, "id": "probe", "cmd": "heartbeat"}).encode())
+        return bool(req.poll(500, zmq.POLLIN))
+    finally:
+        req.close(linger=0)
 
 
 class ControlServer:
@@ -124,7 +137,7 @@ class ControlServer:
         snap = self.snapshot(tripped)
         self._write_state_file(snap)
         ticks = self.loop.get_stats()["tick_count"]
-        if self.loop.ended.is_set() or ticks != self._ticks:
+        if not self.loop.ended.is_set() and ticks != self._ticks:
             sd_notify("WATCHDOG=1")
         self._ticks = ticks
         return snap
@@ -137,8 +150,11 @@ class ControlServer:
 
     def start(self) -> None:
         """Bind, start the loop and the server threads, and tell systemd we are ready."""
-        self.endpoints.state_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self.endpoints.state_file.parent)
         self._ctx = zmq.Context()
+        if _answering(self._ctx, self.endpoints.command):
+            self._ctx.term()
+            raise RuntimeError(f"another bot already answers on {self.endpoints.command}")
         pub = self._ctx.socket(zmq.PUB)
         rep = self._ctx.socket(zmq.REP)
         pub.bind(self.endpoints.telemetry)
@@ -163,6 +179,11 @@ class ControlServer:
                 wait_ms = max(0, int((next_publish - time.monotonic()) * 1000))
                 if rep.poll(wait_ms, zmq.POLLIN):
                     rep.send(self.handle(rep.recv()))
+        except BaseException:
+            logger.exception("control thread crashed")
+            self.loop.hold("control thread crashed")
+            self.loop.stop("control thread crashed")
+            raise
         finally:
             pub.close(linger=0)
             rep.close(linger=0)

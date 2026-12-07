@@ -49,3 +49,8 @@ def test_reply_carries_only_given_fields() -> None:
     reply = json.loads(encode_reply("a1", False, "no", {"seq": 1}))
     assert reply["error"] == "no"
     assert reply["snapshot"] == {"seq": 1}
+
+
+def test_deep_nesting_is_a_bad_command_not_a_crash() -> None:
+    with pytest.raises(BadCommand):
+        parse(b"[" * 100000)

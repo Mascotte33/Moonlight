@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import shutil
 import subprocess
 import sys
@@ -284,8 +285,10 @@ class SafetyRules:
         pc_silent_after: float | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        if pc_silent_after is not None and pc_silent_after <= 0:
-            raise ValueError("pc_silent_after must be > 0")
+        if pc_silent_after is not None and not (
+            math.isfinite(pc_silent_after) and pc_silent_after > 0
+        ):
+            raise ValueError("pc_silent_after must be a finite number > 0")
         self._backend = backend.backend if isinstance(backend, RateLimitedInput) else backend
         self.pc_silent_after = pc_silent_after
         self._clock = clock if clock is not None else time.monotonic

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from mock_serial import MockBus, MockSerial
@@ -143,3 +144,29 @@ def test_hold_releases_all_inputs(rig: Rig) -> None:
     rig.loop.hold("test")
     assert rig.serial.lines_written == ["X"]
     assert rig.loop.stopped
+
+
+def test_a_crashed_control_thread_releases_and_stops(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_snap: object) -> None:
+        raise OSError("state dir removed")
+
+    monkeypatch.setattr(rig.server, "_write_state_file", broken)
+    rig.pressed()
+    with pytest.raises(OSError):
+        rig.server._serve(Mock(), Mock())
+    assert "X" in rig.serial.lines_written
+    assert rig.loop.stopped
+    assert rig.loop.stop_requested
+
+
+def test_no_input_after_hold_even_mid_tick(rig: Rig) -> None:
+    snap = WorldState(client_focused=True, screen_ok=True)
+    rig.loop.hold("remote pause")
+    rig.serial.lines_written.clear()
+    assert rig.loop._send(snap, lambda: rig.loop.input.press_combo("F1")) is False
+    rig.loop.stopped = False
+    rig.loop.kill()
+    assert rig.loop._send(snap, lambda: rig.loop.input.press_combo("F1")) is False
+    assert rig.serial.lines_written == []

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
-from moonlight.control.endpoints import Endpoints, check_endpoint, runtime_dir
+from moonlight.control.endpoints import Endpoints, check_endpoint, private_dir, runtime_dir
 
 
 @pytest.mark.parametrize(
@@ -45,3 +46,14 @@ def test_defaults_follow_xdg_runtime_dir(monkeypatch: pytest.MonkeyPatch) -> Non
     assert defaults.state_file == Path("/run/user/1000/moonlight/state.json")
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     assert runtime_dir() == Path("/tmp/moonlight")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="owner and mode are POSIX")
+def test_a_runtime_dir_others_can_reach_is_refused(tmp_path: Path) -> None:
+    shared = tmp_path / "moonlight"
+    shared.mkdir(mode=0o755)
+    shared.chmod(0o755)
+    with pytest.raises(PermissionError):
+        private_dir(shared)
+    shared.chmod(0o700)
+    assert private_dir(shared) == shared

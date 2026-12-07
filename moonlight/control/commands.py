@@ -32,7 +32,7 @@ def parse(raw: bytes) -> Command:
     """The command in *raw*; raises :class:`BadCommand` for anything off-contract."""
     try:
         data = json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise BadCommand(f"not JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise BadCommand("a command is a JSON object")
