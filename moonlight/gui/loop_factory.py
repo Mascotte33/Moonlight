@@ -285,7 +285,8 @@ def check_layout(
         log("no stop_button.png, Stop button check skipped")
     stop_check = has_anchor and profile.landmark != (0, 0)
     grid_check = grid and "game_grid" in profile.regions
-    if profile.window_size is None and not stop_check and not grid_check:
+    battle_check = grid and "battle_list" in profile.regions
+    if profile.window_size is None and not stop_check and not grid_check and not battle_check:
         return
     rgb = frame()
     h, w = rgb.shape[:2]
@@ -306,6 +307,14 @@ def check_layout(
         off = None if found is None else max(abs(a - b) for a, b in zip(found, saved, strict=True))
         if off is not None and off > GRID_SLACK:
             log(f"game view moved: {saved} -> {found}")
+            raise ValueError(LAYOUT_CHANGED)
+    if battle_check:
+        # 2026-12-07: the battle list moved; its old place showed a backpack,
+        # no monster was ever read and the bot walked past them.
+        box = autofind.find_battle_list(rgb[..., ::-1])
+        bx, by = profile.get_region("battle_list").to_tuple[:2]
+        if box is not None and max(abs(box[0] - bx), abs(box[1] - by)) > GRID_SLACK:
+            log(f"battle list moved: {(bx, by)} -> {box[:2]}")
             raise ValueError(LAYOUT_CHANGED)
 
 

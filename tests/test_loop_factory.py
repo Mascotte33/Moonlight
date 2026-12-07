@@ -581,6 +581,27 @@ def test_a_moved_game_view_counts_as_a_changed_layout(
             check_layout(p, lambda: frame, lambda _: None)
 
 
+@pytest.mark.parametrize(
+    ("found", "fits"), [((0, 0, 156, 90), True), ((300, 40, 156, 200), False), (None, True)]
+)
+def test_a_moved_battle_list_counts_as_a_changed_layout(
+    monkeypatch: pytest.MonkeyPatch, found: tuple[int, int, int, int] | None, fits: bool
+) -> None:
+    # 2026-12-07: the battle list moved and its old place showed a backpack.
+    import moonlight.calibration.autofind as autofind
+    from moonlight.gui.loop_factory import check_layout
+
+    monkeypatch.setattr(autofind, "find_battle_list", lambda shot: found)
+    p = CalibrationProfile()
+    p.set_region("battle_list", Region(0, 0, 156, 90))
+    frame = np.zeros((6, 8, 3), np.uint8)
+    if fits:
+        check_layout(p, lambda: frame, lambda _: None)
+    else:
+        with pytest.raises(ValueError):
+            check_layout(p, lambda: frame, lambda _: None)
+
+
 def test_a_game_logged_in_by_hand_clears_the_failed_login(monkeypatch: pytest.MonkeyPatch) -> None:
     """After a failed login the owner logs in by hand: the retries start the bot again."""
     from types import SimpleNamespace
