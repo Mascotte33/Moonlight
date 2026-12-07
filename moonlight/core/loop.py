@@ -160,6 +160,11 @@ _SCREEN_OUTLINE_WAIT = 0.3
 # before falling back to a click.
 _NEXT_TARGET_WAIT = 0.4
 _NEXT_TARGET_EXTRA_PRESSES = 1
+# Owner 2026-12-07 ("fighting 2 walking scripts"): after a fight the route
+# walked off toward its waypoint while the next monster was still coming,
+# then the chase turned back for it. Back from a fight, the route waits this
+# long while a monster to attack is on the battle list.
+AFTER_FIGHT_HOLD_SECONDS = 2.5
 # doc: docs/prs/pause-stop.md#stop-reads-only
 #: While stopped only every 4th tick reads the screen (5 a second at 20 Hz).
 STOPPED_READ_EVERY_TICKS = 4
@@ -338,6 +343,7 @@ class GameLoop:
         self._last_target: Monster | None = None
         self._last_names: Counter[str] = Counter()
         self._had_selection = False
+        self._fight_ended_at = float("-inf")
         # The select click: (battle-list row, when to click again if no outline
         # shows; None while in flight).
         self._select_click: tuple[int, float | None] | None = None
@@ -881,6 +887,8 @@ class GameLoop:
             self.modules.clicker.cancel()  # drop a walk click; the select click goes first
         if self.all_modules.cavebot is not None:
             self.all_modules.cavebot.release_walk_key()  # only MOVE walks
+        if new_state is BotState.MOVE and old in (BotState.ATTACK, BotState.LOOT):
+            self._fight_ended_at = self._clock()
         if new_state is BotState.MOVE and self.modules.cavebot is not None:
             # fight/loot time is not "stuck" (F-06)
             self.modules.cavebot.resume(after_fight=old in (BotState.ATTACK, BotState.LOOT))
@@ -1278,8 +1286,23 @@ class GameLoop:
         self._task = f"Walking to waypoint {cavebot.route.current + 1}" if cavebot else "Walking"
         if self._move_action is None:
             return
+        if self._next_monster_coming(snap):
+            self._task = "Waiting for the next monster"
+            return
         if self._send(snap, self._move_action):
             logger.debug("move: waypoint step")
+
+    def _next_monster_coming(self, snap: WorldState) -> bool:
+        """Just back from a fight and a monster to attack is on the battle list."""
+        if self._clock() - self._fight_ended_at >= AFTER_FIGHT_HOLD_SECONDS:
+            return False
+        targeting = self._targeting()
+        if targeting is None or self.hand.holds_attacks():
+            return False
+        return any(
+            not m.is_player and not targeting.row_for(m).ignore and not targeting.is_unreachable(m)
+            for m in snap.monsters
+        )
 
     # -- stats and lifecycle -------------------------------------------------
 
