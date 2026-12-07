@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import shutil
 import subprocess
 import sys
@@ -19,13 +20,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from moonlight import x11
-from moonlight.hardware.input import ClickSide, InputBackend
+from moonlight.hardware.input import ArduinoInput, ClickSide, InputBackend
 
 __all__ = [
     "VK_F12",
     "F12Monitor",
     "RateLimitedInput",
     "RateLimiter",
+    "SafetyRules",
     "beep_alert",
     "default_key_state",
 ]
@@ -267,3 +269,48 @@ class F12Monitor:
                 except Exception:
                     logger.exception("F12 on_press callback failed")
             prev_down = down
+
+
+class SafetyRules:
+    """The contract's safety rules that hold the bot: dead-man switch and Arduino link.
+
+    ``pc_silent`` trips when no command arrived for *pc_silent_after* seconds
+    (``None`` turns the dead-man switch off); ``arduino_disconnected`` trips
+    while a real Arduino backend has lost its link.
+    """
+
+    def __init__(
+        self,
+        backend: InputBackend,
+        pc_silent_after: float | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        if pc_silent_after is not None and not (
+            math.isfinite(pc_silent_after) and pc_silent_after > 0
+        ):
+            raise ValueError("pc_silent_after must be a finite number > 0")
+        self._backend = backend.backend if isinstance(backend, RateLimitedInput) else backend
+        self.pc_silent_after = pc_silent_after
+        self._clock = clock if clock is not None else time.monotonic
+        self._last_heard = self._clock()
+
+    def heard(self) -> None:
+        """A command arrived from the control PC."""
+        self._last_heard = self._clock()
+
+    @property
+    def arduino_connected(self) -> bool | None:
+        """The Arduino link, or None when the backend is not an Arduino."""
+        if isinstance(self._backend, ArduinoInput):
+            return self._backend.is_alive
+        return None
+
+    def tripped(self) -> list[str]:
+        """The rules active right now, in contract names."""
+        rules = []
+        silent_for = self._clock() - self._last_heard
+        if self.pc_silent_after is not None and silent_for > self.pc_silent_after:
+            rules.append("pc_silent")
+        if self.arduino_connected is False:
+            rules.append("arduino_disconnected")
+        return rules
