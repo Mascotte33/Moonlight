@@ -376,6 +376,7 @@ class GameLoop:
         self._rate_limiter = self.input.limiter
         self._kill_event = threading.Event()
         self._stop_event = threading.Event()
+        self.ended = threading.Event()
         self._state = BotState.IDLE
         self._task = "Idle"
 
@@ -479,6 +480,18 @@ class GameLoop:
             logger.info("stop requested: %s", reason)
         self._stop_event.set()
 
+    def hold(self, reason: str) -> None:
+        """Press nothing from now on and release every input right away.
+
+        Thread-safe: the remote pause, stop and estop and every safety trip
+        come here. The tick thread releases once more on its next tick, so a
+        press racing this call is let go too.
+        """
+        logger.warning("hold: %s", reason)
+        self.stopped = True
+        self._stop_released = False
+        self._release(reason)
+
     # -- main loop ---------------------------------------------------------
 
     def run(self) -> None:
@@ -490,6 +503,7 @@ class GameLoop:
         inputs are released and the backend is closed.
         """
         if self._kill_event.is_set() or self._stop_event.is_set():
+            self.ended.set()
             return
         self._start_time = self._clock()
         if self._f12_monitor is not None:
@@ -516,6 +530,7 @@ class GameLoop:
                     next_tick = self._clock()
         finally:
             self._shutdown()
+            self.ended.set()
 
     def tick(self) -> None:
         """One iteration: safety gates -> state decision -> action.

@@ -14,6 +14,7 @@ dependencies = [
     "opencv-python>=4.8.0",
     "numpy>=1.24.0",
     "pyserial>=3.5",
+    "pyzmq>=25.0",
     "mss>=9.0",
     "pytesseract>=0.3.10",
     # 6.0.0 hangs the GUI: a scrollbar redraw recurses without end
@@ -22,6 +23,9 @@ dependencies = [
     # 12x faster capture than mss on Windows (P2, measured live)
     "dxcam>=0.3.0,<0.4 ; sys_platform=='win32'",
 ]
+
+[project.scripts]
+moonlight-control = "moonlight.control.cli:main"
 
 [project.optional-dependencies]
 dev = [
