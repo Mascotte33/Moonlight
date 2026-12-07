@@ -97,6 +97,11 @@ _IGNORE_SECONDS = 10.0
 #: Seconds a selected target with no way to it is left alone (owner 2026-12-04:
 #: one stepping out from behind others is attacked again soon).
 _NO_WAY_SECONDS = 3.0
+# A new selection's red square shows a frame or two late. Until then several
+# creatures at the target's HP are a guess: the walk waits this long for the
+# square (owner 2026-12-07: "fighting 2 walking scripts", a step to the
+# nearest wolf, then back to the selected one).
+_SQUARE_WAIT_SECONDS = 0.5
 #: A skipped creature seen up to this many tiles from its skipped tile is the
 #: same one, walked on (it can step twice between looks, 2026-11-28).
 _FOLLOW_TILES = 2
@@ -320,6 +325,14 @@ def target_slot(state: WorldState) -> tuple[int, int] | None:
     )
 
 
+def _same_hp_creatures(state: WorldState) -> int:
+    """How many creatures on screen show the selected target's HP."""
+    selected = state.selected_target
+    if selected is None:
+        return 0
+    return sum(abs(hp - selected.hp_percent) <= 5 for hp in state.creature_hp_percents)
+
+
 def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
@@ -491,6 +504,8 @@ class TargetingDecision:
         self._next_step_away_at = float("-inf")
         #: The walk to a "follow" target: from where, the step pressed, the slots left.
         self._walk: tuple[Position, tuple[int, int], list[tuple[int, int]]] | None = None
+        self._walk_selection: tuple[int, str] | None = None
+        self._square_wait_until = 0.0
         self._next_deselect_at = float("-inf")
         #: Screen slots of the last keep-distance walk (goal last), for the
         #: "What the bot sees" view; empty when not keeping distance.
@@ -576,6 +591,7 @@ class TargetingDecision:
         if state.selected_target is None:
             self.keep_distance_path = []
             self._walk = None
+            self._walk_selection = None
         self._update_kiting(state, now)
         candidates = [
             m
@@ -728,6 +744,10 @@ class TargetingDecision:
         can show a tile off: a fresh step straight back is not taken then,
         the old path goes on instead.
         """
+        selection = (selected.battle_list_row, selected.name_hash)
+        if selection != self._walk_selection:
+            self._walk_selection = selection
+            self._square_wait_until = now + _SQUARE_WAIT_SECONDS
         queued: tuple[tuple[int, int], int] | None = None
         if self._walk is not None:
             if state.position.x == 0 or state.position == self._walk[0]:
@@ -737,7 +757,7 @@ class TargetingDecision:
             else:
                 last_step = self._walk[1]
                 queued = self._next_walk_step(state)
-                fresh = self._plan_walk(state)
+                fresh = self._plan_walk(state, now)
                 if fresh is not None and not (
                     state.game_view_sliding
                     and (fresh[0][0] - PLAYER_SLOT[0], fresh[0][1] - PLAYER_SLOT[1])
@@ -751,12 +771,18 @@ class TargetingDecision:
                     reason = f"walking to {selected.name or '?'}, {left} steps"
                     return TargetingAction("step_closer", selected.battle_list_row, step, reason)
                 return None
-        fresh = self._plan_walk(state)
+        fresh = self._plan_walk(state, now)
         return None if fresh is None else self._send_walk(state, now, selected, fresh)
 
-    def _plan_walk(self, state: WorldState) -> list[tuple[int, int]] | None:
+    def _plan_walk(self, state: WorldState, now: float) -> list[tuple[int, int]] | None:
         """The slots walked to the selected target as the screen shows it now."""
         if len(state.creature_slots) == len(state.creature_hp_percents):
+            if (
+                state.target_square_slot is None
+                and now < self._square_wait_until
+                and _same_hp_creatures(state) > 1
+            ):
+                return None  # which one is a guess: wait for the red square
             target = target_slot(state)
         else:
             target = state.target_square_slot
