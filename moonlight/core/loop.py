@@ -996,6 +996,8 @@ class GameLoop:
             result = action()
         finally:
             wire.reserve = 1.0
+            if self.stopped or (self.healing_only and not heal):
+                self._release("a hold came in during the action")
         if wire.dropped > dropped:
             self._actions_dropped_rate += 1
             return False

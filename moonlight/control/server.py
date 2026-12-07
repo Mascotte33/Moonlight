@@ -76,7 +76,7 @@ class ControlServer:
         self._seq = 0
         self._tripped: set[str] = set()
         self._ticks: object = -1
-        self._stop_commanded = False
+        self.stop_commanded = False
         self._closing = threading.Event()
         self._ctx: zmq.Context[zmq.Socket[bytes]] | None = None
         self._threads: list[threading.Thread] = []
@@ -120,21 +120,17 @@ class ControlServer:
         if command.cmd == "pause":
             loop.hold("remote pause")
         elif command.cmd == "stop":
-            self._stop_commanded = True
+            self.stop_commanded = True
             loop.hold("remote stop")
             loop.stop("remote stop")
         elif command.cmd == "estop":
-            self._stop_commanded = True
+            self.stop_commanded = True
             loop.kill()
             loop.hold("remote estop")
         elif command.cmd == "resume":
             if loop.ended.is_set() or loop.stop_requested or loop.kill_switch_active:
                 return "the bot is stopped"
-            tripped = self.rules.tripped()
-            if tripped:
-                return f"safety rules tripped: {', '.join(tripped)}"
-            loop.healing_only = False
-            loop.stopped = False
+            return self.rules.resume(loop)
         elif command.cmd == "reload_config":
             return self._reload()
         return None
@@ -163,7 +159,7 @@ class ControlServer:
         snap = self.snapshot(tripped)
         self._write_state_file(snap)
         ticks = self.loop.get_stats()["tick_count"]
-        if self._stop_commanded or (not self.loop.ended.is_set() and ticks != self._ticks):
+        if self.stop_commanded or (not self.loop.ended.is_set() and ticks != self._ticks):
             sd_notify("WATCHDOG=1")
         self._ticks = ticks
         return snap

@@ -426,27 +426,33 @@ class GuiApp:
         self._update_topbar()
 
     def resume_bot(self) -> None:
-        """Start button and F12: undo the last Pause or Stop."""
+        """Start button and F12: undo the last Pause or Stop; heals only under ``hp_critical``."""
         ctrl = self.ctx.controller
-        server = ctrl.server if ctrl is not None and self.ctx.bot_running() else None
-        tripped = server.rules.tripped() if server is not None else []
-        if tripped:
-            logger.warning("Start refused: safety rules tripped: %s", ", ".join(tripped))
+        if ctrl is None or not self.ctx.bot_running():
+            self._held = self.ctx.paused = False
+            self.start_bot(resume=ctrl is not None, raise_client=True)
+            return
+        refused = ctrl.server.rules.refusal() if ctrl.server is not None else None
+        if refused is not None:
+            logger.warning("Start refused: %s", refused)
             return
         was_stopped = self._held
-        self._held = self.ctx.paused = False
-        if ctrl is not None and self.ctx.bot_running():
-            self.apply_config()  # waypoints edited while paused take effect
-            ctrl = self.ctx.controller or ctrl
-            cavebot = ctrl.loop.all_modules.cavebot
-            if was_stopped and cavebot is not None:
-                cavebot.start(nearest=True)  # the character may have moved meanwhile
-            ctrl.loop.paused = False
+        self.apply_config()  # waypoints edited while paused take effect
+        ctrl = self.ctx.controller or ctrl
+        if ctrl.server is not None:
+            refused = ctrl.server.rules.resume(ctrl.loop)
+            if refused is not None:
+                logger.warning("Start refused: %s", refused)
+                return
+        else:
             ctrl.loop.healing_only = False
             ctrl.loop.stopped = False
-            self._update_topbar()
-        else:
-            self.start_bot(resume=ctrl is not None, raise_client=True)
+        self._held = self.ctx.paused = False
+        cavebot = ctrl.loop.all_modules.cavebot
+        if was_stopped and cavebot is not None:
+            cavebot.start(nearest=True)  # the character may have moved meanwhile
+        ctrl.loop.paused = False
+        self._update_topbar()
 
     def apply_config(self, restart: bool = False) -> None:
         """Hand the picked config to the running bot (live apply).
@@ -486,7 +492,10 @@ class GuiApp:
         self._retry_at = time.monotonic() + RETRY_S
         try:
             loop = build_gui_loop(
-                hardware=self.hardware, state=self.state, raise_client=raise_client
+                hardware=self.hardware,
+                state=self.state,
+                raise_client=raise_client,
+                login=not self._held and (raise_client or not self.control),
             )
         except Exception as exc:  # noqa: BLE001 - report, don't crash the app
             if isinstance(exc, NoArduinoFoundError):
@@ -581,6 +590,7 @@ class GuiApp:
     def _poll(self) -> None:
         """One poller pass: snapshot the state and refresh every tab."""
         try:
+            self._follow_remote()
             if f12_pressed():
                 self.resume_bot() if self._held or self.ctx.paused else self.pause_bot()
             name, self._profile_request = self._profile_request, None
@@ -602,9 +612,21 @@ class GuiApp:
             except ctk.TclError:  # window destroyed mid-schedule
                 pass
 
-    def _keep_running(self) -> None:
-        """Start the bot when it is down: active, or reading only while Stop holds it."""
+    def _follow_remote(self) -> None:
+        """With ``--control``, Stop and Start follow the loop a remote command changed."""
         ctrl = self.ctx.controller
+        if self.control and ctrl is not None and self.ctx.bot_running():
+            self._held = ctrl.loop.stopped
+
+    def _keep_running(self) -> None:
+        """Start the bot when it is down: active, or reading only while Stop holds it.
+
+        A remote stop or estop sticks: only the owner's Start builds the bot again.
+        """
+        ctrl = self.ctx.controller
+        if ctrl is not None and ctrl.server is not None and ctrl.server.stop_commanded:
+            self._held = True
+            return
         if ctrl is not None and (ctrl.loop.kill_switch_active or ctrl.loop.died):
             self._held = True  # restart reading only; Start hunts again
         if ctrl is not None and self.ctx.bot_running() and self._layout_lost(ctrl.loop):

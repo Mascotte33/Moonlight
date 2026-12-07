@@ -481,11 +481,13 @@ def build_gui_loop(
     config_path: str | Path | None = None,
     calibration_file: Path | None = None,
     raise_client: bool = False,
+    login: bool = True,
 ) -> GameLoop:
     """Build the real bot loop for the GUI Start button (F-13).
 
     *raise_client* brings the game window to the front first; only a Start
-    the owner clicked does that, never the background retries.
+    the owner clicked does that, never the background retries. Without
+    *login* the first account is never typed in (a hold is active).
 
     Wires a real screen capture (frame provider + focus check) and every
     enabled decision module through :func:`moonlight.core.wiring.build_loop`. Never
@@ -514,7 +516,9 @@ def build_gui_loop(
     # dxcam's camera is one per screen and shared, so only the bot uses it.
     capture = ScreenCapture(backend=default_backend(), window_title=real_config.window_title)
     try:
-        loop = _build_on(capture, real_config, hardware, state, calibration_file, raise_client)
+        loop = _build_on(
+            capture, real_config, hardware, state, calibration_file, raise_client, login
+        )
     except BaseException:
         # doc: docs/prs/auto-calibration.md#x-connections
         # Each capture holds an X connection; Start retries every few seconds,
@@ -532,6 +536,7 @@ def _build_on(
     state: WorldState,
     calibration_file: Path | None,
     raise_client: bool,
+    login: bool = True,
 ) -> GameLoop:
     """:func:`build_gui_loop` on an open *capture* (closed by the caller on failure)."""
     from moonlight.perception.capture import focus_window
@@ -542,7 +547,8 @@ def _build_on(
     if raise_client and focus_window(real_config.window_title):
         time.sleep(RAISE_WAIT)
     backend = None
-    if real_config.rotation is not None and real_config.rotation.accounts_file is not None:
+    rotation = real_config.rotation
+    if login and rotation is not None and rotation.accounts_file is not None:
         # doc: docs/prs/stamina-switch.md#login-on-start
         backend = make_backend(real_config, hardware)
         _login_first(real_config, capture, backend, log)
