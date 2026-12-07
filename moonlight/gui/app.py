@@ -15,7 +15,9 @@ import argparse
 import ctypes
 import logging
 import logging.handlers
+import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -31,6 +33,9 @@ from moonlight import x11
 from moonlight.calibration.tab import CalibrationTab
 from moonlight.cavebot.map_tab import MapTab
 from moonlight.cavebot.tab import CavebotTab
+from moonlight.control.attach import attach
+from moonlight.control.server import ControlServer
+from moonlight.core.loop import GameLoop
 from moonlight.core.state import WorldState
 from moonlight.core.wiring import sync_client_map
 from moonlight.gui import theme
@@ -178,8 +183,14 @@ class GuiApp:
         start_bot: bool = False,
         log: LogFeed | None = None,
         open_route_on_map: str | None = None,
+        control: bool = False,
+        pc_silent_after: float | None = None,
+        hp_critical_below: float | None = None,
     ) -> None:
         theme.apply()
+        self.control = control
+        self.pc_silent_after = pc_silent_after
+        self.hp_critical_below = hp_critical_below
 
         self.state = WorldState()
         self.log = log or LogFeed()
@@ -267,7 +278,7 @@ class GuiApp:
 
         # doc: docs/prs/pause-stop.md#stop-reads-only
         #: Stop or the kill switch: the bot only reads the screen until Start.
-        self._held = not start_bot
+        self._held = control or not start_bot
         #: Pause: the bot runs without cavebot and targeting until Start.
         self._retry_at = 0.0
         #: A profile the bot thread asked for (cavebot_rotate); the poll applies it.
@@ -416,9 +427,14 @@ class GuiApp:
 
     def resume_bot(self) -> None:
         """Start button and F12: undo the last Pause or Stop."""
+        ctrl = self.ctx.controller
+        server = ctrl.server if ctrl is not None and self.ctx.bot_running() else None
+        tripped = server.rules.tripped() if server is not None else []
+        if tripped:
+            logger.warning("Start refused: safety rules tripped: %s", ", ".join(tripped))
+            return
         was_stopped = self._held
         self._held = self.ctx.paused = False
-        ctrl = self.ctx.controller
         if ctrl is not None and self.ctx.bot_running():
             self.apply_config()  # waypoints edited while paused take effect
             ctrl = self.ctx.controller or ctrl
@@ -426,6 +442,7 @@ class GuiApp:
             if was_stopped and cavebot is not None:
                 cavebot.start(nearest=True)  # the character may have moved meanwhile
             ctrl.loop.paused = False
+            ctrl.loop.healing_only = False
             ctrl.loop.stopped = False
             self._update_topbar()
         else:
@@ -493,9 +510,31 @@ class GuiApp:
             scripts.switch_profile = self._ask_profile
         loop.paused = self.ctx.paused  # a restart keeps a Pause
         loop.stopped = self._held  # and a Stop
-        self.ctx.controller = BotController(loop, log=self.log)
-        self.ctx.controller.start()
+        old = self.ctx.controller
+        if old is not None and old.server is not None:
+            old.server.close()
+        self.ctx.controller = BotController(loop, log=self.log, server=self._control(loop))
+        try:
+            self.ctx.controller.start()
+        except RuntimeError as exc:
+            logger.error("could not start the control server: %s", exc)
+            return
         self._update_topbar()
+
+    def _control(self, loop: GameLoop) -> ControlServer | None:
+        """The control server when ``--control`` is on; it starts the bot held."""
+        if not self.control:
+            return None
+
+        def reload() -> bool:
+            return loop.reconfigure is not None and loop.reconfigure(gui_bot_config())
+
+        return attach(
+            loop,
+            pc_silent_after=self.pc_silent_after,
+            hp_critical_below=self.hp_critical_below,
+            reload=reload,
+        )
 
     def _ask_profile(self, name: str) -> None:
         """From the bot thread: switch to profile *name* on the next poll."""
@@ -644,7 +683,50 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="NAME",
         help="make route NAME the cavebot route and open the Map tab on it",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--control",
+        action="store_true",
+        help="serve the control socket for Moonlight Control; the bot starts held",
+    )
+    parser.add_argument(
+        "--pc-silent-after",
+        type=_positive,
+        metavar="S",
+        help="with --control: hold the bot when no command arrived for S seconds",
+    )
+    parser.add_argument(
+        "--hp-critical-below",
+        type=_percent,
+        metavar="PCT",
+        help="with --control: below PCT %% HP only heal (no attack, no walking)",
+    )
+    args = parser.parse_args(argv)
+    if not args.control and (args.pc_silent_after or args.hp_critical_below):
+        parser.error("--pc-silent-after and --hp-critical-below need --control")
+    return args
+
+
+def _positive(text: str) -> float:
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"{text} is not a number > 0")
+    return value
+
+
+def _percent(text: str) -> float:
+    value = _positive(text)
+    if value > 100:
+        raise argparse.ArgumentTypeError(f"{text} is not a percent in (0, 100]")
+    return value
+
+
+def close_on_sigterm(app: Any) -> None:
+    """SIGTERM (systemd stop) closes the window: the bot stops and releases every input."""
+
+    def on_sigterm(_signum: int, _frame: object) -> None:
+        app.root.after(0, app.on_close)
+
+    signal.signal(signal.SIGTERM, on_sigterm)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -681,7 +763,14 @@ def main(argv: list[str] | None = None) -> int:
     copied = sync_client_map()
     logging.getLogger("moonlight.gui.app").info(f"map: {copied} new tiles from the client")
     try:
-        app = GuiApp(start_bot=args.start, log=feed, open_route_on_map=args.open_route_on_map)
+        app = GuiApp(
+            start_bot=args.start,
+            log=feed,
+            open_route_on_map=args.open_route_on_map,
+            control=args.control,
+            pc_silent_after=args.pc_silent_after,
+            hp_critical_below=args.hp_critical_below,
+        )
     except Exception as exc:
         logging.getLogger("moonlight.crash").critical("GUI did not start", exc_info=True)
         show_start_error(exc)
@@ -689,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     app.root.report_callback_exception = lambda kind, error, trace: logging.getLogger(
         "moonlight.crash"
     ).error("GUI error", exc_info=(kind, error, trace))
+    close_on_sigterm(app)
     if args.minimized:
         app.root.after(300, app.root.iconify)  # once the window is drawn
     app.root.mainloop()

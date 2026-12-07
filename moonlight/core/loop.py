@@ -362,6 +362,7 @@ class GameLoop:
         # doc: docs/prs/pause-stop.md#stop-reads-only
         #: The GUI's Stop: read the screen, press nothing, no alarms.
         self.stopped = False
+        self.healing_only = False
         self._stop_released = False
         self._consecutive_errors = 0
         self._f12_monitor = f12_monitor
@@ -405,7 +406,7 @@ class GameLoop:
         Looting runs only with the cavebot on and not paused (owner 2026-11-04).
         """
         scripts = self.all_modules.scripts
-        if not self.paused:
+        if not (self.paused or self.healing_only):
             modules = self.all_modules
             if modules.cavebot is None and modules.looting is not None:
                 modules = replace(modules, looting=None, drop_items=None)
@@ -492,6 +493,12 @@ class GameLoop:
         self._stop_released = False
         self._release(reason)
 
+    def hold_all_but_heals(self, reason: str) -> None:
+        """Release every input and send only heals from now on (thread-safe)."""
+        logger.warning("healing only: %s", reason)
+        self.healing_only = True
+        self._release(reason)
+
     # -- main loop ---------------------------------------------------------
 
     def run(self) -> None:
@@ -551,7 +558,7 @@ class GameLoop:
             return
 
         cavebot = self.all_modules.cavebot
-        if self.paused and cavebot is not None:
+        if (self.paused or self.healing_only) and cavebot is not None:
             cavebot.release_walk_key()  # Pause hides the cavebot, so let go here
 
         if self.stopped and self._tick_count % STOPPED_READ_EVERY_TICKS:
@@ -972,7 +979,7 @@ class GameLoop:
         An *action* returning ``False`` (a module declined to send) or
         losing a command to the limit is not counted as sent.
         """
-        if self.stopped or self._kill_event.is_set():
+        if self.stopped or self._kill_event.is_set() or (self.healing_only and not heal):
             return False
         focused = snap.client_focused if in_front is None else in_front
         if not (focused and (snap.screen_ok or login_screen)):

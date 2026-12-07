@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from moonlight import x11
+from moonlight.core.state import WorldState
 from moonlight.hardware.input import ArduinoInput, ClickSide, InputBackend
 
 __all__ = [
@@ -272,11 +273,13 @@ class F12Monitor:
 
 
 class SafetyRules:
-    """The contract's safety rules that hold the bot: dead-man switch and Arduino link.
+    """The contract's safety rules that hold the bot.
 
     ``pc_silent`` trips when no command arrived for *pc_silent_after* seconds
     (``None`` turns the dead-man switch off); ``arduino_disconnected`` trips
-    while a real Arduino backend has lost its link.
+    while a real Arduino backend has lost its link. With *world*,
+    ``player_nearby`` trips while another player is on a readable screen and
+    ``hp_critical`` while a read HP is below *hp_critical_below* percent.
     """
 
     def __init__(
@@ -284,13 +287,20 @@ class SafetyRules:
         backend: InputBackend,
         pc_silent_after: float | None = None,
         clock: Callable[[], float] | None = None,
+        *,
+        world: Callable[[], WorldState] | None = None,
+        hp_critical_below: float | None = None,
     ) -> None:
         if pc_silent_after is not None and not (
             math.isfinite(pc_silent_after) and pc_silent_after > 0
         ):
             raise ValueError("pc_silent_after must be a finite number > 0")
+        if hp_critical_below is not None and not (0 < hp_critical_below <= 100):
+            raise ValueError("hp_critical_below must be a number in (0, 100]")
         self._backend = backend.backend if isinstance(backend, RateLimitedInput) else backend
         self.pc_silent_after = pc_silent_after
+        self.hp_critical_below = hp_critical_below
+        self._world = world
         self._clock = clock if clock is not None else time.monotonic
         self._last_heard = self._clock()
 
@@ -313,4 +323,11 @@ class SafetyRules:
             rules.append("pc_silent")
         if self.arduino_connected is False:
             rules.append("arduino_disconnected")
+        world = self._world() if self._world is not None else None
+        if world is not None and world.screen_ok:
+            if world.players_on_screen > 0 or world.players:
+                rules.append("player_nearby")
+            threshold = self.hp_critical_below
+            if threshold is not None and 0 < world.hp_percent < threshold:
+                rules.append("hp_critical")
         return rules

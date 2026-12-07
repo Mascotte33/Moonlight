@@ -39,6 +39,7 @@ from moonlight.core.state import WorldState
 from moonlight.gui import loop_factory
 
 if TYPE_CHECKING:  # pragma: no cover
+    from moonlight.control.server import ControlServer
     from moonlight.core.loop import GameLoop
     from moonlight.hardware.input import InputBackend
 
@@ -159,12 +160,19 @@ class BotController:
     Start/stop/kill delegate to the loop's own thread-safe controls
     (``start`` runs ``loop.run()`` in the thread; ``stop``/``kill`` set the
     loop's events and join the thread with a timeout so the GUI never hangs).
+    With a control *server*, ``start`` starts it first (the loop starts held)
+    and ``stop``/``kill`` close it after the loop.
     """
 
     def __init__(
-        self, loop: GameLoop, join_timeout: float = 5.0, log: LogFeed | None = None
+        self,
+        loop: GameLoop,
+        join_timeout: float = 5.0,
+        log: LogFeed | None = None,
+        server: ControlServer | None = None,
     ) -> None:
         self.loop = loop
+        self.server = server
         self.join_timeout = join_timeout
         self.log = log
         self._lock = threading.Lock()
@@ -188,6 +196,8 @@ class BotController:
             if self.is_running:
                 raise RuntimeError("bot loop already running")
             self.last_error = None
+            if self.server is not None:
+                self.server.start()
             thread = threading.Thread(target=self._run, name="moonlight-gui-bot", daemon=True)
             self._thread = thread
         thread.start()
@@ -206,6 +216,7 @@ class BotController:
         """Request a clean stop and join the thread (bounded)."""
         self.loop.stop(reason)
         self._join()
+        self._close_server()
         if self.log is not None:
             self.log.info(f"bot loop stopped ({reason})")
 
@@ -213,8 +224,13 @@ class BotController:
         """Activate the kill switch and join the thread (bounded)."""
         self.loop.kill()
         self._join()
+        self._close_server()
         if self.log is not None:
             self.log.warn("kill switch activated (GUI)")
+
+    def _close_server(self) -> None:
+        if self.server is not None:
+            self.server.close()
 
     def _join(self) -> None:
         with self._lock:
