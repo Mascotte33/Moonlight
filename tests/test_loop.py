@@ -1508,3 +1508,34 @@ class TestIdleLog:
                 clock.advance(1)
                 gl.tick()
         assert "no input sent" not in caplog.text
+
+
+def _route_after_a_fight(monsters: list[Monster]) -> tuple[GameLoop, FakeClock, list[int]]:
+    ws = make_state()
+    ws.monsters = monsters
+    steps: list[int] = []
+    inp = FakeInput()
+    clock = FakeClock()
+    modules = DecisionModules(
+        targeting=TargetingDecision(TargetingConfig(monsters=(MonsterRow(name="Wolf"),))),
+    )
+    gl, _ = make_loop(ws, inp, clock=clock, modules=modules, move_action=lambda: steps.append(1))
+    gl._enter_state(BotState.LOOT, "test")
+    gl._enter_state(BotState.MOVE, "test")
+    return gl, clock, steps
+
+
+def test_after_a_fight_the_route_waits_for_a_monster_on_the_battle_list() -> None:
+    # Owner 2026-12-07: the route walked off, then the chase turned back.
+    gl, clock, steps = _route_after_a_fight([Monster(name="Wolf", battle_list_row=0)])
+    gl._act_move(gl.state.snapshot())
+    assert steps == []
+    clock.sleep(2.6)
+    gl._act_move(gl.state.snapshot())
+    assert steps == [1]  # it never came: walk on
+
+
+def test_after_a_fight_the_route_walks_at_once_with_no_monster_to_attack() -> None:
+    gl, _, steps = _route_after_a_fight([Monster(name="Wolf", is_player=True)])
+    gl._act_move(gl.state.snapshot())
+    assert steps == [1]
