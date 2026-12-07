@@ -316,6 +316,7 @@ class SafetyRules:
         self._world = world
         self._clock = clock if clock is not None else time.monotonic
         self._last_heard = self._clock()
+        self.lock = threading.RLock()
 
     def heard(self) -> None:
         """A command arrived from the control PC."""
@@ -335,12 +336,13 @@ class SafetyRules:
 
     def resume(self, loop: GameLoop) -> str | None:
         """Lift a hold on *loop*, heals only under ``hp_critical``; the refusal or None."""
-        refused = self.refusal()
-        if refused is not None:
-            return refused
-        loop.healing_only = "hp_critical" in self.tripped()
-        loop.stopped = False
-        return None
+        with self.lock:
+            refused = self.refusal()
+            if refused is not None:
+                return refused
+            loop.healing_only = "hp_critical" in self.tripped()
+            loop.stopped = False
+            return None
 
     def tripped(self) -> list[str]:
         """The rules active right now, in contract names."""

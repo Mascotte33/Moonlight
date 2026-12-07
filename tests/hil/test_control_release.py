@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -235,6 +236,35 @@ def test_player_nearby_trip_releases_all_inputs_and_holds(rig: Rig) -> None:
     assert snap["safety"]["tripped"] == ["player_nearby"]
     assert snap["bot"]["state"] == "paused"
     assert rig.loop.stopped
+
+
+def test_a_resume_racing_a_new_trip_never_lifts_its_hold(rig: Rig) -> None:
+    rig.server.step()
+    rig.loop.hold("test")
+    clean = rig.loop.state.snapshot()
+    stepped = threading.Event()
+    real = rig.server.rules._world
+    assert real is not None
+
+    def trip() -> None:
+        rig.server.step()
+        stepped.set()
+
+    def world() -> WorldState:
+        if not stepped.is_set() and rig.server.rules._world is world:
+            rig.server.rules._world = real
+            rig.see(players_on_screen=1)
+            threading.Thread(target=trip, daemon=True).start()
+            stepped.wait(1.0)
+            return clean
+        return real()
+
+    rig.server.rules._world = world
+    rig.pressed()
+    rig.server.rules.resume(rig.loop)
+    assert stepped.wait(5.0)
+    assert rig.loop.stopped
+    assert "X" in rig.serial.lines_written
 
 
 def test_hp_critical_releases_all_inputs_and_keeps_only_heals(rig: Rig) -> None:

@@ -147,15 +147,16 @@ class ControlServer:
 
     def step(self) -> dict[str, Any]:
         """Apply the safety rules, then publish one snapshot."""
-        tripped = self.rules.tripped()
-        new = set(tripped) - self._tripped
-        self._tripped = set(tripped)
-        if new and not self.loop.ended.is_set():
-            reason = f"safety rule tripped: {', '.join(sorted(new))}"
-            if new == {"hp_critical"}:
-                self.loop.hold_all_but_heals(reason)
-            else:
-                self.loop.hold(reason)
+        with self.rules.lock:
+            tripped = self.rules.tripped()
+            new = set(tripped) - self._tripped
+            self._tripped = set(tripped)
+            if new and not self.loop.ended.is_set():
+                reason = f"safety rule tripped: {', '.join(sorted(new))}"
+                if new == {"hp_critical"}:
+                    self.loop.hold_all_but_heals(reason)
+                else:
+                    self.loop.hold(reason)
         snap = self.snapshot(tripped)
         self._write_state_file(snap)
         ticks = self.loop.get_stats()["tick_count"]
