@@ -414,3 +414,26 @@ def test_the_runner_sees_the_modules_the_loop_rebuilt(tmp_path: Path) -> None:
     assert r.cavebot is current.cavebot
     current = DecisionModules(cavebot=SimpleNamespace(name="new"))  # type: ignore[arg-type]
     assert r.cavebot is current.cavebot  # no re-attach after a reconfigure
+
+
+@pytest.mark.parametrize(
+    ("direction", "pixel"),
+    [("up", "A 75 45"), ("down", "A 75 65"), ("left", "A 65 55"), ("right", "A 85 55")],
+)
+def test_the_dig_scripts_use_the_shovel_on_the_tile_next_to_the_player(
+    tmp_path: Path, direction: str, pixel: str
+) -> None:
+    clock = Clock()
+    source = (Path(__file__).parents[1] / "scripts" / f"dig_{direction}.py").read_text()
+    r, inp = runner(tmp_path, clock, dig=source), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    assert r.start("dig")
+    ticks(r, inp, 3)
+    assert inp.sent_lines == ["K f8"]
+    clock.now = 0.4
+    ticks(r, inp, 4)
+    assert inp.sent_lines == ["K f8", pixel, "C L"]
+    clock.now = 1.5
+    ticks(r, inp, 2)
+    assert r.running is None and not r.failed
