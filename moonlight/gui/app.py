@@ -595,6 +595,7 @@ class GuiApp:
                 self.resume_bot() if self._held or self.ctx.paused else self.pause_bot()
             name, self._profile_request = self._profile_request, None
             if name is not None:
+                logger.info("profile: switching to %s", name)
                 self.log.info(f"profile: switching to {name}")
                 self.ctx.pick_config(name)  # applies it to the running bot
             self._keep_running()
@@ -605,6 +606,7 @@ class GuiApp:
             self._update_topbar()
             self._update_bottombar()
         except Exception as exc:  # noqa: BLE001 - the poller must survive
+            logger.warning("poll error: %r", exc, exc_info=True)
             self.log.warn(f"poll error: {exc!r}")
         finally:
             try:

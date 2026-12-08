@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 #: Named configs live here as ``<name>.json``; ``last.txt`` holds the pick.
 CONFIGS_DIR = PROFILES_DIR
-_NAME = re.compile(r"[A-Za-z0-9_' -]+")
+_NAME = re.compile(r"[A-Za-z0-9_'+ -]+")
 
 
 def window_titles() -> list[str]:
@@ -82,11 +82,11 @@ def config_path(name: str, configs_dir: str | Path = CONFIGS_DIR) -> Path:
     """The file for config *name*.
 
     Raises:
-        ConfigError: When *name* is not only letters, digits, spaces, ``'``,
+        ConfigError: When *name* is not only letters, digits, spaces, ``'``, ``+``,
             ``-`` and ``_``.
     """
     if not _NAME.fullmatch(name) or name != name.strip():
-        raise ConfigError(f"bad profile name {name!r}: use letters, digits, spaces, ' - and _")
+        raise ConfigError(f"bad profile name {name!r}: use letters, digits, spaces, ' + - and _")
     return Path(configs_dir) / f"{name}.json"
 
 
