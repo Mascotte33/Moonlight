@@ -438,3 +438,34 @@ def test_the_dig_and_rope_scripts_use_their_hotkey_on_the_tile_next_to_the_playe
     clock.now = 1.5
     ticks(r, inp, 2)
     assert r.running is None and not r.failed
+
+
+def test_tortoise_eggs_uses_an_egg_on_screen_and_counts_it_once_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cv2
+
+    folder = Path(__file__).parents[1] / "scripts"
+    picture = cv2.imread(str(folder / "tortoise_egg.png"))
+    assert picture is not None
+    egg = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    sand = np.full((200, 300, 3), (220, 200, 150), dtype=np.uint8)
+    shown = sand.copy()
+    shown[100 : 100 + egg.shape[0], 50 : 50 + egg.shape[1]] = egg
+    (tmp_path / "tortoise_egg.png").write_bytes((folder / "tortoise_egg.png").read_bytes())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    clock = Clock()
+    r, inp = runner(tmp_path, clock, eggs=(folder / "tortoise_eggs.py").read_text()), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    frames = [shown]
+    r.grab = lambda: frames[0]
+    assert r.start("eggs")
+    ticks(r, inp, 4)
+    x, y = 50 + egg.shape[1] // 2, 100 + egg.shape[0] // 2
+    assert inp.sent_lines == [f"A {x} {y}", "C R"]
+    frames[0] = sand  # picked up
+    clock.now = 3.5
+    ticks(r, inp, 3)
+    assert r.running is None and not r.failed
+    assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "1"
