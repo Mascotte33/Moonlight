@@ -12,7 +12,7 @@ import pytest
 from moonlight.core.safety import RateLimitedInput, RateLimiter
 from moonlight.core.state import WorldState
 from moonlight.hardware.input import FakeInput
-from moonlight.scripts.scripts import ScriptRunner, ScriptsConfig, parse_timers, script_error
+from moonlight.scripts.scripts import Bot, ScriptRunner, ScriptsConfig, parse_timers, script_error
 from tests.script_modules import attach
 
 
@@ -474,3 +474,21 @@ def test_the_dig_and_rope_scripts_use_their_hotkey_on_the_tile_next_to_the_playe
     clock.now = 1.5
     ticks(r, inp, 2)
     assert r.running is None and not r.failed
+
+
+def test_turnips_left_uses_the_turnips_on_the_tile_left_of_the_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    source = (Path(__file__).parents[1] / "scripts" / "turnips_left.py").read_text()
+    r, inp = runner(tmp_path, clock, s=source), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    monkeypatch.setattr(Bot, "find", lambda self, image: (200, 30))
+    assert r.start("s")
+    ticks(r, inp, 3)
+    assert inp.sent_lines == ["A 200 30", "C R"]
+    for now in (0.4, 1.0):  # the 0.3 s crosshair wait
+        clock.now = now
+        ticks(r, inp, 3)
+    assert inp.sent_lines[2:] == ["A 65 55", "C L"]
