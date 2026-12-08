@@ -212,6 +212,22 @@ def check_module_regions(profile: CalibrationProfile, config: BotConfig) -> dict
 # -- integration seam ---------------------------------------------------------
 
 
+#: ``x,y,z`` near the player, written by ``tools/restart.py --near`` when the
+#: whole-map search picks a wrong spot (a little explored island): read once.
+POSITION_HINT_FILE = Path("data") / "position_hint.txt"
+
+
+def read_position_hint(path: Path = POSITION_HINT_FILE) -> Position | None:
+    """The one-time start position hint, deleted once read; None when absent or bad."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        path.unlink()
+        x, y, z = (int(v) for v in text.strip().split(","))
+    except (OSError, ValueError):
+        return None
+    return Position(x, y, z)
+
+
 #: The real Tibia map: the client's minimap tiles, ``{x}_{y}_{z}.png``, and ``cost/``.
 MAP_DIR = Path("data/maps/tibia")
 #: Where the official client saves the map as you explore.
@@ -311,6 +327,10 @@ def make_perceive(
         initial_position=start,
         px_per_sqm=unit,
     )
+    hint = read_position_hint()
+    if hint is not None:
+        with state.lock():
+            state.position_hint = hint
 
     ticks_until_slow_read = 0
     max_mp: int | None = None

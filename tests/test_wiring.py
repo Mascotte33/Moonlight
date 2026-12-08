@@ -554,3 +554,12 @@ def test_a_restart_just_after_a_floor_change_goes_on_past_it() -> None:
     assert loop.modules.cavebot is not None
     loop.modules.cavebot.start(nearest=True)
     assert loop.modules.cavebot.route.current == 3
+
+
+def test_the_start_position_hint_is_read_once(tmp_path: Path) -> None:
+    from moonlight.core.wiring import read_position_hint
+
+    hint = tmp_path / "position_hint.txt"
+    hint.write_text("33493,32744,7\n", encoding="utf-8")
+    assert read_position_hint(hint) == Position(33493, 32744, 7)
+    assert not hint.exists() and read_position_hint(hint) is None
