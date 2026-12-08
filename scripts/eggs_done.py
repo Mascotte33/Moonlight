@@ -7,7 +7,7 @@ from pathlib import Path
 
 from moonlight.scripts.scripts import Bot
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("moonlight.scripts.eggs_done")
 
 SAVED = Path("data") / "tortoise_eggs.txt"
 EGGS = 10

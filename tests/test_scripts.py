@@ -416,34 +416,12 @@ def test_the_runner_sees_the_modules_the_loop_rebuilt(tmp_path: Path) -> None:
     assert r.cavebot is current.cavebot  # no re-attach after a reconfigure
 
 
-@pytest.mark.parametrize(("kind", "key"), [("dig", "K f8"), ("rope", "K f9")])
-@pytest.mark.parametrize(
-    ("direction", "pixel"),
-    [("up", "A 75 45"), ("down", "A 75 65"), ("left", "A 65 55"), ("right", "A 85 55")],
-)
-def test_the_dig_and_rope_scripts_use_their_hotkey_on_the_tile_next_to_the_player(
-    tmp_path: Path, kind: str, key: str, direction: str, pixel: str
-) -> None:
-    clock = Clock()
-    source = (Path(__file__).parents[1] / "scripts" / f"{kind}_{direction}.py").read_text()
-    r, inp = runner(tmp_path, clock, s=source), FakeInput()
-    attach(r, clicker=AbsoluteClicker())
-    r.game_grid = (0, 0, 150, 110)
-    assert r.start("s")
-    ticks(r, inp, 3)
-    assert inp.sent_lines == [key]
-    clock.now = 0.4
-    ticks(r, inp, 4)
-    assert inp.sent_lines == [key, pixel, "C L"]
-    clock.now = 1.5
-    ticks(r, inp, 2)
-    assert r.running is None and not r.failed
-
-
-def test_tortoise_eggs_uses_an_egg_on_screen_and_counts_it_once_gone(
+def test_tortoise_eggs_uses_an_egg_on_screen_without_targeting_and_counts_it_once_gone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import cv2
+
+    from moonlight.targeting.targeting import TargetingConfig, TargetingDecision
 
     folder = Path(__file__).parents[1] / "scripts"
     picture = cv2.imread(str(folder / "tortoise_egg.png"))
@@ -457,15 +435,18 @@ def test_tortoise_eggs_uses_an_egg_on_screen_and_counts_it_once_gone(
     (tmp_path / "data").mkdir()
     clock = Clock()
     r, inp = runner(tmp_path, clock, eggs=(folder / "tortoise_eggs.py").read_text()), FakeInput()
-    attach(r, clicker=AbsoluteClicker())
+    attach(r, clicker=AbsoluteClicker(), targeting=TargetingDecision(TargetingConfig()))
     frames = [shown]
     r.grab = lambda: frames[0]
     assert r.start("eggs")
-    ticks(r, inp, 4)
+    ticks(r, inp, 5)
     x, y = 50 + egg.shape[1] // 2, 100 + egg.shape[0] // 2
     assert inp.sent_lines == [f"A {x} {y}", "C R"]
+    assert r.targeting_turned_off
     frames[0] = sand  # picked up
-    clock.now = 3.5
-    ticks(r, inp, 3)
+    for now in (1.0, 2.0):  # the 0.5 s poll, then targeting back on
+        clock.now = now
+        ticks(r, inp, 3)
     assert r.running is None and not r.failed
+    assert not r.targeting_turned_off
     assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "1"

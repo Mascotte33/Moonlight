@@ -223,9 +223,8 @@ class Bot:
         return [functools.partial(send.mouse_to, *point), functools.partial(send.click, side)]
 
     # doc: docs/prs/near-targeting.md#door-scripts
-    def use_tile_next_to_player(self, direction: str, right: bool = True) -> list[Command]:
-        """Right-click (use) the tile next to the player: "up", "down", "left" or "right".
-        ``right=False`` left-clicks it: the target of a "use with crosshair" hotkey."""
+    def use_tile_next_to_player(self, direction: str) -> list[Command]:
+        """Right-click (use) the tile next to the player: "up", "down", "left" or "right"."""
         from moonlight.perception.corpses import slot_ring
         from moonlight.perception.creatures import PLAYER_SLOT
 
@@ -236,7 +235,7 @@ class Bot:
             raise RuntimeError("bot.use_tile_next_to_player needs the game_grid region")
         (dx, dy), (column, row) = _SCREEN_STEPS[direction], PLAYER_SLOT
         x, y = slot_ring(grid, (column + dx, row + dy)).point
-        return self.click(x, y, right=right)
+        return self.click(x, y, right=True)
 
     def goto(self, label: str) -> list[Command]:
         return [functools.partial(self._runner.goto, label)]
