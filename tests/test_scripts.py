@@ -450,3 +450,27 @@ def test_tortoise_eggs_uses_an_egg_on_screen_without_targeting_and_counts_it_onc
     assert r.running is None and not r.failed
     assert not r.targeting_turned_off
     assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "1"
+
+
+@pytest.mark.parametrize(("kind", "key"), [("dig", "K f10"), ("rope", "K f9")])
+@pytest.mark.parametrize(
+    ("direction", "pixel"),
+    [("up", "A 75 45"), ("down", "A 75 65"), ("left", "A 65 55"), ("right", "A 85 55")],
+)
+def test_the_dig_and_rope_scripts_use_their_hotkey_on_the_tile_next_to_the_player(
+    tmp_path: Path, kind: str, key: str, direction: str, pixel: str
+) -> None:
+    clock = Clock()
+    source = (Path(__file__).parents[1] / "scripts" / f"{kind}_{direction}.py").read_text()
+    r, inp = runner(tmp_path, clock, s=source), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    assert r.start("s")
+    ticks(r, inp, 3)
+    assert inp.sent_lines == [key]
+    clock.now = 0.4
+    ticks(r, inp, 4)
+    assert inp.sent_lines == [key, pixel, "C L"]
+    clock.now = 1.5
+    ticks(r, inp, 2)
+    assert r.running is None and not r.failed
