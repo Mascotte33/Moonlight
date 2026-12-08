@@ -169,6 +169,7 @@ from moonlight.cavebot.route import (
     Route,
     Waypoint,
     has_tile,
+    npc_talk,
     walked_tiles,
 )
 from moonlight.cavebot.route_plan import FloorMap
@@ -182,7 +183,7 @@ from moonlight.cavebot.town import (
     item_picture,
     pick_locker,
 )
-from moonlight.cavebot.travel import captain_at
+from moonlight.cavebot.travel import TravelNpc, captain_at
 from moonlight.core.hand import TickInputs
 from moonlight.core.random_delay import random_delay, typing_gap
 from moonlight.core.state import Position, WorldState
@@ -294,6 +295,7 @@ _REACH = {
     "node": 3, "stand": 0, "stairs": 0, "step": 0, "rope": 0, "finddepo": 0,
     # boat -1: never reached by walking; _boat_step decides when it is done.
     "boat": -1,
+    "npc": -1,
     **dict.fromkeys(NO_TILE, 0),
 }  # fmt: skip
 #: A waypoint farther than this on a new floor is not resynced to (path finder window).
@@ -423,7 +425,19 @@ def _check_route_can_run(
     route: Route, input_backend: InputBackend | None, clicker: ClickController
 ) -> None:
     """Raise ValueError when *route* needs an input backend or clicker the cavebot lacks."""
-    keyed = ("rope", "shovel", "say", "key", "drag", "step", "deposit", "bank", "trade", "boat")
+    keyed = (
+        "rope",
+        "shovel",
+        "say",
+        "key",
+        "drag",
+        "step",
+        "deposit",
+        "bank",
+        "trade",
+        "boat",
+        "npc",
+    )
     needs_keys = any(wp.action in keyed for wp in route.waypoints)
     if needs_keys and input_backend is None:
         raise ValueError("rope/shovel/say/key/drag/step waypoints need an input_backend")
@@ -1092,7 +1106,7 @@ class Cavebot:
                 self.release_walk_key()
                 return
             wp = stand
-        elif wp.action == "boat":
+        elif wp.action in ("boat", "npc"):
             boat_target = self._boat_step(wp, pos, now)
             if boat_target is None:
                 self.release_walk_key()
@@ -1547,6 +1561,10 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
+            if wp.action == "npc":
+                logger.info(
+                    "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
+                )
             self._advance()
             return
         step = self._talk[self._sends_done]
@@ -1667,7 +1685,7 @@ class Cavebot:
         if (
             old is None
             or target is None
-            or wp.action in ("step", "boat", *_DANGER_ACTIONS, *_FLOOR_DELTA)
+            or wp.action in ("step", "boat", "npc", *_DANGER_ACTIONS, *_FLOOR_DELTA)
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
@@ -1894,6 +1912,11 @@ class Cavebot:
         """Where a ``boat`` waypoint walks (its own sqm, then next to the
         captain), or None while it looks, talks or sails."""
         trip = self._boat
+        if trip is None and wp.action == "npc":
+            talk = npc_talk(wp.label)
+            assert talk is not None  # the route loader checked the label
+            npc = TravelNpc("npc", "", talk[0], wp.x, wp.y, wp.z)
+            trip = self._boat = BoatTrip(npc, "", lines=talk[1])
         if trip is None:
             captain = captain_at(wp.x, wp.y, wp.z)
             if captain is None:

@@ -46,6 +46,8 @@ _SEARCH_TIMEOUT = 30.0
 #: The search for the captain waits within this many sqm of his home sqm (he
 #: wanders: at the view's edge he can be out of it, Thais 2026-11-26).
 _NEAR_HOME = 2
+#: Sqm from the captain's home sqm that count as sailed, wherever the trip landed.
+_SAILED_SQM = 30
 #: Seconds between two reads of the names on screen while a boat waypoint runs.
 _RELOOK = 0.5
 #: Screenshots of a failed boat trip (bot.log names each).
@@ -95,9 +97,14 @@ class BoatStep:
 class BoatTrip:
     """One ``boat`` waypoint: the captain on its sqm, *destination* its label."""
 
-    def __init__(self, captain: TravelNpc, destination: str) -> None:
+    def __init__(
+        self, captain: TravelNpc, destination: str, lines: tuple[str, ...] | None = None
+    ) -> None:
         self.captain = captain
         self.destination = destination
+        #: An ``npc`` waypoint's lines (no sailing after them); a boat says
+        #: ``hi``, the destination, ``yes``.
+        self.lines = lines
         #: When the captain's sqm came in view (the search timeout runs from it).
         self._since: float | None = None
         #: When the player stood near his sqm (the search timeout runs from it).
@@ -146,7 +153,11 @@ class BoatTrip:
         """*settled*: the view stopped scrolling (names read mid-step are a
         tile off); *free*: a sqm the player can stand on."""
         if self._sail_until is not None:
-            if landed(self.destination, pos.x, pos.y, pos.z):
+            # A trip can land away from every travel NPC of its destination
+            # (Newhaven -> Targuna lands by the depot, 2026-12-07): far from
+            # the captain counts as landed too.
+            far = pos.z != wp.z or max(abs(pos.x - wp.x), abs(pos.y - wp.y)) > _SAILED_SQM
+            if far or landed(self.destination, pos.x, pos.y, pos.z):
                 return BoatStep(landed=True, busy=True)
             if now >= self._sail_until:
                 why = f"talked to {self.captain.name} but did not land in {self.destination!r}"
@@ -171,7 +182,7 @@ class BoatTrip:
         cx, cy, cz = self._captain_tile
         if cz == pos.z and max(abs(cx - pos.x), abs(cy - pos.y)) <= 1:
             logger.info("cavebot: boat: next to %s at %s,%s, talking", self.captain.name, cx, cy)
-            return BoatStep(talk=("hi", self.destination, "yes"))
+            return BoatStep(talk=self.lines or ("hi", self.destination, "yes"))
         assert self._found_at is not None
         if now - self._found_at >= BOAT_TIMEOUT:
             return BoatStep(failed=f"could not get next to {self.captain.name}")

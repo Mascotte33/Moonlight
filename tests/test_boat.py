@@ -30,7 +30,10 @@ NPCS = (BLUEBEAR, FEARLESS)
 
 
 def _boat_sim(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, start: Position
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    start: Position,
+    first: Waypoint | None = None,
 ) -> tuple[Sim, dict[str, tuple[int, int, int] | None], SteppedClicker]:
     """A sim whose name reader sees the captain on sqm ``seen["captain"]`` (None: not on screen)."""
     clicker = SteppedClicker()
@@ -40,7 +43,8 @@ def _boat_sim(
     monkeypatch.setattr(boat, "landed", lambda d, x, y, z: travel.landed(d, x, y, z, NPCS))
     monkeypatch.setattr(boat, "BOAT_SHOTS_DIR", tmp_path / "boat")
     frame = np.zeros((10, 10, 3), np.uint8)
-    sim = Sim([Waypoint(100, 100, 7, "boat", "venore"), walk(510, 500)], start,
+    first = first or Waypoint(100, 100, 7, "boat", "venore")
+    sim = Sim([first, walk(510, 500)], start,
               frames=lambda: frame, clicker=clicker)  # fmt: skip
     seen: dict[str, tuple[int, int, int] | None] = {"captain": None}
 
@@ -257,3 +261,47 @@ def test_the_ship_from_ab_dendriel_lands_next_to_karith_in_yalahar() -> None:
     """2026-11-27: the ship landed at 32816,31272,6; Karith was listed on
     floor 5, so the landing did not count and the route stopped."""
     assert travel.landed("yalahar", 32816, 31272, 6)
+
+
+def test_boat_lands_far_from_every_captain_of_its_destination(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 2026-12-07: Newhaven -> Targuna lands by the depot, no captain near.
+    sim, seen, _ = _boat_sim(monkeypatch, tmp_path, Position(99, 100, 7))
+    seen["captain"] = (100, 100, 7)
+    run_until(sim, 12)
+    assert sim.bot.boat is not None and sim.bot.boat.sailing
+    sim.pos = Position(300, 300, 7)
+    sim.step()
+    assert sim.route.current == 1 and sim.bot.alarm is None
+
+
+def test_npc_waypoint_says_its_lines_to_the_npc_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    npc = Waypoint(100, 100, 7, "npc", "Captain Bluebear: mission, yes")
+    sim, seen, _ = _boat_sim(monkeypatch, tmp_path, Position(99, 100, 7), npc)
+    seen["captain"] = (100, 101, 7)
+    run_until(sim, 12)
+    keys = [line[2:] for line in sim.fake.sent_lines if line.startswith("K ")]
+    assert "".join(k for k in keys if len(k) == 1) == "himissionyes"
+    assert sim.route.current == 1 and sim.bot.alarm is None
+
+
+@pytest.mark.parametrize(
+    ("label", "talk"),
+    [
+        ("Lizzie: save, yes", ("Lizzie", ("hi", "save", "yes"))),
+        ("Captain Indigo:passage", ("Captain Indigo", ("hi", "passage"))),
+        ("Lizzie", None),
+        ("Lizzie: ", None),
+        ("Lizzie: sa!ve", None),
+    ],
+)
+def test_npc_label_is_a_name_and_its_words(
+    label: str, talk: tuple[str, tuple[str, ...]] | None
+) -> None:
+    from moonlight.cavebot.route import label_error, npc_talk
+
+    assert npc_talk(label) == talk
+    assert (label_error("npc", label) is None) == (talk is not None)
