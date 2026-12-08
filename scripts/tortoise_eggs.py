@@ -18,6 +18,8 @@ log = logging.getLogger("moonlight.scripts.tortoise_eggs")
 EGG = "tortoise_egg.png"
 SAVED = Path("data") / "tortoise_eggs.txt"
 CHECK_EVERY = 3.0
+#: Morla wants 10; past that the script stops looking (and stops holding the route).
+ENOUGH = 10
 #: Seconds to wait for the egg to vanish: the walk there, at most half a screen.
 PICK_UP_WITHIN = 8.0
 POLL = 0.5
@@ -32,6 +34,8 @@ def saved() -> int:
 
 def run(bot: Bot) -> Iterator[object]:
     bot.run_again_in(CHECK_EVERY)
+    if saved() >= ENOUGH:
+        return
     spot = bot.find(EGG)
     if spot is None:
         return
