@@ -2313,6 +2313,28 @@ def test_step_that_left_the_floor_unchanged_is_tried_again_then_stops() -> None:
     assert sim.bot.alarm == "wrong_floor"
 
 
+def test_step_into_a_portal_waits_for_the_new_floor() -> None:
+    """Crimson Court 2026-12-08: the portal's first frames still showed floor 12,
+    on the portal sqm and then at the far landing; the bot walked back."""
+    wps = [Waypoint(100, 101, 12, "step", "d"), Waypoint(500, 500, 5, "stand")]
+    sim = Sim(wps, Position(100, 101, 12), walk_keys=True)
+    sim.bot.start()
+    for _ in range(10):
+        sim.step()  # stands still, presses the key
+    assert sim.fake.sent_lines.count("K d") == 1
+    sim.pos = Position(101, 101, 12)  # on the portal, the old floor still shown
+    for _ in range(5):
+        sim.step()
+    sim.pos = Position(500, 500, 12)  # far landing, floor not read yet
+    for _ in range(5):
+        sim.step()
+    assert sim.fake.sent_lines.count("K d") == 1 and sim.route.current == 1
+    sim.pos = Position(500, 500, 5)
+    for _ in range(5):
+        sim.step()
+    assert sim.bot.alarm is None and sim.fake.sent_lines.count("K d") == 1
+
+
 def test_near_floor_change_holds_drops_before_a_rope_spot() -> None:
     """2026-11-26: items dropped next to a rope spot held the bot there 6 s."""
     rope = Waypoint(100, 105, 7, "rope")

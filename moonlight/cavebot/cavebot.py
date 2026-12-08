@@ -360,6 +360,10 @@ _WRONG_FLOOR_WINDOW = 5.0
 #: A ``step`` that left the player on its own floor (one sqm off the hole) is
 #: walked back to and pressed again this many times before ``wrong_floor``.
 _STEP_RETRIES = 3
+#: Seconds a step that teleported may show the old floor before it counts as missed.
+_STEP_SETTLE = 3.0
+#: The sqm a ``step`` key moves the player to.
+_STEP_DELTA = {"w": (0, -1), "s": (0, 1), "a": (-1, 0), "d": (1, 0)}
 #: Pause after an NPC line not in _NPC_PAUSE (a boat destination).
 _NPC_PAUSE_OTHER = (0.7, 1.0)
 
@@ -2038,6 +2042,14 @@ class Cavebot:
         if wp is not None and wp.z != pos.z:
             record_confirmed((wp.x, wp.y, wp.z), wp.action, pos.z)
 
+    @staticmethod
+    def _step_landed_off(step: Waypoint, pos: Position) -> bool:
+        """The step's key left the player next to its target sqm (or still on
+        its own tile) instead of on it: the floor change missed."""
+        dx, dy = _STEP_DELTA.get(step.label, (0, 0))
+        tx, ty = step.x + dx, step.y + dy
+        return (pos.x, pos.y) != (tx, ty) and max(abs(pos.x - tx), abs(pos.y - ty)) <= 1
+
     # doc: docs/prs/floor-rules.md#wrong-floor
     def _wrong_floor(self, pos: Position, wp: Waypoint, now: float) -> bool:
         """Stop with alarm ``"wrong_floor"`` when the route's own floor change
@@ -2059,6 +2071,11 @@ class Cavebot:
             and pos.z == step.z
             and self._step_retries < _STEP_RETRIES
         ):
+            if not self._step_landed_off(step, pos) and now - (changed or now) < _STEP_SETTLE:
+                # On the step's own tile, or far off: a portal whose new floor
+                # the screen does not show yet (Crimson Court 32413,32690,
+                # 2026-12-08). Wait instead of walking back on a stale floor.
+                return True
             # The floor did not change: the key moved the player one sqm off the
             # hole (Tainted Caves 32718,31847 'w' -> 32719,31846, 2026-11-26).
             index = next(i for i, w in enumerate(self.route.waypoints) if w is step)
