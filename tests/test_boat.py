@@ -90,6 +90,7 @@ def test_boat_walks_next_to_the_captain_talks_and_lands(
     sim.pos = Position(503, 498, 7)  # landed next to Captain Fearless
     sim.step()
     assert sim.route.current == 1 and sim.bot.alarm is None
+    assert sim.fake.sent_lines[-1] == "K esc"  # closes a welcome window
 
 
 def test_boat_follows_the_captain_when_he_wanders(

@@ -49,6 +49,9 @@ def set_start(index: int) -> None:
     route = load_real_config().cavebot.route
     if not 0 <= index < len(route.waypoints):
         sys.exit(f"--at {index}: {route.name!r} has {len(route.waypoints)} waypoints")
+    # A label (no tile) cannot be resumed at: the bot would take the nearest waypoint.
+    while index < len(route.waypoints) - 1 and not route.waypoints[index].z:
+        index += 1
     progress = json.loads(ROUTE_PROGRESS_FILE.read_text()) if ROUTE_PROGRESS_FILE.exists() else {}
     progress[route.name] = index
     ROUTE_PROGRESS_FILE.write_text(json.dumps(progress))

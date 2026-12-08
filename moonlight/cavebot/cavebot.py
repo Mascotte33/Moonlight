@@ -1948,6 +1948,10 @@ class Cavebot:
             self._last_move = now  # looking or sailing is not being stuck
         if step.landed:
             logger.info("cavebot: boat: landed in %s at %s", wp.label, self._where())
+            # A first landing can open a welcome window over the game view
+            # (Targuna, 2026-12-08): Esc closes it and does nothing otherwise.
+            if self._input is not None:
+                self._input.press_combo("esc")
             self._advance()
         elif step.failed:
             logger.warning("cavebot: boat: %s", step.failed)
