@@ -256,6 +256,8 @@ FLOOR_BLIP_SECONDS = 15.0
 #: ... while the player is still this close to where the floor first changed
 #: (the misread lasted 3.2 s, 2026-12-02 13:50).
 FLOOR_BLIP_TILES = 3
+#: A step or boat whose next tile waypoint is farther than this sqm went far.
+_FAR_LANDING = 30
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -1527,6 +1529,8 @@ class Cavebot:
             if wp.action == "step":  # a step may lead down a hole or stairs
                 self._floor_changed_at, self._floor_change_wp = now, wp
             self._advance()
+            if wp.action == "step":
+                self._hint_far_landing(wp)
             following = [
                 w for w in self.route.waypoints[self.route.current :]
                 if has_tile(w) and w.action not in JUMP_ACTIONS
@@ -1825,6 +1829,17 @@ class Cavebot:
         retry = self._clock() + random_delay(_BLOCKED_RETRY)
         self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
 
+    def _hint_far_landing(self, origin: Waypoint) -> None:
+        """After a teleport or boat from *origin*, re-anchor the position at the
+        next tile waypoint when it is far: the radar count would keep the old
+        spot and beat a weak map match (Aragonia tortoise, 2026-12-08)."""
+        nxt = next((w for w in self.route.waypoints[self.route.current :] if has_tile(w)), None)
+        if nxt is None or max(abs(nxt.x - origin.x), abs(nxt.y - origin.y)) <= _FAR_LANDING:
+            return  # a hole or stairs lands next to it: the floor-change guess covers that
+        logger.info("cavebot: far landing, position near %d,%d,%d", nxt.x, nxt.y, nxt.z)
+        with self._state.lock():
+            self._state.position_hint = Position(nxt.x, nxt.y, nxt.z)
+
     def _advance(self) -> None:
         self.on_waypoint_reached(self.route.current)
         wp = self.route.waypoints[self.route.current]
@@ -1953,6 +1968,7 @@ class Cavebot:
             if self._input is not None:
                 self._input.press_combo("esc")
             self._advance()
+            self._hint_far_landing(wp)
         elif step.failed:
             logger.warning("cavebot: boat: %s", step.failed)
             save_shot(self._screen())

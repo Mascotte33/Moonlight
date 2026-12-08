@@ -371,6 +371,11 @@ def make_perceive(
                 if creature_grid and selected is not None
                 else None
             )
+            with state.lock():
+                hint, state.position_hint = state.position_hint, None
+            if hint is not None:
+                logger.info("minimap: re-anchored at %d,%d,%d", hint.x, hint.y, hint.z)
+                minimap.reset(hint)
             position = minimap.read_position(frame)
             z = floor.read_floor(frame)
             chase_mode = read_chase_mode(frame, chase_buttons) if chase_buttons else None
