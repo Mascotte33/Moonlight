@@ -98,6 +98,10 @@ class WorldState:
     # Safety flags (the loop must not send input unless both are True).
     client_focused: bool = False
     screen_ok: bool = False
+    # A window (e.g. a tutorial hint) covers the HP bar or the game view.
+    popup_open: bool = False
+    #: Frame centre of the popup's button (Ok / Journey on) when one was found.
+    popup_button: tuple[int, int] | None = None
 
     # Vitals, in percent (only meaningful while ``screen_ok``).
     hp_percent: float = 0.0

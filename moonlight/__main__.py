@@ -11,6 +11,9 @@ import cv2  # noqa: E402
 
 cv2.setNumThreads(1)
 
+from moonlight.core import freeze  # noqa: E402
 from moonlight.gui.app import main  # noqa: E402
+
+freeze.enable()
 
 raise SystemExit(main())
