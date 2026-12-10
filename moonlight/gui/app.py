@@ -419,6 +419,7 @@ class GuiApp:
 
     def pause_bot(self) -> None:
         """Pause: cavebot and targeting stop; refill, healing, spells and alarms go on."""
+        logger.info("Pause on (Pause button or F12)")
         self.ctx.paused = True
         ctrl = self.ctx.controller
         if ctrl is not None:
@@ -592,6 +593,7 @@ class GuiApp:
         try:
             self._follow_remote()
             if f12_pressed():
+                logger.info("F12 pressed")
                 self.resume_bot() if self._held or self.ctx.paused else self.pause_bot()
             name, self._profile_request = self._profile_request, None
             if name is not None:
