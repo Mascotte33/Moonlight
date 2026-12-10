@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import json
 import logging
 import logging.handlers
 import math
@@ -34,7 +35,9 @@ from moonlight.calibration.tab import CalibrationTab
 from moonlight.cavebot.map_tab import MapTab
 from moonlight.cavebot.tab import CavebotTab
 from moonlight.control.attach import attach
+from moonlight.control.endpoints import Endpoints
 from moonlight.control.server import ControlServer
+from moonlight.control.standby import StandbyServer
 from moonlight.core.loop import GameLoop
 from moonlight.core.state import WorldState
 from moonlight.core.wiring import sync_client_map
@@ -284,6 +287,7 @@ class GuiApp:
         #: A profile the bot thread asked for (cavebot_rotate); the poll applies it.
         self._profile_request: str | None = None
         self._start_error = ""
+        self._standby = self._serve_standby()
         f12_pressed()  # drop a press from before the app opened
         self._closing = threading.Event()
         threading.Thread(target=self._watch_position, name="position", daemon=True).start()
@@ -490,6 +494,8 @@ class GuiApp:
         """
         if self.ctx.bot_running():
             return
+        if raise_client and self._standby is not None:
+            self._standby.stop_command = None
         self._retry_at = time.monotonic() + RETRY_S
         try:
             loop = build_gui_loop(
@@ -523,13 +529,35 @@ class GuiApp:
         old = self.ctx.controller
         if old is not None and old.server is not None:
             old.server.close()
+        standby, self._standby = self._standby, None
+        if standby is not None:
+            standby.close()
         self.ctx.controller = BotController(loop, log=self.log, server=self._control(loop))
         try:
             self.ctx.controller.start()
         except RuntimeError as exc:
             logger.error("could not start the control server: %s", exc)
             return
+        server = self.ctx.controller.server
+        if standby is not None and standby.stop_command is not None and server is not None:
+            server.handle(
+                json.dumps(
+                    {"schema_version": 1, "id": "standby", "cmd": standby.stop_command}
+                ).encode()
+            )
         self._update_topbar()
+
+    def _serve_standby(self) -> StandbyServer | None:
+        """With ``--control``, the control socket and READY=1 before the first calibration."""
+        if not self.control:
+            return None
+        standby = StandbyServer(Endpoints.default(), self.hardware.release_all)
+        try:
+            standby.start()
+        except RuntimeError as exc:
+            logger.error("could not start the control server: %s", exc)
+            return None
+        return standby
 
     def _control(self, loop: GameLoop) -> ControlServer | None:
         """The control server when ``--control`` is on; it starts the bot held."""
@@ -631,6 +659,9 @@ class GuiApp:
         if ctrl is not None and ctrl.server is not None and ctrl.server.stop_commanded:
             self._held = True
             return
+        if self._standby is not None and self._standby.stop_commanded:
+            self._held = True
+            return
         if ctrl is not None and (ctrl.loop.kill_switch_active or ctrl.loop.died):
             self._held = True  # restart reading only; Start hunts again
         if ctrl is not None and self.ctx.bot_running() and self._layout_lost(ctrl.loop):
@@ -676,6 +707,8 @@ class GuiApp:
         """Window close: stop the bot and close hardware."""
         self._closing.set()
         try:
+            if self._standby is not None:
+                self._standby.close()
             if self.ctx.controller is not None:
                 self.ctx.controller.stop("window closed")
             self.hardware.disconnect()
