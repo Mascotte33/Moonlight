@@ -492,3 +492,18 @@ def test_turnips_left_uses_the_turnips_on_the_tile_left_of_the_player(
         clock.now = now
         ticks(r, inp, 3)
     assert inp.sent_lines[2:] == ["A 65 55", "C L"]
+
+
+def test_eggs_reset_starts_a_new_character_at_zero_eggs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last character's 10 eggs must not let the next one skip the hunt."""
+    folder = Path(__file__).parents[1] / "scripts"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "tortoise_eggs.txt").write_text("10")
+    r, inp = runner(tmp_path, Clock(), reset=(folder / "eggs_reset.py").read_text()), FakeInput()
+    assert r.start("reset")
+    ticks(r, inp, 3)
+    assert r.running is None and not r.failed
+    assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "0"
