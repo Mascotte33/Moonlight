@@ -11,7 +11,9 @@ from moonlight.gui import app as app_module
 from moonlight.gui.app import GuiApp
 
 
-def gui(*, stopped: bool, stop_commanded: bool = False, running: bool = True) -> Any:
+def gui(
+    *, stopped: bool, stop_commanded: bool = False, running: bool = True, standby: Any = None
+) -> Any:
     calls: list[str] = []
     loop = SimpleNamespace(stopped=stopped, kill_switch_active=False, died=False)
     server = SimpleNamespace(stop_commanded=stop_commanded)
@@ -27,6 +29,7 @@ def gui(*, stopped: bool, stop_commanded: bool = False, running: bool = True) ->
         _held=True,
         _profile_request=None,
         _retry_at=0.0,
+        _standby=standby,
         tabs={},
         calls=calls,
         root=SimpleNamespace(after=lambda *_a: None),
@@ -72,5 +75,25 @@ def test_a_remote_stop_is_not_undone_by_a_rebuild(monkeypatch: pytest.MonkeyPatc
 def test_without_a_remote_stop_a_dead_bot_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "f12_pressed", lambda: False)
     app = gui(stopped=True, running=False)
+    GuiApp._poll(app)
+    assert app.calls == ["start"]
+
+
+def test_a_remote_stop_while_calibrating_stops_the_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_module, "f12_pressed", lambda: False)
+    app = gui(stopped=True, running=False, standby=SimpleNamespace(stop_commanded=True))
+    app.ctx.controller = None
+    app._held = False
+    GuiApp._poll(app)
+    assert "start" not in app.calls
+    assert app._held is True
+
+
+def test_without_a_remote_stop_calibration_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_module, "f12_pressed", lambda: False)
+    app = gui(stopped=True, running=False, standby=SimpleNamespace(stop_commanded=False))
+    app.ctx.controller = None
     GuiApp._poll(app)
     assert app.calls == ["start"]
