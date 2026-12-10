@@ -423,6 +423,7 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
         ctx=SimpleNamespace(controller=ctrl, bot_running=lambda: running[0]),
         log=SimpleNamespace(info=lambda _: None),
         _retry_at=1e18,
+        _standby=None,
         _held=False,
         _layout_lost=GuiApp._layout_lost,
         start_bot=lambda resume: starts.append(resume),
