@@ -341,10 +341,18 @@ class MinimapReader:
         if self._radar_unchanged(gray, z):
             return self._position
         counted = self._counted_position(gray, z)
-        near = (self._position.x, self._position.y) if counted is None else (counted.x, counted.y)
-        xy = self._map_matcher.match(crop, z, near) or self._map_matcher.match(crop, z, None)
+        near: tuple[int, int] | None = (
+            (self._position.x, self._position.y) if counted is None else (counted.x, counted.y)
+        )
+        if near == (0, 0):
+            # No position yet (a restart): "near 0,0" is the map's sea corner, and
+            # the loose near limit let sea match Aragonia's mostly-water radar
+            # (31797,31030 for 33488,32741, 2026-12-10). Only the strict full search.
+            near = None
+        xy = (near is not None and self._map_matcher.match(crop, z, near)) or None
+        xy = xy or self._map_matcher.match(crop, z, None)
         for step in _NEARBY_FLOOR_STEPS:
-            if xy is not None or counted is not None:
+            if xy is not None or counted is not None or near is None:
                 break
             if 0 <= z + step <= 15:
                 xy = self._map_matcher.match(crop, z + step, near)
