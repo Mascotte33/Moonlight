@@ -36,6 +36,8 @@ __all__ = ["DIAGONAL_STEP_COST", "WALK_STEPS", "CostMap", "next_step"]
 _TILE = 256
 _NAME = re.compile(r"^(\d+)_(\d+)_(\d+)$")
 _YELLOW = (0, 255, 255)
+#: Kinds in ``data/floor_changes.csv`` that move the player just by walking onto the tile.
+_WALK_FLOOR_KINDS = ("hole", "stairs", "step")
 DIAGONAL_STEP_COST = 3
 WALK_STEPS = (
     ((0, -1), 1), ((0, 1), 1), ((-1, 0), 1), ((1, 0), 1),
@@ -57,8 +59,10 @@ class CostMap:
         self._tiles: dict[tuple[int, int, int], np.ndarray | None] = {}
         self._colour_dir = directory.parent
         self._colours: dict[tuple[int, int, int], np.ndarray | None] = {}
-        #: Holes the map does not show, recorded by the owner (kind ``hole``).
-        self._holes = {spot for spot, kind in load_confirmed() if kind == "hole"}
+        #: Tiles that change the floor when walked on (holes, stairs, steps), recorded in
+        #: ``data/floor_changes.csv``: the map does not always show them yellow (the
+        #: Ab'Dendriel depot's step up at 32333,31781,8 took the bot upstairs, 2026-12-12).
+        self._holes = {spot for spot, kind in load_confirmed() if kind in _WALK_FLOOR_KINDS}
 
     @property
     def empty(self) -> bool:
@@ -80,7 +84,7 @@ class CostMap:
     # doc: docs/prs/avoid-holes.md#floor-change-tiles
     def floor_change(self, x: int, y: int, z: int) -> bool:
         """True on a hole, stairs, ladder or other floor change (yellow on the
-        colour map), or a hole listed in ``data/floor_changes.csv``."""
+        colour map), or a hole, stairs or step listed in ``data/floor_changes.csv``."""
         if (x, y, z) in self._holes:
             return True
         colour = self._colour(x, y, z)
