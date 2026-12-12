@@ -180,3 +180,23 @@ def test_recorded_hole_is_never_walked(tmp_path: Path, monkeypatch: pytest.Monke
     cost = CostMap(tmp_path / "cost")
     assert cost.floor_change(32697, 31950, 7)
     assert not cost.floor_change(32698, 31950, 7)
+
+
+def test_recorded_stairs_and_steps_are_never_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stairs and steps the map does not show yellow count as floor changes; a ladder
+    (used, not walked onto) does not (the Ab'Dendriel depot step, 2026-12-12)."""
+    from moonlight.cavebot import floor_changes
+    from moonlight.cavebot.pathing import CostMap
+
+    csv = tmp_path / "floor_changes.csv"
+    csv.write_text(
+        "x,y,z,kind,to_z\n32333,31781,8,step,7\n32332,31781,8,stairs,7\n10,10,7,ladder,6\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(floor_changes, "FLOOR_CHANGES_FILE", csv)
+    cost = CostMap(tmp_path / "cost")
+    assert cost.floor_change(32333, 31781, 8)
+    assert cost.floor_change(32332, 31781, 8)
+    assert not cost.floor_change(10, 10, 7)
