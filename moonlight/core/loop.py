@@ -106,6 +106,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from moonlight.cavebot.route import WALK_KEYS
+from moonlight.core import freeze
 from moonlight.core.hand import Claim, Hand, Send
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.safety import F12Monitor, RateLimitedInput
@@ -145,6 +146,9 @@ TIMING_LOG_SECONDS = 10.0
 
 #: With no input sent for this long the log says why, again every this long.
 IDLE_LOG_SECONDS = 30.0
+
+#: s a popup (a tutorial hint) stays open before an Esc closes it.
+POPUP_ESC_SECONDS = 2.0
 
 # Seconds a sent select click waits for the row's red outline before a
 # retry (clicking the attacked row again would stop the attack).
@@ -358,6 +362,9 @@ class GameLoop:
         self._warned_no_chase_toggle_key = False
         # Pause bookkeeping (reset by every healthy, exception-free tick).
         self._paused_since: float | None = None
+        self._covered_since: float | None = None
+        #: A popup-button click is in flight on the clicker.
+        self._popup_clicking = False
         self._pause_alerted = False
         # doc: docs/prs/pause-stop.md#stop-reads-only
         #: The GUI's Stop: read the screen, press nothing, no alarms.
@@ -519,6 +526,7 @@ class GameLoop:
         next_tick = self._clock()
         try:
             while not self._stop_event.is_set():
+                freeze.tick()
                 try:
                     self.tick()
                 except Exception:
@@ -536,6 +544,7 @@ class GameLoop:
                     # resync instead of firing a burst of catch-up ticks.
                     next_tick = self._clock()
         finally:
+            freeze.loop_ended()
             self._shutdown()
             self.ended.set()
 
@@ -588,6 +597,7 @@ class GameLoop:
         # Pause gate: !screen_ok (unfocused / bad frame) pauses, fail-closed.
         if not snap.screen_ok:
             self._pause("screen not ok (client unfocused or perception failed)")
+            self._close_covering_popup(snap)
             self._record_tick_time(t0)
             return
 
@@ -597,6 +607,7 @@ class GameLoop:
             self._enter_state(new_state, self._transition_reason(snap, new_state))
         self._dispatch(snap)
         self._paused_since = None
+        self._covered_since = None  # a later popup waits its own 2 s
         self._consecutive_errors = 0
         self._record_tick_time(t0)
 
@@ -650,6 +661,37 @@ class GameLoop:
             self._alert(
                 f"paused for more than {self.config.pause_timeout:.0f}s ({reason}), still waiting"
             )
+
+    def _close_covering_popup(self, snap: WorldState) -> None:
+        """Close a popup once it has been open ``POPUP_ESC_SECONDS`` (a tutorial hint).
+
+        Its button found (Ok / Journey on), the absolute clicker clicks it: the
+        Targuna "Welcome to the Main Continent" window ignores Esc. Else Esc.
+        Repeats every ``POPUP_ESC_SECONDS`` while it stays covered. Sent
+        straight to the wire: the pause gate blocks :meth:`_send`.
+        """
+        now = self._clock()
+        clicker = self.modules.clicker
+        if not snap.popup_open:
+            self._covered_since = None
+            return
+        if self._popup_clicking and clicker is not None:
+            if clicker.step() is not None or not clicker.busy:
+                self._popup_clicking = False
+            return
+        if self._covered_since is None:
+            self._covered_since = now
+        elif now - self._covered_since >= POPUP_ESC_SECONDS:
+            covered_for, self._covered_since = now - self._covered_since, now
+            if snap.popup_button is not None and clicker is not None and clicker.absolute:
+                logger.info("popup open: click its button at %s", snap.popup_button)
+                clicker.cancel()
+                clicker.request(snap.popup_button, side=ClickSide.LEFT)
+                self._popup_clicking = True
+                clicker.step()
+                return
+            logger.info("popup open %.0fs: Esc to close it", covered_for)
+            self.input.press_combo("esc")
 
     def _on_tick_error(self) -> None:
         """A tick raised: release + pause; stop after too many in a row."""

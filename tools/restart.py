@@ -27,6 +27,7 @@ import time
 from log import wait_for  # tools/log.py
 
 from moonlight.cavebot.cavebot import ROUTE_PROGRESS_FILE
+from moonlight.core.wiring import POSITION_HINT_FILE
 from moonlight.gui.loop_factory import load_real_config
 
 BOT = "^.venv/bin/python -m moonlight"
@@ -49,6 +50,9 @@ def set_start(index: int) -> None:
     route = load_real_config().cavebot.route
     if not 0 <= index < len(route.waypoints):
         sys.exit(f"--at {index}: {route.name!r} has {len(route.waypoints)} waypoints")
+    # A label (no tile) cannot be resumed at: the bot would take the nearest waypoint.
+    while index < len(route.waypoints) - 1 and not route.waypoints[index].z:
+        index += 1
     progress = json.loads(ROUTE_PROGRESS_FILE.read_text()) if ROUTE_PROGRESS_FILE.exists() else {}
     progress[route.name] = index
     ROUTE_PROGRESS_FILE.write_text(json.dumps(progress))
@@ -59,12 +63,15 @@ def set_start(index: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--at", type=int, help="the waypoint to go on from")
+    parser.add_argument("--near", help="x,y,z near the player: where the position search starts")
     parser.add_argument("--watch", type=float, default=10.0, help="seconds of log after the start")
     parser.add_argument("--timeout", type=float, default=90.0, help="seconds to wait for the start")
     args = parser.parse_args()
     stop_bot()
     if args.at is not None:
         set_start(args.at)
+    if args.near:
+        POSITION_HINT_FILE.write_text(args.near, encoding="utf-8")
     subprocess.run(["./start-moonlight-gui.sh", "--start", "--minimized"], check=True)
     if not wait_for(STARTED, args.timeout):
         sys.exit(f"the cavebot did not start within {args.timeout:.0f} s")

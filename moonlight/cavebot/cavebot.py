@@ -169,6 +169,7 @@ from moonlight.cavebot.route import (
     Route,
     Waypoint,
     has_tile,
+    npc_talk,
     walked_tiles,
 )
 from moonlight.cavebot.route_plan import FloorMap
@@ -182,7 +183,7 @@ from moonlight.cavebot.town import (
     item_picture,
     pick_locker,
 )
-from moonlight.cavebot.travel import captain_at
+from moonlight.cavebot.travel import TravelNpc, captain_at
 from moonlight.core.hand import TickInputs
 from moonlight.core.random_delay import random_delay, typing_gap
 from moonlight.core.state import Position, WorldState
@@ -255,6 +256,8 @@ FLOOR_BLIP_SECONDS = 15.0
 #: ... while the player is still this close to where the floor first changed
 #: (the misread lasted 3.2 s, 2026-12-02 13:50).
 FLOOR_BLIP_TILES = 3
+#: A step or boat whose next tile waypoint is farther than this sqm went far.
+_FAR_LANDING = 30
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -294,6 +297,7 @@ _REACH = {
     "node": 3, "stand": 0, "stairs": 0, "step": 0, "rope": 0, "finddepo": 0,
     # boat -1: never reached by walking; _boat_step decides when it is done.
     "boat": -1,
+    "npc": -1,
     **dict.fromkeys(NO_TILE, 0),
 }  # fmt: skip
 #: A waypoint farther than this on a new floor is not resynced to (path finder window).
@@ -356,6 +360,10 @@ _WRONG_FLOOR_WINDOW = 5.0
 #: A ``step`` that left the player on its own floor (one sqm off the hole) is
 #: walked back to and pressed again this many times before ``wrong_floor``.
 _STEP_RETRIES = 3
+#: Seconds a step that teleported may show the old floor before it counts as missed.
+_STEP_SETTLE = 3.0
+#: The sqm a ``step`` key moves the player to.
+_STEP_DELTA = {"w": (0, -1), "s": (0, 1), "a": (-1, 0), "d": (1, 0)}
 #: Pause after an NPC line not in _NPC_PAUSE (a boat destination).
 _NPC_PAUSE_OTHER = (0.7, 1.0)
 
@@ -423,7 +431,19 @@ def _check_route_can_run(
     route: Route, input_backend: InputBackend | None, clicker: ClickController
 ) -> None:
     """Raise ValueError when *route* needs an input backend or clicker the cavebot lacks."""
-    keyed = ("rope", "shovel", "say", "key", "drag", "step", "deposit", "bank", "trade", "boat")
+    keyed = (
+        "rope",
+        "shovel",
+        "say",
+        "key",
+        "drag",
+        "step",
+        "deposit",
+        "bank",
+        "trade",
+        "boat",
+        "npc",
+    )
     needs_keys = any(wp.action in keyed for wp in route.waypoints)
     if needs_keys and input_backend is None:
         raise ValueError("rope/shovel/say/key/drag/step waypoints need an input_backend")
@@ -1092,7 +1112,7 @@ class Cavebot:
                 self.release_walk_key()
                 return
             wp = stand
-        elif wp.action == "boat":
+        elif wp.action in ("boat", "npc"):
             boat_target = self._boat_step(wp, pos, now)
             if boat_target is None:
                 self.release_walk_key()
@@ -1513,6 +1533,8 @@ class Cavebot:
             if wp.action == "step":  # a step may lead down a hole or stairs
                 self._floor_changed_at, self._floor_change_wp = now, wp
             self._advance()
+            if wp.action == "step":
+                self._hint_far_landing(wp)
             following = [
                 w for w in self.route.waypoints[self.route.current :]
                 if has_tile(w) and w.action not in JUMP_ACTIONS
@@ -1547,6 +1569,10 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
+            if wp.action == "npc":
+                logger.info(
+                    "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
+                )
             self._advance()
             return
         step = self._talk[self._sends_done]
@@ -1667,7 +1693,7 @@ class Cavebot:
         if (
             old is None
             or target is None
-            or wp.action in ("step", "boat", *_DANGER_ACTIONS, *_FLOOR_DELTA)
+            or wp.action in ("step", "boat", "npc", *_DANGER_ACTIONS, *_FLOOR_DELTA)
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
@@ -1807,6 +1833,17 @@ class Cavebot:
         retry = self._clock() + random_delay(_BLOCKED_RETRY)
         self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
 
+    def _hint_far_landing(self, origin: Waypoint) -> None:
+        """After a teleport or boat from *origin*, re-anchor the position at the
+        next tile waypoint when it is far: the radar count would keep the old
+        spot and beat a weak map match (Aragonia tortoise, 2026-12-08)."""
+        nxt = next((w for w in self.route.waypoints[self.route.current :] if has_tile(w)), None)
+        if nxt is None or max(abs(nxt.x - origin.x), abs(nxt.y - origin.y)) <= _FAR_LANDING:
+            return  # a hole or stairs lands next to it: the floor-change guess covers that
+        logger.info("cavebot: far landing, position near %d,%d,%d", nxt.x, nxt.y, nxt.z)
+        with self._state.lock():
+            self._state.position_hint = Position(nxt.x, nxt.y, nxt.z)
+
     def _advance(self) -> None:
         self.on_waypoint_reached(self.route.current)
         wp = self.route.waypoints[self.route.current]
@@ -1894,6 +1931,11 @@ class Cavebot:
         """Where a ``boat`` waypoint walks (its own sqm, then next to the
         captain), or None while it looks, talks or sails."""
         trip = self._boat
+        if trip is None and wp.action == "npc":
+            talk = npc_talk(wp.label)
+            assert talk is not None  # the route loader checked the label
+            npc = TravelNpc("npc", "", talk[0], wp.x, wp.y, wp.z)
+            trip = self._boat = BoatTrip(npc, "", lines=talk[1])
         if trip is None:
             captain = captain_at(wp.x, wp.y, wp.z)
             if captain is None:
@@ -1925,7 +1967,12 @@ class Cavebot:
             self._last_move = now  # looking or sailing is not being stuck
         if step.landed:
             logger.info("cavebot: boat: landed in %s at %s", wp.label, self._where())
+            # A first landing can open a welcome window over the game view
+            # (Targuna, 2026-12-08): Esc closes it and does nothing otherwise.
+            if self._input is not None:
+                self._input.press_combo("esc")
             self._advance()
+            self._hint_far_landing(wp)
         elif step.failed:
             logger.warning("cavebot: boat: %s", step.failed)
             save_shot(self._screen())
@@ -1995,6 +2042,14 @@ class Cavebot:
         if wp is not None and wp.z != pos.z:
             record_confirmed((wp.x, wp.y, wp.z), wp.action, pos.z)
 
+    @staticmethod
+    def _step_landed_off(step: Waypoint, pos: Position) -> bool:
+        """The step's key left the player next to its target sqm (or still on
+        its own tile) instead of on it: the floor change missed."""
+        dx, dy = _STEP_DELTA.get(step.label, (0, 0))
+        tx, ty = step.x + dx, step.y + dy
+        return (pos.x, pos.y) != (tx, ty) and max(abs(pos.x - tx), abs(pos.y - ty)) <= 1
+
     # doc: docs/prs/floor-rules.md#wrong-floor
     def _wrong_floor(self, pos: Position, wp: Waypoint, now: float) -> bool:
         """Stop with alarm ``"wrong_floor"`` when the route's own floor change
@@ -2016,6 +2071,11 @@ class Cavebot:
             and pos.z == step.z
             and self._step_retries < _STEP_RETRIES
         ):
+            if not self._step_landed_off(step, pos) and now - (changed or now) < _STEP_SETTLE:
+                # On the step's own tile, or far off: a portal whose new floor
+                # the screen does not show yet (Crimson Court 32413,32690,
+                # 2026-12-08). Wait instead of walking back on a stale floor.
+                return True
             # The floor did not change: the key moved the player one sqm off the
             # hole (Tainted Caves 32718,31847 'w' -> 32719,31846, 2026-11-26).
             index = next(i for i, w in enumerate(self.route.waypoints) if w is step)

@@ -575,6 +575,33 @@ def test_step_presses_its_key_once_on_its_tile_then_moves_on() -> None:
     assert sim.fake.sent_lines.count("K s") == 1
 
 
+def test_a_step_that_teleports_far_re_anchors_the_position_at_the_next_waypoint() -> None:
+    """2026-12-08: after the Aragonia tortoise the radar count kept the old
+    spot and the bot walked diagonals; the far next waypoint re-anchors it."""
+    wps = [Waypoint(100, 101, 7, "step", "w"), walk(1600, 900, 7)]
+    sim = Sim(wps, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    sim.step()  # walks onto the step tile
+    sim.pos = Position(100, 101, 7)
+    for _ in range(10):
+        sim.step()
+    assert sim.fake.sent_lines.count("K w") == 1
+    sim.pos = Position(130, 140, 7)  # the radar count's wrong guess after the teleport
+    sim.step(0.6)
+    assert sim.route.current == 1
+    assert sim.state.position_hint == Position(1600, 900, 7)
+
+
+def test_a_step_down_a_hole_keeps_the_position() -> None:
+    wps = [Waypoint(100, 101, 7, "step", "s"), walk(110, 100, 8)]
+    sim = Sim(wps, Position(100, 101, 7), walk_keys=True)
+    sim.bot.start()
+    sim.step()
+    sim.pos = Position(100, 102, 8)  # fell through the hole
+    sim.step(0.6)
+    assert sim.route.current == 1 and sim.state.position_hint is None
+
+
 def test_step_label_is_a_walk_key() -> None:
     raw = {"name": "r", "waypoints": [{"x": 1, "y": 1, "z": 7, "action": "step", "label": "w"}]}
     assert RouteFileLoader.parse(raw).waypoints[0].label == "w"
@@ -2284,6 +2311,28 @@ def test_step_that_left_the_floor_unchanged_is_tried_again_then_stops() -> None:
         if attempt < 3:
             assert sim.bot.alarm is None and sim.route.current == 0
     assert sim.bot.alarm == "wrong_floor"
+
+
+def test_step_into_a_portal_waits_for_the_new_floor() -> None:
+    """Crimson Court 2026-12-08: the portal's first frames still showed floor 12,
+    on the portal sqm and then at the far landing; the bot walked back."""
+    wps = [Waypoint(100, 101, 12, "step", "d"), Waypoint(500, 500, 5, "stand")]
+    sim = Sim(wps, Position(100, 101, 12), walk_keys=True)
+    sim.bot.start()
+    for _ in range(10):
+        sim.step()  # stands still, presses the key
+    assert sim.fake.sent_lines.count("K d") == 1
+    sim.pos = Position(101, 101, 12)  # on the portal, the old floor still shown
+    for _ in range(5):
+        sim.step()
+    sim.pos = Position(500, 500, 12)  # far landing, floor not read yet
+    for _ in range(5):
+        sim.step()
+    assert sim.fake.sent_lines.count("K d") == 1 and sim.route.current == 1
+    sim.pos = Position(500, 500, 5)
+    for _ in range(5):
+        sim.step()
+    assert sim.bot.alarm is None and sim.fake.sent_lines.count("K d") == 1
 
 
 def test_near_floor_change_holds_drops_before_a_rope_spot() -> None:

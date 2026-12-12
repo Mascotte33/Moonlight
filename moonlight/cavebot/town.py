@@ -57,16 +57,26 @@ def _match_scores(grey: np.ndarray, picture: np.ndarray) -> np.ndarray:
 def find_lockers(
     frame: np.ndarray, grid: tuple[int, int, int, int], *, anchors: Path = ANCHORS_DIR
 ) -> set[tuple[int, int]]:
-    """Game grid slots ``(col, row)`` of the depot lockers in view."""
+    """Game grid slots ``(col, row)`` of the depot lockers in view.
+
+    Each town's lockers look their own (grey stone, Targuna's brown wood facing
+    east or west): every ``depot_locker*.png`` is looked for."""
     gx, gy, gw, _ = grid
     tile = gw / 15
     s = tile / _LOCKER_TILE
-    scores = _match_scores(_grey(frame), _picture(anchors / "depot_locker.png", round(s, 3)))
-    ys, xs = np.nonzero(scores >= MATCH_MIN)
-    return {
-        (round((x + _LOCKER_OFFSET * s - gx) / tile), round((y + _LOCKER_OFFSET * s - gy) / tile))
-        for x, y in zip(xs.tolist(), ys.tolist(), strict=True)
-    }
+    grey = _grey(frame)
+    found: set[tuple[int, int]] = set()
+    for path in sorted(anchors.glob("depot_locker*.png")):
+        scores = _match_scores(grey, _picture(path, round(s, 3)))
+        ys, xs = np.nonzero(scores >= MATCH_MIN)
+        found |= {
+            (
+                round((x + _LOCKER_OFFSET * s - gx) / tile),
+                round((y + _LOCKER_OFFSET * s - gy) / tile),
+            )
+            for x, y in zip(xs.tolist(), ys.tolist(), strict=True)
+        }
+    return found
 
 
 # doc: docs/prs/depot.md#chat-toggle

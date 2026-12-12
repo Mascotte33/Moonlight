@@ -12,7 +12,7 @@ import pytest
 from moonlight.core.safety import RateLimitedInput, RateLimiter
 from moonlight.core.state import WorldState
 from moonlight.hardware.input import FakeInput
-from moonlight.scripts.scripts import ScriptRunner, ScriptsConfig, parse_timers, script_error
+from moonlight.scripts.scripts import Bot, ScriptRunner, ScriptsConfig, parse_timers, script_error
 from tests.script_modules import attach
 
 
@@ -414,3 +414,96 @@ def test_the_runner_sees_the_modules_the_loop_rebuilt(tmp_path: Path) -> None:
     assert r.cavebot is current.cavebot
     current = DecisionModules(cavebot=SimpleNamespace(name="new"))  # type: ignore[arg-type]
     assert r.cavebot is current.cavebot  # no re-attach after a reconfigure
+
+
+def test_tortoise_eggs_uses_an_egg_on_screen_without_targeting_and_counts_it_once_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cv2
+
+    from moonlight.targeting.targeting import TargetingConfig, TargetingDecision
+
+    folder = Path(__file__).parents[1] / "scripts"
+    picture = cv2.imread(str(folder / "tortoise_egg.png"))
+    assert picture is not None
+    egg = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
+    sand = np.full((200, 300, 3), (220, 200, 150), dtype=np.uint8)
+    shown = sand.copy()
+    shown[100 : 100 + egg.shape[0], 50 : 50 + egg.shape[1]] = egg
+    (tmp_path / "tortoise_egg.png").write_bytes((folder / "tortoise_egg.png").read_bytes())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    clock = Clock()
+    r, inp = runner(tmp_path, clock, eggs=(folder / "tortoise_eggs.py").read_text()), FakeInput()
+    attach(r, clicker=AbsoluteClicker(), targeting=TargetingDecision(TargetingConfig()))
+    frames = [shown]
+    r.grab = lambda: frames[0]
+    assert r.start("eggs")
+    ticks(r, inp, 5)
+    x, y = 50 + egg.shape[1] // 2, 100 + egg.shape[0] // 2
+    assert inp.sent_lines == [f"A {x} {y}", "C R"]
+    assert r.targeting_turned_off
+    frames[0] = sand  # picked up
+    for now in (1.0, 2.0):  # the 0.5 s poll, then targeting back on
+        clock.now = now
+        ticks(r, inp, 3)
+    assert r.running is None and not r.failed
+    assert not r.targeting_turned_off
+    assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "1"
+
+
+@pytest.mark.parametrize(("kind", "key"), [("dig", "K f10"), ("rope", "K f9")])
+@pytest.mark.parametrize(
+    ("direction", "pixel"),
+    [("up", "A 75 45"), ("down", "A 75 65"), ("left", "A 65 55"), ("right", "A 85 55")],
+)
+def test_the_dig_and_rope_scripts_use_their_hotkey_on_the_tile_next_to_the_player(
+    tmp_path: Path, kind: str, key: str, direction: str, pixel: str
+) -> None:
+    clock = Clock()
+    source = (Path(__file__).parents[1] / "scripts" / f"{kind}_{direction}.py").read_text()
+    r, inp = runner(tmp_path, clock, s=source), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    assert r.start("s")
+    ticks(r, inp, 3)
+    assert inp.sent_lines == [key]
+    clock.now = 0.4
+    ticks(r, inp, 4)
+    assert inp.sent_lines == [key, pixel, "C L"]
+    clock.now = 1.5
+    ticks(r, inp, 2)
+    assert r.running is None and not r.failed
+
+
+def test_turnips_left_uses_the_turnips_on_the_tile_left_of_the_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    source = (Path(__file__).parents[1] / "scripts" / "turnips_left.py").read_text()
+    r, inp = runner(tmp_path, clock, s=source), FakeInput()
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    monkeypatch.setattr(Bot, "find", lambda self, image: (200, 30))
+    assert r.start("s")
+    ticks(r, inp, 3)
+    assert inp.sent_lines == ["A 200 30", "C R"]
+    for now in (0.4, 1.0):  # the 0.3 s crosshair wait
+        clock.now = now
+        ticks(r, inp, 3)
+    assert inp.sent_lines[2:] == ["A 65 55", "C L"]
+
+
+def test_eggs_reset_starts_a_new_character_at_zero_eggs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last character's 10 eggs must not let the next one skip the hunt."""
+    folder = Path(__file__).parents[1] / "scripts"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "tortoise_eggs.txt").write_text("10")
+    r, inp = runner(tmp_path, Clock(), reset=(folder / "eggs_reset.py").read_text()), FakeInput()
+    assert r.start("reset")
+    ticks(r, inp, 3)
+    assert r.running is None and not r.failed
+    assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "0"

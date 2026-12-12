@@ -206,6 +206,66 @@ class TestGameLoopSafety:
         gl.tick()
         assert len(alerts) == 2  # a new long pause alerts again
 
+    def test_a_covered_hp_bar_presses_esc_every_two_seconds(self) -> None:
+        ws = make_state(screen_ok=False)
+        with ws.lock():
+            ws.popup_open = True  # a tutorial hint popup over the HP bar
+        inp = FakeInput()
+        gl, clock = make_loop(ws, inp)
+        gl.tick()
+        clock.advance(1.0)
+        gl.tick()
+        assert inp.sent_lines == ["X"]  # not yet: a redraw can cover it briefly
+        clock.advance(1.0)
+        gl.tick()
+        assert inp.sent_lines == ["X", "K esc"]
+        clock.advance(1.0)
+        gl.tick()
+        assert inp.sent_lines == ["X", "K esc"]
+        clock.advance(1.0)
+        gl.tick()
+        assert inp.sent_lines == ["X", "K esc", "K esc"]  # still covered: Esc again
+
+    def test_a_popup_button_is_clicked_not_escaped(self) -> None:
+        """Targuna's "Welcome to the Main Continent" window ignores Esc: click Journey on."""
+        ws = make_state(screen_ok=False)
+        with ws.lock():
+            ws.popup_open, ws.popup_button = True, (477, 652)
+        inp = FakeInput()
+        gl, clock = make_targeting_loop(ws, inp)
+        gl.tick()
+        clock.advance(2.0)
+        gl.tick()
+        gl.tick()
+        assert inp.sent_lines == ["X", "A 477 652", "C L"]
+        assert "K esc" not in inp.sent_lines
+
+    def test_a_new_popup_waits_its_own_two_seconds(self) -> None:
+        ws = make_state(screen_ok=False)
+        with ws.lock():
+            ws.popup_open = True
+        inp = FakeInput()
+        gl, clock = make_loop(ws, inp)
+        gl.tick()
+        clock.advance(1.5)
+        with ws.lock():
+            ws.screen_ok, ws.popup_open = True, False
+        gl.tick()
+        clock.advance(1.0)
+        with ws.lock():
+            ws.screen_ok, ws.popup_open = False, True
+        gl.tick()
+        assert "K esc" not in inp.sent_lines  # Esc also drops the attack target
+
+    def test_a_paused_unfocused_client_gets_no_esc(self) -> None:
+        ws = make_state(screen_ok=False)
+        inp = FakeInput()
+        gl, clock = make_loop(ws, inp)
+        for _ in range(4):
+            gl.tick()
+            clock.advance(2.0)
+        assert inp.sent_lines == ["X"]
+
     # doc: docs/prs/pause-stop.md#stop-reads-only
     def test_stopped_reads_but_presses_nothing(self) -> None:
         ws = make_state(hp=10.0, screen_ok=False)
@@ -565,6 +625,7 @@ class FakeClicker:
         #: the minimap and the battle list).
         self.park_point: tuple[int, int] | None = None
         self.parking = False
+        self.absolute = True
 
     @property
     def busy(self) -> bool:

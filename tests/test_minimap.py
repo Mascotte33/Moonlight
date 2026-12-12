@@ -539,6 +539,22 @@ class TestMapMatcher:
         near = (1, 2)
         assert tried == [(7, near), (7, None), (8, near), (6, near), (9, near), (5, near)]
 
+    def test_no_position_yet_searches_the_whole_map_not_near_0_0(self) -> None:
+        """Near 0,0 is the map's sea corner: sea matched Aragonia's radar (2026-12-10)."""
+        tried: list[tuple[int, int] | None] = []
+
+        class _Matcher:
+            def match(
+                self, radar_rgb: np.ndarray, z: int, near: tuple[int, int] | None = None
+            ) -> tuple[int, int] | None:
+                tried.append(near)
+                return (31797, 31030) if near is not None else (33488, 32741)
+
+        reader = make_reader(map_matcher=_Matcher())
+        frame, region = make_frame(6)
+        assert reader.read_position(frame, region) == Position(33488, 32741, 0)
+        assert tried == [None]
+
 
 class TestFloorIntegration:
     """z comes from an injected FloorSource (the last floor when unreadable)."""
