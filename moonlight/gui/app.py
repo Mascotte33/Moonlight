@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import gc
 import json
 import logging
 import logging.handlers
@@ -775,6 +776,26 @@ def _percent(text: str) -> float:
     return value
 
 
+GC_EVERY_MS = 1000  # the GUI thread's garbage collection turn
+
+
+def collect_on_gui_thread(root: Any) -> None:
+    """Run Python's garbage collection on the GUI thread only.
+
+    A collection on the bot thread freed a Tk font there; ``Font.__del__``
+    waits for the GUI thread, which waited for the state lock the bot thread
+    held: the bot froze for 20 min (owner 2026-12-13). Automatic collection
+    is off; the GUI collects every ``GC_EVERY_MS`` instead.
+    """
+    gc.disable()
+
+    def collect() -> None:
+        gc.collect()
+        root.after(GC_EVERY_MS, collect)
+
+    root.after(GC_EVERY_MS, collect)
+
+
 def close_on_sigterm(app: Any) -> None:
     """SIGTERM (systemd stop) closes the window: the bot stops and releases every input."""
 
@@ -834,6 +855,7 @@ def main(argv: list[str] | None = None) -> int:
         "moonlight.crash"
     ).error("GUI error", exc_info=(kind, error, trace))
     close_on_sigterm(app)
+    collect_on_gui_thread(app.root)
     if args.minimized:
         app.root.after(300, app.root.iconify)  # once the window is drawn
     app.root.mainloop()
