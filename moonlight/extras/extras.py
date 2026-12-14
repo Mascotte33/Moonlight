@@ -94,6 +94,9 @@ SCAN_GAP = 1.0  # s between picture scans
 SPOT_PAD_X, SPOT_PAD_Y = 100, 10
 RING_OFF_TRIES = 3  # ring hotkey presses until the empty ring slot shows
 PRESS_GAP = 2.0  # s between two presses of one key: the icon takes a moment to change
+#: No haste this long after the pz icon was last seen: the icon row can read empty
+#: for a moment, and the bot hasted in the depot (owner 2026-12-14).
+PZ_HOLD_SECONDS = 3.0
 #: Food presses with the hungry icon still shown before food pauses (out of food).
 FOOD_TRIES = 3
 PLAYER_GONE = 60.0  # s out of the player list before a player's timer resets
@@ -213,6 +216,7 @@ class Extras:
         self.config = config.validate()
         self._grab = grab
         self._clock = clock
+        self._pz_seen_at = float("-inf")
         if pictures is None:
             pictures = load_icons() if grab else {}
         self._pictures = pictures
@@ -370,6 +374,9 @@ class Extras:
                 return key
         if "hungry" not in icons:
             self._food_presses = 0
+        if "pz" in icons:
+            self._pz_seen_at = self._clock()
+        in_pz = self._clock() - self._pz_seen_at < PZ_HOLD_SECONDS
         wanted = (
             (c.food, c.food_hotkey, "hungry" in icons),
             (c.ring, c.ring_hotkey, "ring_empty" in icons),
@@ -379,7 +386,8 @@ class Extras:
                 c.haste_hotkey,
                 walking
                 and "haste" in seen
-                and not icons & {"haste", "pz"}
+                and "haste" not in icons
+                and not in_pz
                 and mana >= c.haste_min_mana,
             ),
             (c.buff, c.buff_hotkey, "buff" in seen and "buff" not in icons),
