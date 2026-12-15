@@ -335,7 +335,8 @@ class MinimapReader:
         self._position = position if position is not None else self._initial_position
         self._prev_gray = None
         self._prev_z = self._position.z
-        self._lost = False
+        # (0,0,0) with a map: unknown, the whole map is searched until a match.
+        self._lost = self._map_matcher is not None and self._position == Position(0, 0, 0)
         self._unreadable_since = None
         self._source = "count" if self._map_matcher is None else "map"
         self._position_is_a_floor_change_guess = False

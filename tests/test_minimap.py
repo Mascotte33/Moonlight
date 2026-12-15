@@ -544,6 +544,28 @@ class TestMapMatcher:
         assert reader.read_position(moved, region) == Position(102, 100, 0)
         assert len(calls) == 2
 
+    def test_reset_to_0_0_0_searches_the_whole_map(self) -> None:
+        nears: list[tuple[int, int] | None] = []
+        answer: list[tuple[int, int] | None] = [(100, 100)]
+
+        class _Matcher:
+            def match(
+                self, radar_rgb: np.ndarray, z: int, near: tuple[int, int] | None = None
+            ) -> tuple[int, int] | None:
+                nears.append(near)
+                return answer[0]
+
+        reader = make_reader(map_matcher=_Matcher())
+        frame, region = make_frame(1)
+        assert reader.read_position(frame, region) == Position(100, 100, 0)
+        reader.reset(Position(0, 0, 0))
+        answer[0] = None
+        nears.clear()
+        assert reader.read_position(frame, region) is None and reader.lost
+        assert nears == [None]  # only the whole map, not near the old spot
+        answer[0] = (500, 600)
+        assert reader.read_position(frame, region) == Position(500, 600, 0)
+
     # doc: docs/prs/client-hotkeys.md#nearby-floors
     def test_no_match_on_the_read_floor_tries_nearby_floors(self) -> None:
         tried: list[tuple[int, tuple[int, int] | None]] = []

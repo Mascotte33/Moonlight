@@ -245,6 +245,10 @@ _STAND_DROP_TILES = 1
 UNREACHABLE_LOOP_TIMES = 3
 #: ... within this many seconds halts the route with an alarm: the skip only loops.
 UNREACHABLE_LOOP_SECONDS = 300.0
+#: The first unreachable loop in this many seconds searches the whole map for
+#: the position and goes on from the nearest waypoint instead of halting: a
+#: look-alike map match 1230 tiles off stopped Forest Fury (2026-12-15).
+RELOCATE_SECONDS = 600.0
 #: A resync to the same waypoint this many times ...
 RESYNC_LOOP_TIMES = 3
 #: ... within this many seconds halts the route: its floor change does not work
@@ -661,6 +665,8 @@ class Cavebot:
         self._step_blocked_since: float | None = None
         #: ``start(nearest=True)`` read no position: pick the waypoint on the first tick that does.
         self._resume_pending = False
+        #: When an unreachable loop last searched the whole map for the position.
+        self._relocated_at = float("-inf")
         #: ``boat``: the trip under way; how names are read (tests swap it).
         self._boat: BoatTrip | None = None
 
@@ -1831,8 +1837,25 @@ class Cavebot:
             UNREACHABLE_LOOP_SECONDS,
         )
         self._unreachable_skips.pop(index, None)
+        if now - self._relocated_at >= RELOCATE_SECONDS:
+            self._relocate(now)
+            return True
         self._halt("unreachable_loop")
         return True
+
+    def _relocate(self, now: float) -> None:
+        """Forget the position, search the whole map for it, then go on from
+        the nearest waypoint (:meth:`_resume_waypoint`)."""
+        logger.warning("cavebot: position may be wrong: searching the whole map, then going on")
+        self._relocated_at = now
+        self._unreachable_skips.clear()
+        self.release_walk_key()
+        self._clicker.cancel()
+        with self._state.lock():
+            self._state.position = Position(0, 0, 0)
+            self._state.position_hint = Position(0, 0, 0)
+        self._resume_pending = True
+        self._target = self._retried_target = None
 
     def _redo_script(self, pos: Position) -> bool:
         """Run the script just passed again when the way past it is blocked.

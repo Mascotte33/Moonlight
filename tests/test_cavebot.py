@@ -2633,7 +2633,7 @@ def test_walking_waypoint_keeps_drops_walking_to_a_stand_until_a_tile_off() -> N
     assert not sim.bot.walking_waypoint  # a step needs the exact tile
 
 
-def test_the_same_waypoint_unreachable_3_times_in_5_min_halts_the_route() -> None:
+def test_the_same_waypoint_unreachable_3_times_in_5_min_relocates_then_halts() -> None:
     """2026-11-28: a closed door kept YalaharElves looping 209 -> 217 -> 218 for 10 min."""
     sim = Sim([walk(100, 101), walk(100, 105)], Position(100, 100, 7))
     sim.bot.start()
@@ -2644,7 +2644,25 @@ def test_the_same_waypoint_unreachable_3_times_in_5_min_halts_the_route() -> Non
     assert not sim.bot._unreachable_again(1)
     sim.now += 10
     assert sim.bot._unreachable_again(1)
+    # 2026-12-15: the first loop is a wrong position: search the whole map, go on
+    assert sim.bot.alarm is None and sim.bot.is_active()
+    assert sim.state.position_hint == Position(0, 0, 0)
+    for _ in range(2):
+        sim.now += 10
+        assert not sim.bot._unreachable_again(1)
+    sim.now += 10
+    assert sim.bot._unreachable_again(1)  # again within 10 min: halt
     assert sim.bot.alarm == "unreachable_loop" and not sim.bot.is_active()
+
+
+def test_after_a_relocate_the_route_goes_on_from_the_nearest_waypoint() -> None:
+    sim = Sim([walk(100, 101), walk(200, 200), walk(300, 305)], Position(100, 100, 7))
+    sim.bot.start()
+    sim.bot.route.current = 1
+    sim.bot._relocate(sim.now)
+    sim.pos = Position(300, 300, 7)  # the whole-map search found the player here
+    sim.step()
+    assert sim.bot.route.current == 2
 
 
 def test_deposit_drops_the_throwaway_items_first(monkeypatch: pytest.MonkeyPatch) -> None:
