@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import gc
 import logging
 import logging.handlers
 import math
@@ -35,7 +36,7 @@ from moonlight.cavebot.map_tab import MapTab
 from moonlight.cavebot.tab import CavebotTab
 from moonlight.control.attach import attach
 from moonlight.control.server import ControlServer
-from moonlight.core.loop import GameLoop
+from moonlight.core.loop import BotState, GameLoop
 from moonlight.core.state import WorldState
 from moonlight.core.wiring import sync_client_map
 from moonlight.gui import theme
@@ -74,6 +75,8 @@ POLL_MS = 100
 RETRY_S = 5.0  # seconds between tries to start a bot that is down
 ARDUINO_RETRY_S = 30.0  # seconds between tries while no Arduino answers
 RECALIBRATE_AFTER_S = 15.0  # s a changed layout pauses the bot before it calibrates again
+#: s between timed recalibrations, done at a calm moment (owner 2026-12-09)
+RECALIBRATE_EVERY_S = 300.0
 WATCH_S = 0.2  # seconds between position reads while the bot is stopped
 _VK_F12 = 0x7B
 logger = logging.getLogger("moonlight.gui.app")
@@ -284,6 +287,9 @@ class GuiApp:
         #: A profile the bot thread asked for (cavebot_rotate); the poll applies it.
         self._profile_request: str | None = None
         self._start_error = ""
+        #: When the running bot last calibrated; the next start searches anew when due.
+        self._calibrated_at = time.monotonic()
+        self._recalibrate = False
         f12_pressed()  # drop a press from before the app opened
         self._closing = threading.Event()
         threading.Thread(target=self._watch_position, name="position", daemon=True).start()
@@ -497,8 +503,16 @@ class GuiApp:
                 state=self.state,
                 raise_client=raise_client,
                 login=not self._held and (raise_client or not self.control),
+                recalibrate=self._recalibrate,
             )
         except Exception as exc:  # noqa: BLE001 - report, don't crash the app
+            if self._recalibrate:
+                # The timed one is optional: the saved calibration still works
+                # (owner 2026-12-15: an unread cap stopped the bot all night).
+                logger.warning("timed recalibration failed (%r): starting on the saved one", exc)
+                self._recalibrate = False
+                self.start_bot(resume=resume, raise_client=raise_client)
+                return
             if isinstance(exc, NoArduinoFoundError):
                 self._retry_at = time.monotonic() + ARDUINO_RETRY_S
             if repr(exc) != self._start_error:  # the retry repeats it every few seconds
@@ -508,11 +522,18 @@ class GuiApp:
             self._start_error = repr(exc)
             return
         self._start_error = ""
+        self._calibrated_at, self._recalibrate = time.monotonic(), False
         if loop.modules.cavebot is not None:
             # doc: docs/prs/profiles.md#resume-place
             # Every start goes on where the bot was; a fresh one began at
             # waypoint 0 and skipped the lap's refill check.
             loop.modules.cavebot.start(nearest=True)
+            # A pressed Refill now outlives a restart (timed recalibration, 2026-12-09).
+            old_cavebot = (
+                None if self.ctx.controller is None else self.ctx.controller.loop.modules.cavebot
+            )
+            if old_cavebot is not None and old_cavebot.refill_now:
+                loop.modules.cavebot.refill_now = True
         # doc: docs/prs/profiles.md#level-pick
         scripts = loop.modules.scripts
         if scripts is not None:
@@ -638,9 +659,41 @@ class GuiApp:
             self.log.info("layout changed, calibrating again")
             ctrl.stop("layout changed")
             self._retry_at = 0.0
+        elif ctrl is not None and self.ctx.bot_running() and self._recalibration_due(ctrl.loop):
+            # doc: docs/prs/auto-calibration.md#timed-recalibration
+            self.log.info("timed recalibration, calibrating again")
+            ctrl.stop("timed recalibration")
+            self._recalibrate, self._retry_at = True, 0.0
         if self.ctx.bot_running() or time.monotonic() < self._retry_at:
             return
         self.start_bot(resume=ctrl is not None)
+
+    def _recalibration_due(self, loop: Any) -> bool:
+        """Five minutes since the last calibration, at a calm moment: hunting or
+        walking, no monster on screen, no script, on a plain walk waypoint
+        (never in a depot, an NPC talk or a fight) and Tibia in front (owner
+        2026-12-14: the restart raised Tibia and closed the GUI's route list)."""
+        if time.monotonic() - self._calibrated_at < RECALIBRATE_EVERY_S:
+            return False
+        if loop.paused or loop.stopped:
+            return False
+        if loop.current_state not in (BotState.MOVE, BotState.IDLE):
+            return False
+        snap = self.ctx.state.snapshot()
+        if snap.monsters:
+            return False
+        if not snap.client_focused:
+            return False  # the owner is in another window: the restart would raise Tibia over it
+        scripts, cavebot = loop.modules.scripts, loop.modules.cavebot
+        if scripts is not None and scripts.running is not None:
+            return False
+        if cavebot is None:
+            return True
+        wps = cavebot.route.waypoints
+        return bool(
+            0 <= cavebot.route.current < len(wps)
+            and wps[cavebot.route.current].action in ("walk", "node")
+        )
 
     @staticmethod
     def _layout_lost(loop: Any) -> bool:
@@ -746,6 +799,26 @@ def _percent(text: str) -> float:
     return value
 
 
+GC_EVERY_MS = 1000  # the GUI thread's garbage collection turn
+
+
+def collect_on_gui_thread(root: Any) -> None:
+    """Run Python's garbage collection on the GUI thread only.
+
+    A collection on the bot thread freed a Tk font there; ``Font.__del__``
+    waits for the GUI thread, which waited for the state lock the bot thread
+    held: the bot froze for 20 min (owner 2026-12-13). Automatic collection
+    is off; the GUI collects every ``GC_EVERY_MS`` instead.
+    """
+    gc.disable()
+
+    def collect() -> None:
+        gc.collect()
+        root.after(GC_EVERY_MS, collect)
+
+    root.after(GC_EVERY_MS, collect)
+
+
 def close_on_sigterm(app: Any) -> None:
     """SIGTERM (systemd stop) closes the window: the bot stops and releases every input."""
 
@@ -805,6 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         "moonlight.crash"
     ).error("GUI error", exc_info=(kind, error, trace))
     close_on_sigterm(app)
+    collect_on_gui_thread(app.root)
     if args.minimized:
         app.root.after(300, app.root.iconify)  # once the window is drawn
     app.root.mainloop()

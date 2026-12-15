@@ -44,7 +44,7 @@ from moonlight.cavebot.route import (
     has_tile,
 )
 from moonlight.cavebot.town import item_names, item_picture
-from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError
+from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError, file_stamp
 from moonlight.core.state import Position, WorldState
 from moonlight.gui import loop_factory, theme
 from moonlight.gui.item_list import ItemList
@@ -62,7 +62,7 @@ from moonlight.gui.tab_base import (
 )
 from moonlight.refill.refill import LAST_READ
 from moonlight.scripts.library import script_names
-from moonlight.scripts.scripts import DEFAULT_SCRIPTS_DIR
+from moonlight.scripts.scripts import BUILT_IN_SCRIPTS, DEFAULT_SCRIPTS_DIR
 
 __all__ = [
     "CAVEBOT_PAGE_OPTIONS",
@@ -805,7 +805,9 @@ class CavebotTab(Tab):
         self.wp_list.configure(state="disabled")
 
     def _runs_badly(self, script: str) -> bool:
-        """Script *script* is broken, failed or has no file."""
+        """Script *script* is broken, failed or has no file (a built-in one needs none)."""
+        if script in BUILT_IN_SCRIPTS:
+            return False
         return (
             script in self.ctx.broken_scripts or not (DEFAULT_SCRIPTS_DIR / f"{script}.py").exists()
         )
@@ -898,7 +900,12 @@ class CavebotTab(Tab):
         from moonlight.perception.capture import ScreenCapture
         from moonlight.perception.cursor import screen_cursor
 
-        title = load_real_config().window_title
+        # The title from the config only when the file changed: loading it 10
+        # times a second took ~4 % of the window's time (2026-12-12).
+        stamp = file_stamp(picked_config())
+        if stamp != getattr(self, "_title_stamp", None):
+            self._title_stamp, self._title = stamp, load_real_config().window_title
+        title = self._title
         if self._capture is None or self._capture_title != title:
             self._capture, self._capture_title = ScreenCapture(window_title=title), title
         return cursor_line(screen_cursor(), self._capture.get_window_rect())

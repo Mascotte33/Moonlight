@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -94,6 +95,9 @@ SCAN_GAP = 1.0  # s between picture scans
 SPOT_PAD_X, SPOT_PAD_Y = 100, 10
 RING_OFF_TRIES = 3  # ring hotkey presses until the empty ring slot shows
 PRESS_GAP = 2.0  # s between two presses of one key: the icon takes a moment to change
+#: No haste this long after the pz icon was last seen: the icon row can read empty
+#: for a moment, and the bot hasted in the depot (owner 2026-12-14).
+PZ_HOLD_SECONDS = 3.0
 #: Food presses with the hungry icon still shown before food pauses (out of food).
 FOOD_TRIES = 3
 PLAYER_GONE = 60.0  # s out of the player list before a player's timer resets
@@ -209,10 +213,15 @@ class Extras:
         grab: Callable[[], np.ndarray] | None = None,
         clock: Callable[[], float] = time.monotonic,
         pictures: dict[str, np.ndarray] | None = None,
+        background: bool = False,
     ) -> None:
+        """*background*: the picture scan runs on a worker thread: a search of the
+        whole window for an icon not shown (hungry, haste) took 20-50 ms a picture,
+        all in one tick, once a second."""
         self.config = config.validate()
         self._grab = grab
         self._clock = clock
+        self._pz_seen_at = float("-inf")
         if pictures is None:
             pictures = load_icons() if grab else {}
         self._pictures = pictures
@@ -237,6 +246,8 @@ class Extras:
         #: Picture name -> where it was first found; later scans look only there.
         self._spots: dict[str, tuple[int, int]] = {}
         self._search_turn = 0
+        self._pool = ThreadPoolExecutor(1, "extras-scan") if background else None
+        self._scan_job: Future[frozenset[str]] | None = None
         #: Key -> when it may be pressed again (``PRESS_GAP`` with a random spread).
         self._next_press_at: dict[str, float] = {}
         #: Food presses since the hungry icon last went away.
@@ -266,20 +277,41 @@ class Extras:
         """Scan the pictures (once a second) and time the players."""
         now = self._clock()
         scan = self._pictures or self.config.pm_alarm
-        if self._grab and scan and now - self._scanned >= SCAN_GAP:
+        job = self._scan_job
+        if job is not None and job.done():
+            self._scan_job = None
+            self._take_scan(job.result)
+        if self._grab and scan and now - self._scanned >= SCAN_GAP and self._scan_job is None:
             self._scanned = now
-            try:
-                icons = self._scan(self._grab())
-                if icons != self.icons:
-                    logger.info("extras: now showing %s", ", ".join(sorted(icons)) or "nothing")
-                self.icons = icons
-            except Exception:  # noqa: BLE001 - a failed grab only skips this scan
-                logger.exception("extras: picture scan failed")
+            if self._pool is None:
+                self._take_scan(lambda: self._scan(self._grab_frame()))
+            else:
+                try:
+                    frame = self._grab_frame()
+                except Exception:  # noqa: BLE001 - a failed grab only skips this scan
+                    logger.exception("extras: picture scan failed")
+                else:
+                    self._scan_job = self._pool.submit(self._scan, frame)
         was_staying = self.staying
         for key in snap.players:
             self.players[key] = (self.players.get(key, (now, now))[0], now)
         self.players = {k: v for k, v in self.players.items() if now - v[1] < PLAYER_GONE}
         self.refill_due = self.config.player_refill and self.staying and not was_staying
+
+    def _grab_frame(self) -> np.ndarray:
+        assert self._grab is not None
+        return self._grab()
+
+    def _take_scan(self, scan: Callable[[], frozenset[str]]) -> None:
+        """Take the icons *scan* returns as the ones shown now."""
+        try:
+            icons = scan()
+        except Exception:  # noqa: BLE001 - a failed grab only skips this scan
+            logger.exception("extras: picture scan failed")
+            return
+        if icons != self.icons:
+            logger.info("extras: now showing %s", ", ".join(sorted(icons)) or "nothing")
+        self.icons = icons
 
     # doc: docs/prs/extras.md#extras
     def _scan(self, frame: np.ndarray) -> frozenset[str]:
@@ -370,6 +402,9 @@ class Extras:
                 return key
         if "hungry" not in icons:
             self._food_presses = 0
+        if "pz" in icons:
+            self._pz_seen_at = self._clock()
+        in_pz = self._clock() - self._pz_seen_at < PZ_HOLD_SECONDS
         wanted = (
             (c.food, c.food_hotkey, "hungry" in icons),
             (c.ring, c.ring_hotkey, "ring_empty" in icons),
@@ -379,7 +414,8 @@ class Extras:
                 c.haste_hotkey,
                 walking
                 and "haste" in seen
-                and not icons & {"haste", "pz"}
+                and "haste" not in icons
+                and not in_pz
                 and mana >= c.haste_min_mana,
             ),
             (c.buff, c.buff_hotkey, "buff" in seen and "buff" not in icons),

@@ -9,6 +9,7 @@ The town trip itself is part of the waypoint list (``check``, ``say``,
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -38,11 +39,13 @@ class RefillConfig:
 # doc: docs/prs/potion-count.md#last-read
 def supplies_low(
     config: RefillConfig | None, grab: Callable[[], np.ndarray] | None
-) -> Callable[[], bool] | None:
+) -> Callable[..., bool] | None:
     """The cavebot's cap and potion refill trigger, or None when all are off.
 
     Each call reads every number that is on, logs one ``check:`` line per
     number ending with what that number says, and fills :data:`LAST_READ`.
+    Called with a frame it reads that frame instead of grabbing one (the
+    cavebot reads on a worker: the potion search held the tick ~1 s live).
     """
     if config is None or grab is None:
         return None
@@ -57,10 +60,25 @@ def supplies_low(
     checks = [c for c in checks if c[2] > 0]
     if not checks:
         return None
-    reader = CapReader(grab) if config.cap_below > 0 else None
-    counter = PotionCounter(grab) if len(checks) > (reader is not None) else None
+    given = threading.local()
+    one_at_a_time = threading.Lock()
 
-    def low() -> bool:
+    def frame() -> np.ndarray:
+        shot: np.ndarray | None = getattr(given, "frame", None)
+        return grab() if shot is None else shot
+
+    reader = CapReader(frame) if config.cap_below > 0 else None
+    counter = PotionCounter(frame) if len(checks) > (reader is not None) else None
+
+    def low(shot: np.ndarray | None = None) -> bool:
+        with one_at_a_time:
+            given.frame = shot
+            try:
+                return read()
+            finally:
+                given.frame = None
+
+    def read() -> bool:
         got: dict[str, tuple[int | None, np.ndarray | None]] = {}
         if reader is not None:
             got["refill.cap_below"] = (reader.cap(), reader.crop)

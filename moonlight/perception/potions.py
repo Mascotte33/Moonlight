@@ -36,6 +36,10 @@ __all__ = ["DIGITS", "POTION_TEMPLATES_DIR", "PotionCounter", "read_count"]
 logger = logging.getLogger(__name__)
 
 POTION_TEMPLATES_DIR = Path("data/templates/potions")
+#: Slot pictures whose count did not read, to add their digits to ``DIGITS``.
+UNKNOWN_SHOTS_DIR = Path("logs") / "potion_unknown"
+#: At most this many of them are kept.
+UNKNOWN_SHOTS_MAX = 50
 TYPES = ("health", "mana", "spirit")
 #: Largest mean squared colour difference per mask pixel that counts as a match.
 MATCH_THRESHOLD = 200.0
@@ -134,12 +138,13 @@ def _nearest(
 def read_count(slot: np.ndarray) -> int | None:
     """The count in the bottom right of an action bar *slot* (RGB), or None.
 
-    The rows one up and one down are tried too (a client draws the count a
-    row off now and then); the rows whose glyphs all read and match closest win.
+    The rows up to two up and down are tried too (a client draws the count a
+    row or two off: two up since 2026-12-09 00:51, which cut every digit's
+    top off); the rows whose glyphs all read and match closest win.
     """
     best: tuple[int, str] | None = None
     unknown = ""
-    for shift in (0, -1, 1):
+    for shift in (0, -1, 1, -2, 2):
         rows = slice(COUNT_ROWS.start + shift, COUNT_ROWS.stop + shift)
         lit = slot[rows].astype(np.int32).sum(axis=2) >= 400
         text, cost, unknown = _read_rows(lit)
@@ -184,6 +189,20 @@ def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
         text += digit
         cost += dist
     return text or None, cost, ""
+
+
+def _save_unknown(pic: np.ndarray) -> None:
+    """Keep the picture of a slot whose count did not read (2026-12-09: the
+    logged glyph alone was the last row shift tried, not enough to add it)."""
+    try:
+        UNKNOWN_SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+        kept = sorted(UNKNOWN_SHOTS_DIR.glob("*.png"))
+        if len(kept) >= UNKNOWN_SHOTS_MAX:
+            return
+        name = f"{len(kept):03d}.png"
+        cv2.imwrite(str(UNKNOWN_SHOTS_DIR / name), cv2.cvtColor(pic, cv2.COLOR_RGB2BGR))
+    except (OSError, cv2.error) as exc:
+        logger.debug("potions: could not keep the slot picture: %s", exc)
 
 
 class PotionCounter:
@@ -237,6 +256,8 @@ class PotionCounter:
                     continue
             else:
                 continue
+            if n is None:
+                _save_unknown(pic)
             for t in ("health", "mana") if kind == "spirit" else (kind,):
                 self.crops.setdefault(t, pic)
                 if n is None:

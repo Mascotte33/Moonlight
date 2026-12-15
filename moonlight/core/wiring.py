@@ -15,6 +15,7 @@ import logging
 import shutil
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -315,6 +316,11 @@ def make_perceive(
     )
     popup_shown = False
     popup_button: tuple[int, int] | None = None
+    # The slow-read look runs on a worker: over grass it searched the whole game
+    # view (~5 ms, Forest Fury 2026-12-11). Its answer is taken the tick it is
+    # done; an open popup is then looked for in every tick until it closes.
+    popup_pool = ThreadPoolExecutor(1, "popup-look")
+    popup_job: Future[tuple[int, int] | None] | None = None
     floor = FloorReader(profile)
     status_icons: StatusIconReader | None = None
     if "status_icons" in profile.regions:
@@ -343,12 +349,16 @@ def make_perceive(
     ticks_until_slow_read = 0
     max_mp: int | None = None
     max_mp_read_at = float("-inf")
+    # The Tesseract read took ~400 ms live, a freeze every 30 s: it runs on a worker
+    # (a subprocess, so no GIL held) and its number is taken the tick it is done.
+    max_mp_pool = ThreadPoolExecutor(1, "max-mana")
+    max_mp_job: Future[int | None] | None = None
     names: list[BattleEntry] = []
     conditions: frozenset[str] = frozenset()
 
     def perceive() -> None:
         nonlocal player_box, ticks_until_slow_read, names, conditions, last_failure
-        nonlocal max_mp, max_mp_read_at, popup_shown, popup_button
+        nonlocal max_mp, max_mp_read_at, max_mp_job, popup_shown, popup_button, popup_job
         focused = focus_check() if focus_check is not None else True
         try:
             if not focused:
@@ -365,16 +375,36 @@ def make_perceive(
                     if attempt == REDRAW_GRABS - 1:
                         raise
             # doc: docs/prs/client-hotkeys.md#mana-points
-            if time.monotonic() - max_mp_read_at >= (MAX_MP_READ_SECONDS if max_mp else 1.0):
-                max_mp_read_at = time.monotonic()
-                read_max = vitals.read_max_mp(frame)
+            if max_mp_job is not None and max_mp_job.done():
+                job, max_mp_job = max_mp_job, None
+                try:
+                    read_max = job.result()
+                except Exception:  # noqa: BLE001 - an unread max is read again later
+                    logger.exception("max mana read failed")
+                    read_max = None
                 if read_max != max_mp:
                     logger.info("max mana: %s", read_max)
                 max_mp = read_max or max_mp
+            if max_mp_job is None and time.monotonic() - max_mp_read_at >= (
+                MAX_MP_READ_SECONDS if max_mp else 1.0
+            ):
+                max_mp_read_at = time.monotonic()
+                max_mp_job = max_mp_pool.submit(vitals.read_max_mp, frame)
             # Slow reads look for a tutorial popup; once seen, every tick until it closes.
-            if popups is not None and (ticks_until_slow_read == 0 or popup_shown):
+            if popups is not None and popup_shown:
                 popup_button = popups.find(frame)
                 popup_shown = popup_button is not None
+            elif popups is not None:
+                if popup_job is not None and popup_job.done():
+                    looked, popup_job = popup_job, None
+                    try:
+                        popup_button = looked.result()
+                    except Exception:  # noqa: BLE001 - looked for again at the next slow read
+                        logger.exception("popup look failed")
+                        popup_button = None
+                    popup_shown = popup_button is not None
+                if ticks_until_slow_read == 0 and popup_job is None and not popup_shown:
+                    popup_job = popup_pool.submit(popups.find, frame)
             if popup_shown:
                 raise PopupOpenError("a popup window is open over the game view", popup_button)
             monsters, selected, players = entries_to_state(battle.read_battle_list(frame))
@@ -422,7 +452,10 @@ def make_perceive(
                 state.client_focused = focused
                 state.screen_ok = False
                 popup = isinstance(error, (HpBarCoveredError, PopupOpenError))
-                state.popup_open = focused and popup
+                # Only Tibia's own popup: the bot's Esc goes to the window in front
+                # (owner 2026-12-14: it closed the GUI's route list).
+                in_front = client_is_foreground is None or client_is_foreground()
+                state.popup_open = focused and popup and in_front
                 state.popup_button = error.button if isinstance(error, PopupOpenError) else None
             return
         last_failure = ""
@@ -825,7 +858,9 @@ def build_modules(
             logger.info("extras: ring %s, as the last ring script left it", "on" if ring else "off")
         elif prev is not None:
             forget_ring()  # changed in the Extras tab: the tab decides
-        m.extras = Extras(extras_config, grab=screen_grab, clock=clock or time.monotonic)
+        m.extras = Extras(
+            extras_config, grab=screen_grab, clock=clock or time.monotonic, background=True
+        )
         was = prev.extras if prev is not None else None
         if was is not None and was.ring_off_pending:
             m.extras.take_ring_off(was.ring_off_pending)  # a ring_off still pressing
@@ -873,6 +908,7 @@ def build_modules(
                     _profile_lists(data_dir() / DROP_ITEMS_DIR)
                 ),
                 potion_counts=None if screen_grab is None else PotionCounter(screen_grab).counts,
+                background=True,
             )
             if prev is None or prev.cavebot is None:
                 m.cavebot.start_at(cb.start_index)

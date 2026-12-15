@@ -1337,6 +1337,9 @@ class GameLoop:
         assert drop is not None
         self._task = "Dropping items"
         drop.act(snap, send)
+        # A low-cap round held the walk ~30 s with no haste (owner 2026-12-13).
+        if self.modules.extras is not None and not drop.mid_drag:
+            self._extra(snap, only_haste=True)
 
     def _extras(self, snap: WorldState, _send: Send) -> bool:
         return self._extra(snap)

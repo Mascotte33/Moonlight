@@ -112,15 +112,17 @@ class TestGetFrame:
 
         def grab(x: int, y: int, w: int, h: int) -> np.ndarray:
             calls.append((x, y, w, h))
-            return np.full((h, w, 3), 7, dtype=np.uint8)
+            bgra = np.empty((h, w, 4), dtype=np.uint8)
+            bgra[...] = (1, 2, 3, 255)  # blue, green, red, alpha as mss gives them
+            return bgra
 
-        monkeypatch.setattr(cap, "_grab_rgb_view", grab)
+        monkeypatch.setattr(cap, "_grab_raw", grab)
         frame = cap.get_frame(regions=[(5, 10, 20, 4), (70, 50, 30, 30), (500, 0, 5, 5)])
         assert frame.shape == (60, 80, 3)
         # Window-relative -> screen; the second rect is clipped, the third is off-window.
         assert calls == [(105, 210, 75, 50)]
-        assert (frame[10:60, 5:80] == 7).all()
-        assert int(frame.sum()) == 7 * 3 * 75 * 50
+        assert (frame[10:60, 5:80] == (3, 2, 1)).all()  # RGB
+        assert int(frame.sum()) == 6 * 75 * 50
         calls.clear()
         assert not cap.get_frame(regions=[(500, 0, 5, 5)]).any() and calls == []
 

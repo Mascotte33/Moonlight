@@ -212,7 +212,20 @@ def _off(a: np.ndarray, b: np.ndarray) -> float:
 
 def _near(shape: np.ndarray) -> str | None:
     """The digit *shape* is clearly closest to, or None."""
-    # ponytail: compares against all 50 shapes on every unknown digit; fine, unknowns are rare.
+    key = (shape.shape, np.packbits(shape).tobytes())
+    if key not in _NEAR_SEEN:
+        if len(_NEAR_SEEN) > 4096:
+            _NEAR_SEEN.clear()
+        _NEAR_SEEN[key] = _nearest(shape)
+    return _NEAR_SEEN[key]
+
+
+#: :func:`_near`'s answer per shape: a cap of an unlisted font form read it again
+#: on every look, 50 blurred compares a digit (~4% of every tick live, 2026-12-11).
+_NEAR_SEEN: dict[tuple[tuple[int, ...], bytes], str | None] = {}
+
+
+def _nearest(shape: np.ndarray) -> str | None:
     off: dict[str, float] = {}
     for pattern, digit in CAP_DIGITS.items():
         known = np.array([[c == "#" for c in row] for row in pattern.split("/")])

@@ -53,7 +53,10 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import types
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
@@ -78,6 +81,8 @@ __all__ = [
     "ECHO_RAID_CHOICES",
     "MODULES",
     "BotConfig",
+    "file_stamp",
+    "type_hints",
     "CavebotConfig",
     "ConfigError",
 ]
@@ -142,6 +147,53 @@ class CavebotConfig:
     start_index: int = 0
     #: ``avoid``: never walk onto an echo raid trigger; ``use``: walk onto it when safe.
     echo_raid: str = "avoid"
+
+
+_SHARED = threading.local()
+
+
+_HINTS: dict[int, tuple[Any, dict[str, Any]]] = {}
+
+
+def type_hints(cls: Any) -> dict[str, Any]:
+    """``get_type_hints(cls)``, worked out once a class: the annotations are text
+    (``from __future__ import annotations``) and every config load evaluated them
+    again for each section, ~2/3 of a load's time. The dict is shared: read it only."""
+    seen = _HINTS.get(id(cls))
+    if seen is None or seen[0] is not cls:
+        seen = _HINTS[id(cls)] = (cls, get_type_hints(cls))
+    return seen[1]
+
+
+@contextmanager
+def shared_loads() -> Iterator[None]:
+    """Within the block, :meth:`BotConfig.load` of a file unchanged since it was
+    loaded on this thread gives that same config again.
+
+    One saved option told every tab, and each read and checked the file and
+    its route again: 38 loads, ~0.25 s a click. The tabs only read it; the
+    running bot gets its own (its route's current waypoint moves).
+    """
+    outer = getattr(_SHARED, "loads", None)
+    if outer is None:
+        _SHARED.loads = {}
+    try:
+        yield
+    finally:
+        if outer is None:
+            _SHARED.loads = None
+
+
+def file_stamp(path: Path) -> object:
+    """*path*, and its and the machine file's size and change time."""
+    stamps: list[tuple[int, int] | None] = []
+    for p in (path, MACHINE_FILE):
+        try:
+            st = p.stat()
+            stamps.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            stamps.append(None)
+    return (str(path.resolve()), *stamps)
 
 
 @dataclass(frozen=True)
@@ -216,6 +268,17 @@ class BotConfig:
             ConfigError: If the file is missing, not JSON, or invalid.
         """
         p = Path(path)
+        memo: dict[object, BotConfig] | None = getattr(_SHARED, "loads", None)
+        key = file_stamp(p) if memo is not None else None
+        if memo is not None and key in memo:
+            return memo[key]
+        cfg = cls._load(p)
+        if memo is not None:
+            memo[key] = cfg
+        return cfg
+
+    @classmethod
+    def _load(cls, p: Path) -> BotConfig:
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
             machine = (
@@ -247,7 +310,7 @@ class BotConfig:
         for old in ("profile", "profiles_dir", "window_title"):
             data.pop(old, None)
         _reject_unknown(data, _TOP_KEYS, "config")
-        hints = get_type_hints(cls)
+        hints = type_hints(cls)
         kwargs: dict[str, Any] = {}
         for key in _SCALAR_KEYS:
             if key in data:
@@ -519,7 +582,7 @@ def _build(cls: Any, raw: object, where: str) -> Any:
     data = _require_dict(raw, where)
     names = {f.name for f in fields(cls)}
     _reject_unknown(data, names, where)
-    hints = get_type_hints(cls)
+    hints = type_hints(cls)
     kwargs = {k: _coerce(v, hints[k], f"{where}.{k}") for k, v in data.items()}
     try:
         obj = cls(**kwargs)

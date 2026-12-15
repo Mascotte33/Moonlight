@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from moonlight.targeting.targeting import TargetingDecision
 
 __all__ = [
+    "BUILT_IN_SCRIPTS",
     "DEFAULT_PAUSE_MS",
     "DEFAULT_SCRIPTS_DIR",
     "MIN_PAUSE_MS",
@@ -80,6 +81,9 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+
+#: Scripts the bot has built in: they run with no file in the scripts folder.
+BUILT_IN_SCRIPTS = frozenset({"account_rotate", "cavebot_rotate"})
 
 DEFAULT_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 

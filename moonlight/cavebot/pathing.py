@@ -36,6 +36,8 @@ __all__ = ["DIAGONAL_STEP_COST", "WALK_STEPS", "CostMap", "next_step"]
 _TILE = 256
 _NAME = re.compile(r"^(\d+)_(\d+)_(\d+)$")
 _YELLOW = (0, 255, 255)
+#: Kinds in ``data/floor_changes.csv`` that move the player just by walking onto the tile.
+_WALK_FLOOR_KINDS = ("hole", "stairs", "step")
 DIAGONAL_STEP_COST = 3
 WALK_STEPS = (
     ((0, -1), 1), ((0, 1), 1), ((-1, 0), 1), ((1, 0), 1),
@@ -57,8 +59,13 @@ class CostMap:
         self._tiles: dict[tuple[int, int, int], np.ndarray | None] = {}
         self._colour_dir = directory.parent
         self._colours: dict[tuple[int, int, int], np.ndarray | None] = {}
-        #: Holes the map does not show, recorded by the owner (kind ``hole``).
-        self._holes = {spot for spot, kind in load_confirmed() if kind == "hole"}
+        #: Per colour tile: (floor change, explored) masks, so a lookup is no numpy call
+        #: per tile (the off-floor exit search asked 3700 tiles a tick, 21% of it).
+        self._marks: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray] | None] = {}
+        #: Tiles that change the floor when walked on (holes, stairs, steps), recorded in
+        #: ``data/floor_changes.csv``: the map does not always show them yellow (the
+        #: Ab'Dendriel depot's step up at 32333,31781,8 took the bot upstairs, 2026-12-12).
+        self._holes = {spot for spot, kind in load_confirmed() if kind in _WALK_FLOOR_KINDS}
 
     @property
     def empty(self) -> bool:
@@ -74,17 +81,17 @@ class CostMap:
         tile = self._tiles[key]
         if tile is None or not tile[y % _TILE, x % _TILE]:
             return False
-        colour = self._colour(x, y, z)
-        return colour is None or bool(np.any(colour != 0))
+        marks = self._marks_at(key)
+        return marks is None or bool(marks[1][y % _TILE, x % _TILE])
 
     # doc: docs/prs/avoid-holes.md#floor-change-tiles
     def floor_change(self, x: int, y: int, z: int) -> bool:
         """True on a hole, stairs, ladder or other floor change (yellow on the
-        colour map), or a hole listed in ``data/floor_changes.csv``."""
+        colour map), or a hole, stairs or step listed in ``data/floor_changes.csv``."""
         if (x, y, z) in self._holes:
             return True
-        colour = self._colour(x, y, z)
-        return colour is not None and bool(np.all(colour == _YELLOW))
+        marks = self._marks_at((x - x % _TILE, y - y % _TILE, z))
+        return marks is not None and bool(marks[0][y % _TILE, x % _TILE])
 
     # doc: docs/prs/near-targeting.md#unreachable
     def known_wall(self, x: int, y: int, z: int) -> bool:
@@ -94,6 +101,18 @@ class CostMap:
         if colour is None or not np.any(colour != 0):
             return False
         return not self.walkable(x, y, z) or self.floor_change(x, y, z)
+
+    def _marks_at(self, key: tuple[int, int, int]) -> tuple[np.ndarray, np.ndarray] | None:
+        """The colour tile *key*'s (floor change, explored) masks, None without one."""
+        if key not in self._marks:
+            self._colour(*key)  # loads the tile
+            image = self._colours[key]
+            self._marks[key] = (
+                None
+                if image is None
+                else (cv2.inRange(image, _YELLOW, _YELLOW) > 0, image.any(axis=2))
+            )
+        return self._marks[key]
 
     def _colour(self, x: int, y: int, z: int) -> np.ndarray | None:
         """The colour map's BGR pixel at the tile, or None without a colour tile."""

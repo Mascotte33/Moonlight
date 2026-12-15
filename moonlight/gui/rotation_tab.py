@@ -9,6 +9,7 @@ The account rotation settings (this PC's) moved here from the Scripts tab.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -16,7 +17,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
-from moonlight.core.config import BotConfig, ConfigError
+from moonlight.core.config import MACHINE_FILE, BotConfig, ConfigError, file_stamp
 from moonlight.gui import theme
 from moonlight.gui.loop_factory import CONFIGS_DIR, config_names, config_path, picked_config
 from moonlight.gui.settings_tab import ROTATION_OPTIONS
@@ -35,16 +36,53 @@ class ProfileRotation:
     rotate: bool
 
 
+#: Profile path -> (its files' stamps when read, its row). Every saved option
+#: in any tab refilled the table by loading every profile (~125 ms a click).
+_READ: dict[str, tuple[object, ProfileRotation]] = {}
+DEFAULT_ROUTES_DIR = "data/waypoints"
+
+
 def profile_rotations(configs_dir: str | Path = CONFIGS_DIR) -> list[ProfileRotation]:
-    """Every profile's row, sorted by name; a broken profile file is left out."""
+    """Every profile's row, sorted by name; a broken profile file is left out.
+
+    A profile whose file, the machine file and the routes folder are unchanged
+    since it was read keeps that row; a broken one is read again each time.
+    """
     rows = []
+    routes = _routes_stamp()
     for name in config_names(configs_dir):
+        path = config_path(name, configs_dir)
+        stamp = (file_stamp(path), routes)
+        seen = _READ.get(str(path))
+        if seen is not None and seen[0] == stamp:
+            rows.append(seen[1])
+            continue
         try:
-            cfg = BotConfig.load(config_path(name, configs_dir))
+            cfg = BotConfig.load(path)
         except ConfigError:
             continue
-        rows.append(ProfileRotation(name, cfg.min_level, cfg.max_level, cfg.rotate))
+        row = ProfileRotation(name, cfg.min_level, cfg.max_level, cfg.rotate)
+        _READ[str(path)] = (stamp, row)
+        rows.append(row)
     return rows
+
+
+def _routes_stamp() -> object:
+    """Each route file's name, size and change time: a profile is broken without
+    its route (the routes folder is the machine file's, else the default)."""
+    try:
+        machine = json.loads(MACHINE_FILE.read_text(encoding="utf-8"))
+        folder = Path(machine.get("routes_dir", DEFAULT_ROUTES_DIR))
+    except (OSError, ValueError, AttributeError):
+        folder = Path(DEFAULT_ROUTES_DIR)
+    stamps = []
+    for p in folder.glob("*.json"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        stamps.append((p.name, st.st_size, st.st_mtime_ns))
+    return tuple(sorted(stamps))
 
 
 def set_profile_rotation(row: ProfileRotation, configs_dir: str | Path = CONFIGS_DIR) -> None:
@@ -127,10 +165,12 @@ class RotationTab(Tab):
         for r in rows:
             low, high, tick = self._cells[r.name]
             for entry, value in ((low, r.min_level), (high, r.max_level)):
-                if not focused.startswith(str(entry)):  # leave a value being typed
+                # leave a value being typed; the same value is not written again
+                if not focused.startswith(str(entry)) and entry.get() != str(value):
                     entry.delete(0, "end")
                     entry.insert(0, str(value))
-            (tick.select if r.rotate else tick.deselect)()
+            if bool(tick.get()) != r.rotate:  # each tick redraws its box (~6 ms)
+                (tick.select if r.rotate else tick.deselect)()
 
     def _build_rows(self, names: list[str]) -> None:
         for widget in self._table.winfo_children():

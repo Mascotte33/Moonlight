@@ -80,7 +80,7 @@ def test_an_empty_picture_counts_zero(tmp_path: Path) -> None:
 
 
 # doc: docs/prs/potion-count.md#row-shift
-@pytest.mark.parametrize("shift", [-1, 1])
+@pytest.mark.parametrize("shift", [-2, -1, 1, 2])
 def test_a_count_drawn_a_row_off_still_reads(shift: int) -> None:
     from moonlight.perception.potions import COUNT_ROWS, read_count
 
@@ -136,3 +136,15 @@ def test_a_new_shape_one_pixel_closer_to_one_digit_still_reads() -> None:
     five = _bitmap("####/##../####/...#/...#/###.")
     assert _nearest(five)[0] is None  # the strict first try
     assert _nearest(five, share=0.2, margin=1)[0] == "5"
+
+
+def test_an_unread_count_keeps_its_slot_picture(tmp_path: Path) -> None:
+    import moonlight.perception.potions as potions
+
+    pic = slot(3, "5")
+    pic[24:30, 20:28] = 223  # a block no digit looks like
+    save(tmp_path, "mana", pic)
+    frame = np.zeros((300, 400, 3), np.uint8)
+    frame[200:231, 50:85] = pic
+    assert PotionCounter(lambda: frame, tmp_path).counts()["mana"] is None
+    assert len(list(potions.UNKNOWN_SHOTS_DIR.glob("*.png"))) == 1

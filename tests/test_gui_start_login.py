@@ -39,6 +39,35 @@ def test_only_an_unheld_start_logs_in(
         state=None,
         _start_error="",
         _retry_at=0.0,
+        _recalibrate=False,
     )
     GuiApp.start_bot(app, raise_client=raise_client)
     assert seen == [login]
+
+
+def test_a_failed_timed_recalibration_starts_on_the_saved_calibration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Owner 2026-12-15: at 00:19 a timed recalibration did not find the Cap box
+    (its number did not read) and the bot stood still all night."""
+    seen: list[bool] = []
+
+    def build(**kw: Any) -> None:
+        seen.append(kw["recalibrate"])
+        raise RuntimeError("Cap box not found: open it in Tibia")
+
+    monkeypatch.setattr(app_module, "build_gui_loop", build)
+    app: Any = SimpleNamespace(
+        ctx=SimpleNamespace(bot_running=lambda: False),
+        _held=False,
+        control=True,
+        hardware=None,
+        state=None,
+        _start_error="",
+        _retry_at=0.0,
+        _recalibrate=True,
+    )
+    app.start_bot = lambda **kw: GuiApp.start_bot(app, **kw)
+    GuiApp.start_bot(app)
+    assert seen == [True, False]  # the saved calibration is tried at once
+    assert not app._recalibrate

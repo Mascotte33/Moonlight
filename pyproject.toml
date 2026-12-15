@@ -42,7 +42,7 @@ include = ["moonlight*"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-exclude = ["tools"]
+exclude = ["tools", "logs"]
 
 [tool.ruff.lint]
 select = [
@@ -60,7 +60,7 @@ strict = true
 warn_unused_configs = true
 explicit_package_bases = true
 mypy_path = "tests/hil"
-exclude = ["^tools/"]
+exclude = ["^tools/", "^logs/"]
 
 
 [[tool.mypy.overrides]]

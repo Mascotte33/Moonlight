@@ -23,6 +23,7 @@ character walks on right after a kill, bot.log 2026-11-04).
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import NamedTuple
 
@@ -59,30 +60,51 @@ if _RING_STRIP is None:
 _RING_FRAMES = [
     (_RING_STRIP[:, x : x + 32] > 0).astype(np.float32) for x in range(0, _RING_STRIP.shape[1], 32)
 ]
+#: Ones of the ring frame with the fewest (the bound in :func:`ring_shape`).
+_RING_ONES = min(int(ring.sum()) for ring in _RING_FRAMES)
+#: Margin on that bound for the search's float rounding.
+_ROUNDING = 0.01
 
 
 def _bright(block: np.ndarray) -> np.ndarray:
-    """Loot-ring dots in an RGB *block*: pale blue specks, big blobs dropped."""
-    r, g, b = block[..., 0], block[..., 1], block[..., 2]
-    blue_over_red = b - r
+    """Loot-ring dots in an RGB ``uint8`` *block*: pale blue specks, big blobs dropped."""
+    r, g, b = cv2.split(block if block.shape[2] == 3 else np.ascontiguousarray(block[..., :3]))
     # Linux draws the dots a little darker and bluer (r 89..108, b - r 61..62, 2026-11-21).
-    color = (r >= 85) & (g >= r) & (b >= g) & (blue_over_red >= 20) & (blue_over_red <= 70)
-    color &= g - r <= 35
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(color.astype(np.uint8))
-    is_dot = stats[:, cv2.CC_STAT_AREA] <= DOT_PIXELS
-    is_dot[0] = False  # the background
-    is_blob = ~is_dot
-    is_blob[0] = False
+    # uint8 OpenCV ops, 4x faster than int16 numpy: b >= g >= r, so b - r and g - r
+    # never saturate where it matters.
+    color = cv2.bitwise_and(cv2.inRange(r, 85, 255), cv2.compare(g, r, cv2.CMP_GE))
+    color = cv2.bitwise_and(color, cv2.compare(b, g, cv2.CMP_GE))
+    color = cv2.bitwise_and(color, cv2.inRange(cv2.subtract(b, r), 20, 70))
+    color = cv2.bitwise_and(color, cv2.inRange(cv2.subtract(g, r), 0, 35))
+    if not cv2.countNonZero(color):
+        return np.zeros(color.shape, bool)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(color)
+    blobs = np.flatnonzero(stats[1:, cv2.CC_STAT_AREA] > DOT_PIXELS) + 1
+    if not len(blobs):  # most frames: every speck is a dot
+        dots: np.ndarray = color != 0
+        return dots
+    blob = np.zeros(color.shape, np.uint8)
+    for i in blobs:
+        x, y, w, h = stats[i, :4]
+        blob[y : y + h, x : x + w] |= (labels[y : y + h, x : x + w] == i).view(np.uint8)
     # a puff's shading cuts dot-sized bits off its edge: drop what sits by a blob
-    near_blob = cv2.dilate(is_blob[labels].astype(np.uint8), np.ones((15, 15), np.uint8))
-    out: np.ndarray = is_dot[labels] & (near_blob == 0)
+    # (a blob's own pixels are in its dilation, so what is left are the dots)
+    near_blob = cv2.dilate(blob, np.ones((15, 15), np.uint8))
+    out: np.ndarray = (color != 0) & (near_blob == 0)
     return out
 
 
-def ring_shape(specks: np.ndarray) -> float:
-    """How well *specks* (a 2x2-tile mask centred on a tile) match a ring frame, up to 1."""
+def ring_shape(specks: np.ndarray, least: float = 0.0) -> float:
+    """How well *specks* (a 2x2-tile mask centred on a tile) match a ring frame, up to 1.
+
+    A tile that cannot score *least* scores 0 unmatched. A frame's score is
+    sum(W.T) / (|W| |T|) over a window W; T has k ones and W n lit pixels, so it
+    is at most sqrt(n / k): a tile lit less than ``least ** 2 * k`` pixels never
+    gets there (3 tiles in 4 live, the best of them scored 0.33; 24 -> 13 ms a look).
+    """
     small = cv2.resize(specks.astype(np.float32), (64, 64), interpolation=cv2.INTER_AREA)
-    if not small.any():
+    fewest = math.ceil((least - _ROUNDING) ** 2 * _RING_ONES) if least > _ROUNDING else 1
+    if cv2.countNonZero(small) < max(1, fewest):
         return 0.0
     # Plain correlation: the mean-removed kind scored fire and bare grass 1.0
     # where a spot had no specks at all (loot shots 2026-11-04).
@@ -124,21 +146,21 @@ class RingWatch:
         tw, th = self._tile_size
         # half a tile of blank around the grid: a ring at its edge is matched whole
         pad_x, pad_y = round(tw / 2), round(th / 2)
-        specks = np.pad(_bright(frame[self._box].astype(np.int16)), ((pad_y,), (pad_x,)))
-        scores = np.array(
-            [
-                [
-                    ring_shape(
-                        specks[
-                            round(row * th) : round(row * th + 2 * th),
-                            round(col * tw) : round(col * tw + 2 * tw),
-                        ]
-                    )
-                    for col in range(_COLS)
-                ]
-                for row in range(_ROWS)
-            ]
-        )
+        specks = np.pad(_bright(frame[self._box]), ((pad_y,), (pad_x,)))
+        # A tile with no speck scores 0: summed-area table, so only tiles with
+        # specks are matched (16 templates each; 165 tiles took ~30 ms a look).
+        sums = cv2.integral(specks.view(np.uint8))
+        scores = np.zeros((_ROWS, _COLS))
+        for row in range(_ROWS):
+            top, bottom = round(row * th), round(row * th + 2 * th)
+            bottom = min(bottom, specks.shape[0])
+            for col in range(_COLS):
+                left, right = round(col * tw), round(col * tw + 2 * tw)
+                right = min(right, specks.shape[1])
+                if (
+                    sums[bottom, right] - sums[top, right] - sums[bottom, left] + sums[top, left]
+                ) > 0:
+                    scores[row, col] = ring_shape(specks[top:bottom, left:right], RING_SHAPE)
         # A ring between two tiles (mid-step) matches on both; it belongs to the better one.
         padded = np.pad(scores, 1)
         around = [padded[r : r + _ROWS, c : c + _COLS] for r in range(3) for c in range(3)]
