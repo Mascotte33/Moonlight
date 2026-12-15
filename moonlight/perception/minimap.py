@@ -35,7 +35,8 @@ How the position is obtained
   pluggable :class:`MapMatcher` (the bot uses
   :class:`moonlight.perception.worldmap.WorldMap`) looks for the radar near
   the counted position, then on the whole floor. A match that agrees with
-  the count, or scores at most ``STRONG_MATCH_SCORE``, sets the position
+  the count, or scores at most ``STRONG_MATCH_SCORE`` within ``FAR_MATCH_TILES``
+  of it (farther: only after ``FAR_MATCH_REPEATS`` reads), sets the position
   (:attr:`MinimapReader.source` "map"); otherwise the count stands
   ("count"). With neither a slide nor a match (floor change, black radar)
   the floors above and below are searched near the last x, y (z+1, z-1,
@@ -125,6 +126,13 @@ DEFAULT_SHIFT_RESPONSE_MIN = 0.6
 #: disagrees with it; good matches score 0.0007-0.005 with the marks masked.
 # doc: docs/prs/position-tracking.md#position-source
 STRONG_MATCH_SCORE = 0.03
+
+#: A strong match farther than this many tiles from the counted position is a
+#: look-alike elsewhere on the floor (33655,31887 for 32425,31715 on Ab'Dendriel's
+#: treetops, 2026-12-15) unless it repeats the same offset ``FAR_MATCH_REPEATS``
+#: radar reads in a row.
+FAR_MATCH_TILES = 30
+FAR_MATCH_REPEATS = 5
 
 
 class MapMatcher(Protocol):
@@ -230,6 +238,9 @@ class MinimapReader:
         self._source = "count" if map_matcher is None else "map"
         #: x, y were kept over a floor change and no match has confirmed them yet.
         self._position_is_a_floor_change_guess = False
+        #: Offset of a far strong match from the count, and how many reads in a row.
+        self._far_offset: tuple[int, int, int] | None = None
+        self._far_repeats = 0
         self._floor_reader = floor_reader
         self._floor_region = floor_region
         self._map_matcher = map_matcher
@@ -328,6 +339,7 @@ class MinimapReader:
         self._unreadable_since = None
         self._source = "count" if self._map_matcher is None else "map"
         self._position_is_a_floor_change_guess = False
+        self._far_offset, self._far_repeats = None, 0
 
     # -- helpers ------------------------------------------------------------
 
@@ -361,6 +373,8 @@ class MinimapReader:
                     z += step
         strong = float(getattr(self._map_matcher, "score", 0.0)) <= STRONG_MATCH_SCORE
         guess = self._position_is_a_floor_change_guess
+        if strong and xy is not None and counted is not None and not guess:
+            strong = self._far_match_confirmed(Position(int(xy[0]), int(xy[1]), z), counted)
         if xy is not None and (counted is None or xy == (counted.x, counted.y) or strong or guess):
             self._px = float(getattr(self._map_matcher, "zoom", self._px))
             return self._settle(Position(int(xy[0]), int(xy[1]), z), "map", gray)
@@ -380,6 +394,33 @@ class MinimapReader:
             self._lose(f"no radar slide or map match for {self._estimate_for:.0f} s")
             return None
         return self._position  # a tooltip over one frame: keep the last radar
+
+    def _far_match_confirmed(self, match: Position, counted: Position) -> bool:
+        """True when *match* is near *counted*, or far at the same offset several reads in a row."""
+        offset = (match.x - counted.x, match.y - counted.y, match.z - counted.z)
+        if max(abs(offset[0]), abs(offset[1])) <= FAR_MATCH_TILES and offset[2] == 0:
+            self._far_offset, self._far_repeats = None, 0
+            return True
+        if offset == self._far_offset:
+            self._far_repeats += 1
+        else:
+            self._far_offset, self._far_repeats = offset, 1
+        if self._far_repeats >= FAR_MATCH_REPEATS:
+            x, y, z = match.x, match.y, match.z
+            logger.info("minimap: far match %d,%d,%d repeated, taking it", x, y, z)
+            self._far_offset, self._far_repeats = None, 0
+            return True
+        if self._far_repeats == 1:
+            logger.info(
+                "minimap: match %d,%d,%d is far from the count %d,%d,%d, keeping the count",
+                match.x,
+                match.y,
+                match.z,
+                counted.x,
+                counted.y,
+                counted.z,
+            )
+        return False
 
     def _counted_position(self, gray: np.ndarray, z: int) -> Position | None:
         """The last position moved by the radar slide since the last radar, or None."""
