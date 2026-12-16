@@ -43,6 +43,18 @@ CONDITIONS = ("poison", "burn", "electrify", "bleeding", "paralyse")
 
 _SLOTS = ("spell", "potion")
 
+# doc: docs/prs/potion-count.md#usage
+#: Potion keys pressed since the bot started, by what they heal (an HP rule
+#: presses a health potion, an MP rule a mana potion). The refill check counts
+#: down from its last read with them. A press on cooldown or with no potion left
+#: counts too: the estimate only runs low (an early refill), never high.
+_POTIONS_PRESSED = {"health": 0, "mana": 0}
+
+
+def potions_pressed() -> dict[str, int]:
+    """Health and mana potion keys pressed so far (see ``_POTIONS_PRESSED``)."""
+    return dict(_POTIONS_PRESSED)
+
 
 @dataclass(frozen=True)
 class HealingRule:
@@ -254,3 +266,6 @@ class HealingDecision:
             self._clock() + random_delay(cooldown_ms, only_longer=True) / 1000.0
         )
         logger.info("heal sent: %s %s -- %s", action.slot, action.hotkey, action.reason)
+        if action.slot == "potion":
+            kind = "mana" if action.reason.startswith("mp") else "health"
+            _POTIONS_PRESSED[kind] += 1

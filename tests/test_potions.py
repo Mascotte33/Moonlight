@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -82,38 +83,35 @@ def test_an_empty_picture_counts_zero(tmp_path: Path) -> None:
 # doc: docs/prs/potion-count.md#row-shift
 @pytest.mark.parametrize("shift", [-2, -1, 1, 2])
 def test_a_count_drawn_a_row_off_still_reads(shift: int) -> None:
-    from moonlight.perception.potions import COUNT_ROWS, read_count
-
     glyph = "###./#..#/#..#/#..#/#..#/####"  # a 0
     slot = np.zeros((34, 34, 3), dtype=np.uint8)
     for r, row in enumerate(glyph.split("/")):
         for c, v in enumerate(row):
             if v == "#":
-                slot[COUNT_ROWS.start + shift + r, 20 + c] = 255
+                slot[24 + shift + r, 20 + c] = 255
     assert read_count(slot) == 0
 
 
-# doc: docs/prs/potion-count.md#nearest-shape
+# doc: docs/prs/potion-count.md#greyscale-digits
 def test_a_digit_a_pixel_off_reads_as_the_closest_shape() -> None:
-    from moonlight.perception.potions import _bitmap, _nearest
-
-    seven = _bitmap("####/...#/..#./.##./.#../##..")
-    seven[5, 1] = False  # one pixel off a known 7
-    assert _nearest(seven)[0] == "7"
+    pic = slot(1, "7")
+    pic[29, 5] = 30  # one pixel off a known 7
+    assert read_count(pic) == 7
 
 
-def test_without_its_own_shape_no_digit_reads_as_another() -> None:
+def test_every_example_reads_with_the_shapes_of_the_other_counts() -> None:
+    """Each real slot picture reads right with no picture of its own count known
+    (2026-12-16: 321 pictures, 1-377 potions)."""
     import moonlight.perception.potions as potions
 
-    shapes = list(potions._SHAPES)
-    try:
-        for i, (shape, digit) in enumerate(shapes):
-            potions._SHAPES = shapes[:i] + shapes[i + 1 :]
-            # The only 6 is two pixels from an 8 (".###/#..#/####/#.##/#..#/####").
-            wrong_ok = ("8",) if digit == "6" else ()
-            assert potions._nearest(shape)[0] in (digit, None, *wrong_ok)  # right, or unsure
-    finally:
-        potions._SHAPES = shapes
+    counts = {path.stem.split("_")[0] for path in potions.EXAMPLES_DIR.glob("*.png")}
+    assert len(counts) > 200
+    for count in sorted(counts):
+        shapes = potions.load_shapes(skip_count=count)
+        for path in potions.EXAMPLES_DIR.glob(f"{count}_*.png"):
+            bgr = cv2.imread(str(path))
+            assert bgr is not None
+            assert read_count(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), shapes) == int(count), path.name
 
 
 def test_a_five_wide_two_reads() -> None:
@@ -140,15 +138,6 @@ def test_digits_that_touch_are_split() -> None:
             if ch == "#":
                 pic[24 + dy, 9 + dx] = 223
     assert read_count(pic) == 44
-
-
-def test_a_new_shape_one_pixel_closer_to_one_digit_still_reads() -> None:
-    """2026-12-01, 252 mana potions: a 5 with the margin of one pixel to the 3."""
-    from moonlight.perception.potions import _bitmap, _nearest
-
-    five = _bitmap("####/##../####/...#/...#/###.")
-    assert _nearest(five)[0] is None  # the strict first try
-    assert _nearest(five, share=0.2, margin=1)[0] == "5"
 
 
 def test_an_unread_count_keeps_its_slot_picture(tmp_path: Path) -> None:
@@ -193,4 +182,69 @@ def test_an_unreadable_potion_count_refills_once_until_it_reads(
     counts[0] = 200
     assert not low()
     counts[0] = None
-    assert low()  # it read in between: unreadable sends it again
+    assert not low()  # it read in between: goes by that count (200, nothing drunk)
+
+
+def _usage_check(
+    monkeypatch: pytest.MonkeyPatch, below: int
+) -> tuple[Any, list[int | None], dict[str, int]]:
+    import moonlight.perception.potions as potions
+    from moonlight.refill.refill import RefillConfig, supplies_low
+
+    counts: list[int | None] = [None]
+    presses = {"health": 0, "mana": 0}
+
+    class _Counter:
+        crops: dict[str, np.ndarray] = {}
+
+        def __init__(self, grab: object) -> None:
+            pass
+
+        def counts(self) -> dict[str, int | None]:
+            return {"health": 50, "mana": counts[0]}
+
+    monkeypatch.setattr(potions, "PotionCounter", _Counter)
+    low = supplies_low(
+        RefillConfig(mana_potions_below=below),
+        lambda: np.zeros((9, 9, 3), np.uint8),
+        pressed=lambda: dict(presses),
+    )
+    return low, counts, presses
+
+
+# doc: docs/prs/potion-count.md#usage
+def test_an_unreadable_count_goes_by_the_last_read_minus_the_potions_drunk(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    low, counts, presses = _usage_check(monkeypatch, below=90)
+    caplog.set_level(logging.INFO)
+    counts[0] = 120
+    assert not low()
+    presses["mana"] = 20
+    counts[0] = None
+    assert not low()  # 100 left
+    assert "going by 100 (120 read, 20 drunk since)" in caplog.text
+    presses["mana"] = 35
+    assert low()  # 85 < 90: to town
+
+
+def test_a_count_that_grew_with_no_refill_is_a_misread(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    low, counts, presses = _usage_check(monkeypatch, below=60)
+    caplog.set_level(logging.INFO)
+    counts[0] = 70
+    assert not low()
+    presses["mana"] = 15
+    counts[0] = 370  # 50 drawn so that it reads as 370
+    assert low()  # 55 left, not 370
+    assert "read 370, but 70 were read and 15 drunk since: a misread, going by 55" in caplog.text
+    counts[0] = 300  # bought in town
+    assert not low()
+    presses["mana"] = 30
+    counts[0] = 270
+    assert not low()
