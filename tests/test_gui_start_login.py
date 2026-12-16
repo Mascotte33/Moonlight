@@ -40,6 +40,7 @@ def test_only_an_unheld_start_logs_in(
         _start_error="",
         _retry_at=0.0,
         _recalibrate=False,
+        _standby=None,
     )
     GuiApp.start_bot(app, raise_client=raise_client)
     assert seen == [login]
