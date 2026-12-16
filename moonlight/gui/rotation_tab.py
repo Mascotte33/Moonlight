@@ -23,17 +23,34 @@ from moonlight.gui.loop_factory import CONFIGS_DIR, config_names, config_path, p
 from moonlight.gui.settings_tab import ROTATION_OPTIONS
 from moonlight.gui.tab_base import Label, Row, Tab, row_button, row_entry, section
 
-__all__ = ["ProfileRotation", "RotationTab", "profile_rotations", "set_profile_rotation"]
+__all__ = [
+    "NEXT_STATUS",
+    "STATUS_MARKS",
+    "ProfileRotation",
+    "RotationTab",
+    "profile_rotations",
+    "set_profile_rotation",
+]
 
 
 @dataclass(frozen=True)
 class ProfileRotation:
-    """One profile's row: its name, level range and Cavebot Rotate tick."""
+    """One profile's row: its name, level range, Cavebot Rotate tick and route status."""
 
     name: str
     min_level: int
     max_level: int
     rotate: bool
+    status: str = "unknown"
+
+
+#: Route status -> (mark, colour); a click on the mark goes to the next one.
+STATUS_MARKS = {
+    "unknown": ("?", theme.AMBER),
+    "works": ("\u2714", theme.LIFE),
+    "broken": ("\u2718", theme.BLOOD),
+}
+NEXT_STATUS = {"unknown": "works", "works": "broken", "broken": "unknown"}
 
 
 #: Profile path -> (its files' stamps when read, its row). Every saved option
@@ -61,7 +78,7 @@ def profile_rotations(configs_dir: str | Path = CONFIGS_DIR) -> list[ProfileRota
             cfg = BotConfig.load(path)
         except ConfigError:
             continue
-        row = ProfileRotation(name, cfg.min_level, cfg.max_level, cfg.rotate)
+        row = ProfileRotation(name, cfg.min_level, cfg.max_level, cfg.rotate, cfg.route_status)
         _READ[str(path)] = (stamp, row)
         rows.append(row)
     return rows
@@ -86,14 +103,18 @@ def _routes_stamp() -> object:
 
 
 def set_profile_rotation(row: ProfileRotation, configs_dir: str | Path = CONFIGS_DIR) -> None:
-    """Save *row*'s level range and tick into its profile file.
+    """Save *row*'s level range, tick and route status into its profile file.
 
     Raises:
         ConfigError: For a bad range (negative, or min over max); nothing is saved then.
     """
     path = config_path(row.name, configs_dir)
     cfg = replace(
-        BotConfig.load(path), min_level=row.min_level, max_level=row.max_level, rotate=row.rotate
+        BotConfig.load(path),
+        min_level=row.min_level,
+        max_level=row.max_level,
+        rotate=row.rotate,
+        route_status=row.status,
     ).validate()
     cfg.save(path)
 
@@ -133,7 +154,8 @@ class RotationTab(Tab):
             box,
             text=(
                 "Cavebot rotation picks a ticked profile whose levels hold the character's"
-                " level. Max 0: never picked."
+                " level. Max 0: never picked. Works: click the mark to set whether the route"
+                " works (green tick), is not tested yet (yellow ?) or does not work (red cross)."
             ),
             anchor="w",
             justify="left",
@@ -144,6 +166,8 @@ class RotationTab(Tab):
         self._table.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, theme.PAD))
         self._names: list[str] = []
         self._cells: dict[str, tuple[ctk.CTkEntry, ctk.CTkEntry, ctk.CTkCheckBox]] = {}
+        self._marks: dict[str, ctk.CTkButton] = {}
+        self._status: dict[str, str] = {}
         self.lbl_msg = Label(box, text="", anchor="w", text_color=theme.BLOOD)
         self.lbl_msg.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
         self._fill_profiles()
@@ -171,13 +195,23 @@ class RotationTab(Tab):
                     entry.insert(0, str(value))
             if bool(tick.get()) != r.rotate:  # each tick redraws its box (~6 ms)
                 (tick.select if r.rotate else tick.deselect)()
+            if self._status.get(r.name) != r.status:
+                self._show_status(r.name, r.status)
+
+    def _show_status(self, name: str, status: str) -> None:
+        mark, colour = STATUS_MARKS.get(status, STATUS_MARKS["unknown"])
+        self._status[name] = status
+        self._marks[name].configure(text=mark, text_color=colour)
 
     def _build_rows(self, names: list[str]) -> None:
         for widget in self._table.winfo_children():
             widget.destroy()
         self._cells.clear()
+        self._marks.clear()
+        self._status.clear()
         self._names = names
-        for col, text in enumerate(("Profile", "Min level", "Max level", "Cavebot Rotate")):
+        headings = ("Profile", "Min level", "Max level", "Cavebot Rotate", "Works")
+        for col, text in enumerate(headings):
             Label(self._table, text=text, anchor="w", text_color=theme.TEXT_DIM).grid(
                 row=0, column=col, sticky="w", padx=(0, theme.PAD), pady=(0, theme.UNIT)
             )
@@ -192,12 +226,33 @@ class RotationTab(Tab):
             high.grid(row=i, column=2, sticky="w", padx=(0, theme.PAD), pady=1)
             tick = ctk.CTkCheckBox(self._table, text="", width=24, command=save)
             tick.grid(row=i, column=3, sticky="w", pady=1)
+            mark = ctk.CTkButton(
+                self._table,
+                text="?",
+                width=32,
+                fg_color="transparent",
+                hover_color=theme.HOVER,
+                font=ctk.CTkFont(size=16, weight="bold"),
+                command=partial(self._next_status, name),
+            )
+            mark.grid(row=i, column=4, sticky="w", pady=1)
             self._cells[name] = (low, high, tick)
+            self._marks[name] = mark
+
+    def _next_status(self, name: str) -> None:
+        self._show_status(name, NEXT_STATUS[self._status.get(name, "unknown")])
+        self._save(name)
 
     def _save(self, name: str) -> None:
         low, high, tick = self._cells[name]
         try:
-            row = ProfileRotation(name, _level(low.get()), _level(high.get()), bool(tick.get()))
+            row = ProfileRotation(
+                name,
+                _level(low.get()),
+                _level(high.get()),
+                bool(tick.get()),
+                self._status.get(name, "unknown"),
+            )
             set_profile_rotation(row)
         except ConfigError as exc:
             self.lbl_msg.configure(text=f"{name}: {exc}")

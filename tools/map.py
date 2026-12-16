@@ -2,10 +2,10 @@
 """Look at the game map and check a route's legs, for building routes by hand.
 
 Usage:
-    python tools/map.py show MountSternumUndeads          # the route's area as a PNG
-    python tools/map.py show MountSternumUndeads --floor 8
+    python tools/map.py show "MountSternumUndeads 30-60"          # the route's area as a PNG
+    python tools/map.py show "MountSternumUndeads 30-60" --floor 8
     python tools/map.py area 32369,32241,7 --size 80        # any area, spot marked
-    python tools/map.py check MountSternumUndeads           # legs with no walkable path
+    python tools/map.py check "MountSternumUndeads 30-60"           # legs with no walkable path
     python tools/map.py check --all                         # every route in data/waypoints
     python tools/map.py stairs 32369,32241,7 --size 20      # floor changes near a sqm
     python tools/map.py find depot --near 32369,32241,7     # client markers + route town spots

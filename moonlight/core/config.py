@@ -80,6 +80,7 @@ __all__ = [
     "DEFAULT_CONFIG_FILE",
     "ECHO_RAID_CHOICES",
     "MODULES",
+    "ROUTE_STATUSES",
     "BotConfig",
     "file_stamp",
     "type_hints",
@@ -196,6 +197,10 @@ def file_stamp(path: Path) -> object:
     return (str(path.resolve()), *stamps)
 
 
+#: A profile's ``route_status`` values (Rotation tab).
+ROUTE_STATUSES = ("works", "unknown", "broken")
+
+
 @dataclass(frozen=True)
 class BotConfig:
     """Everything needed to build and run the bot (see the module docstring)."""
@@ -221,6 +226,9 @@ class BotConfig:
     max_level: int = 0
     #: Ticked ("Cavebot Rotate"): ``cavebot_rotate`` may pick this profile.
     rotate: bool = False
+    #: Does the route work: "works", "unknown" (not tested yet) or "broken"
+    #: (Rotation tab: green tick, yellow question mark, red cross).
+    route_status: str = "unknown"
     loop: LoopConfig = field(default=LoopConfig(), metadata=_MACHINE)
     #: Clicker mode (F-14): closed loop by default; open loop if T33 HIL
     #: shows the rendered cursor cannot be captured.
@@ -456,6 +464,8 @@ class BotConfig:
             or (self.max_level and self.min_level > self.max_level)
         ):
             raise ConfigError("levels: min must be 0..max (0 and 0: no level range)")
+        if self.route_status not in ROUTE_STATUSES:
+            raise ConfigError(f"route_status: {self.route_status!r} is not one of {ROUTE_STATUSES}")
         try:
             GameLoop._validate_config(self.loop)
             sections: tuple[Any, ...] = (
