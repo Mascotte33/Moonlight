@@ -9,12 +9,14 @@ the module switches, which each module's tab shows too
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 import urllib.request
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from tkinter import messagebox
 
 import customtkinter as ctk
@@ -23,6 +25,7 @@ from moonlight.core.config import ConfigError
 from moonlight.core.state import WorldState
 from moonlight.gui import theme
 from moonlight.gui.loop_factory import (
+    CONFIGS_DIR,
     config_names,
     delete_config,
     load_real_config,
@@ -107,6 +110,36 @@ def card_values(stats: dict[str, object], snap: WorldState) -> dict[str, str]:
 
 
 # doc: docs/prs/gui-log.md#one-log-each
+def profile_levels(configs_dir: str | Path = CONFIGS_DIR) -> dict[str, tuple[int, int]]:
+    """Each saved profile's level range (0, 0 when unreadable)."""
+    levels = {}
+    for path in Path(configs_dir).glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            levels[path.stem] = (int(data.get("min_level", 0)), int(data.get("max_level", 0)))
+        except (OSError, ValueError, AttributeError):
+            levels[path.stem] = (0, 0)
+    return levels
+
+
+def matching_profiles(
+    names: list[str], query: str, levels: dict[str, tuple[int, int]] | None = None
+) -> list[str]:
+    """The profiles the search box *query* finds, in *names* order.
+
+    Every word must match: a number is a level the profile's range holds
+    ("crimson 20"), any other word a piece of the name, case and ``'`` ignored.
+    """
+    words = query.lower().replace("'", "").split()
+    found = []
+    for name in names:
+        plain = name.lower().replace("'", "")
+        low, high = (levels or {}).get(name, (0, 0))
+        if all((low <= int(w) <= high) if w.isdigit() else w in plain for w in words):
+            found.append(name)
+    return found
+
+
 def recent_errors(log: LogFeed) -> str:
     """The last 20 warning and error lines, newest first, or "No errors"."""
     lines = log.text(20, levels=("warn", "error")).splitlines()
@@ -224,6 +257,16 @@ class DashboardTab(Tab):
     def _build_profile(self, parent: ctk.CTkFrame) -> None:
         box = section(parent, "Profile")
         box.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 0))
+        find = Row(box)
+        find.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self.ent_search = ctk.CTkEntry(
+            find, width=240, placeholder_text="Search: name or level (crimson 20)"
+        )
+        self.ent_search.pack(side="left")
+        self.ent_search.bind("<KeyRelease>", self._on_search)
+        self.ent_search.bind("<Return>", self._on_search_enter)
+        self.lbl_found = Label(find, text="", anchor="w", text_color=theme.TEXT_DIM)
+        self.lbl_found.pack(side="left", padx=theme.PAD)
         row = Row(box)
         row.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         self.menu_profile = ctk.CTkOptionMenu(
@@ -255,10 +298,33 @@ class DashboardTab(Tab):
 
     def _show_picked(self) -> None:
         """The dropdown follows a pick made elsewhere (level rotation)."""
-        self.menu_profile.configure(values=config_names())
+        self.menu_profile.configure(values=self._found() or config_names())
         self.menu_profile.set(picked_config().stem)
 
+    def _found(self) -> list[str]:
+        query = self.ent_search.get()
+        names = config_names()
+        levels = profile_levels() if any(w.isdigit() for w in query.split()) else None
+        return matching_profiles(names, query, levels)
+
+    def _on_search(self, _event: object = None) -> None:
+        """The dropdown lists only what the search box finds; nothing is picked yet."""
+        found = self._found()
+        query = self.ent_search.get().strip()
+        self.menu_profile.configure(values=found or ["(none found)"])
+        self.lbl_found.configure(text=f"{len(found)} found" if query else "")
+
+    def _on_search_enter(self, _event: object = None) -> None:
+        """Enter picks the first profile found."""
+        found = self._found()
+        if found:
+            self.menu_profile.set(found[0])
+            self._on_pick(found[0])
+
     def _on_pick(self, name: str) -> None:
+        if name == "(none found)":
+            self.menu_profile.set(picked_config().stem)
+            return
         self.ctx.pick_config(name)
         self.lbl_profile.configure(text=f"picked {name}")
 

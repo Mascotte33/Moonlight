@@ -61,3 +61,32 @@ def test_hardware_id_is_the_mac_address() -> None:
     assert hardware_id(0x0A1B2C3D4E5F) == "0a:1b:2c:3d:4e:5f"
     with pytest.raises(OSError):
         hardware_id(0x010000000000)  # the random-node bit: no card found
+
+
+def test_the_search_box_finds_by_name_pieces_and_level(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from moonlight.gui.dashboard_tab import matching_profiles, profile_levels
+
+    for name, low, high in (
+        ("Targuna Crimson Court", 12, 40),
+        ("Forest Fury Carlin", 40, 999),
+        ("Yalahar Elves", 35, 60),
+    ):
+        (tmp_path / f"{name}.json").write_text(json.dumps({"min_level": low, "max_level": high}))
+    names = sorted(p.stem for p in tmp_path.glob("*.json"))
+    levels = profile_levels(tmp_path)
+    assert matching_profiles(names, "") == names
+    assert matching_profiles(names, "CARL") == ["Forest Fury Carlin"]
+    assert matching_profiles(names, "fury carlin") == ["Forest Fury Carlin"]
+    assert matching_profiles(names, "fury venore") == []
+    assert matching_profiles(names, "38", levels) == ["Targuna Crimson Court", "Yalahar Elves"]
+    assert matching_profiles(names, "elves 70", levels) == []
+
+
+def test_an_apostrophe_is_ignored() -> None:
+    from moonlight.gui.dashboard_tab import matching_profiles
+
+    assert matching_profiles(["Forest Fury Ab'Dendriel"], "abdendriel") == [
+        "Forest Fury Ab'Dendriel"
+    ]
