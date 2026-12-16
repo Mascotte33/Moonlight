@@ -65,11 +65,9 @@ def test_profiles_start_unticked_and_keep_their_tick(tmp_path: Path) -> None:
     assert BotConfig.load(tmp_path / "a.json").rotate is True
 
 
-def test_the_tick_sits_under_max_level() -> None:
-    fields = [o.field for o in PROFILE_OPTIONS]
-    assert fields[fields.index("max_level") + 1] == "rotate"
-    assert PROFILE_OPTIONS[fields.index("rotate")].label == "Cavebot Rotate"
-    assert PROFILE_OPTIONS[fields.index("rotate")].control == "checkbox"
+def test_the_dashboard_has_no_cavebot_rotate_tick() -> None:
+    """The tick is set on the Rotation tab only (2026-12-16)."""
+    assert "rotate" not in [o.field for o in PROFILE_OPTIONS]
 
 
 def test_no_fitting_profile_keeps_the_running_one(profiles: Path) -> None:
