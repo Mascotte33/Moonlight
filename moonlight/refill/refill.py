@@ -62,6 +62,9 @@ def supplies_low(
         return None
     given = threading.local()
     one_at_a_time = threading.Lock()
+    #: Numbers an unreadable read already sent to town: a second unreadable read
+    #: goes on hunting (no town loop), until the number reads again.
+    refilled_unread: set[str] = set()
 
     def frame() -> np.ndarray:
         shot: np.ndarray | None = getattr(given, "frame", None)
@@ -90,13 +93,23 @@ def supplies_low(
         for field, name, below in checks:
             LAST_READ[field] = got[field]
             n = got[field][0]
-            if n is None:  # unknown never sends the bot to town
+            if n is None and field == "refill.cap_below":
                 logger.info("check: %s ? | continue", name)
+            elif n is None and field in refilled_unread:
+                logger.warning("check: %s ? (does not read, refilled once) | continue", name)
+            elif n is None:
+                # 2026-12-16 02:59: two "MP pots ? | continue" and the bot hunted
+                # until it had no potions left, and died.
+                refilled_unread.add(field)
+                due = True
+                logger.warning("check: %s ? (does not read) | refill", name)
             elif n < below:
                 due = True
                 logger.info("check: %s %d < %d | refill", name, n, below)
             else:
                 logger.info("check: %s %d >= %d | continue", name, n, below)
+            if n is not None:
+                refilled_unread.discard(field)
         return due
 
     return low

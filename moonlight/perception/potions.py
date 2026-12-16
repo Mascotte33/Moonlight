@@ -14,8 +14,10 @@ checkered slot of a potion you have none of) counts 0.
 
 # doc: docs/prs/potion-count.md#potion-sprites
 
-A count that cannot be read is unknown: it never triggers a refill, only a
-log line (an unknown digit is logged as its picture, to add to ``DIGITS``).
+A count that cannot be read is unknown: the refill check goes to town on it
+(once, until a count reads again). The digit that did not read is logged as
+its picture (to add to ``DIGITS``) and the slot is saved in
+``logs/potion_unknown``.
 
 # doc: docs/prs/potion-count.md#potion-count
 """
@@ -23,6 +25,7 @@ log line (an unknown digit is logged as its picture, to add to ``DIGITS``).
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -38,7 +41,8 @@ logger = logging.getLogger(__name__)
 POTION_TEMPLATES_DIR = Path("data/templates/potions")
 #: Slot pictures whose count did not read, to add their digits to ``DIGITS``.
 UNKNOWN_SHOTS_DIR = Path("logs") / "potion_unknown"
-#: At most this many of them are kept.
+#: At most this many of them are kept, the newest (the folder was full from
+#: 2026-12-10 on and no new shape was kept).
 UNKNOWN_SHOTS_MAX = 50
 TYPES = ("health", "mana", "spirit")
 #: Largest mean squared colour difference per mask pixel that counts as a match.
@@ -79,6 +83,9 @@ DIGITS = {
     ".###/#.../####/#..#/#..#/####": "6",
     "####/...#/..#./.##./.#../##..": "7",
     "###./#..#/#..#/####/..##/###.": "9",
+    # Linux client 2026-12-10, 303-335 mana potions: every 3xx count was unknown
+    ".###/...#/..##/...#/...#/####": "3",
+    ".###/#..#/####/#.##/#..#/####": "8",
 }
 
 
@@ -143,23 +150,30 @@ def read_count(slot: np.ndarray) -> int | None:
     top off); the rows whose glyphs all read and match closest win.
     """
     best: tuple[int, str] | None = None
-    unknown = ""
+    #: The glyph that did not read in the rows that read the most digits before it
+    #: (the last rows tried were logged before: the wrong shape, 2026-12-16).
+    unknown: tuple[int, str] = (-1, "")
     for shift in (0, -1, 1, -2, 2):
         rows = slice(COUNT_ROWS.start + shift, COUNT_ROWS.stop + shift)
         lit = slot[rows].astype(np.int32).sum(axis=2) >= 400
-        text, cost, unknown = _read_rows(lit)
+        text, cost, glyph = _read_rows(lit)
         if text and (best is None or cost < best[0]):
             best = (cost, text)
         if text and cost == 0:
             break
+        if text is None and cost > unknown[0]:
+            unknown = (cost, glyph)
     if best is None:
-        logger.info("potions: unknown digit %s", unknown)
+        logger.warning("potions: count does not read, unknown digit %s", unknown[1])
         return None
     return int(best[1])
 
 
 def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
-    """The digits in *lit*, how far from known shapes, and the last glyph that did not read."""
+    """The digits in *lit*, how far from known shapes, and the last glyph that did not read.
+
+    When a glyph does not read: None, how many digits read before it, and it.
+    """
     cols = np.asarray(lit.any(axis=0))
     text, cost, x = "", 0, 0
     while x < len(cols):
@@ -173,22 +187,50 @@ def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
         x = end
         if part.sum() < MIN_GLYPH_PIXELS:
             continue
-        glyph = "/".join("".join("#" if v else "." for v in row) for row in part)
-        if glyph in DIGITS:
-            if not DIGITS[glyph].isdigit():
-                return None, 0, glyph
-            text += DIGITS[glyph]
-            continue
-        digit, dist = _nearest(part)
-        if digit is None:
-            # A new shape one pixel closer to one digit than to the next: better
-            # than an unknown count, which never triggers a refill (2026-12-01).
-            digit, dist = _nearest(part, share=SECOND_SHARE, margin=1)
-        if digit is None:
-            return None, 0, glyph
-        text += digit
+        digits, dist = _glyph(part)
+        if digits is None and part.shape[1] >= 2 * MIN_DIGIT_WIDTH:
+            digits, dist = _touching(part)
+        if digits is None:
+            return None, len(text), _text(part)
+        text += digits
         cost += dist
     return text or None, cost, ""
+
+
+#: The narrowest digit (a 1) in columns, for splitting digits that touch.
+MIN_DIGIT_WIDTH = 3
+
+
+def _text(part: np.ndarray) -> str:
+    return "/".join("".join("#" if v else "." for v in row) for row in part)
+
+
+def _glyph(part: np.ndarray) -> tuple[str | None, int]:
+    """The digit of one glyph and how far from its shape (None: unknown)."""
+    glyph = _text(part)
+    if glyph in DIGITS:
+        return (DIGITS[glyph], 0) if DIGITS[glyph].isdigit() else (None, 0)
+    digit, dist = _nearest(part)
+    if digit is None:
+        # A new shape one pixel closer to one digit than to the next: better
+        # than an unknown count (2026-12-01).
+        digit, dist = _nearest(part, share=SECOND_SHARE, margin=1)
+    return digit, dist
+
+
+def _touching(part: np.ndarray) -> tuple[str | None, int]:
+    """Two digits drawn touching (the bars of 44, 2026-12-10): the split
+    column where both halves read closest."""
+    best: tuple[int, str] | None = None
+    for cut in range(MIN_DIGIT_WIDTH, part.shape[1] - MIN_DIGIT_WIDTH + 1):
+        left, right = part[:, :cut], part[:, cut:]
+        if left.sum() < MIN_GLYPH_PIXELS or right.sum() < MIN_GLYPH_PIXELS:
+            continue
+        a, da = _glyph(left)
+        b, db = _glyph(right)
+        if a is not None and b is not None and (best is None or da + db < best[0]):
+            best = (da + db, a + b)
+    return (None, 0) if best is None else (best[1], best[0])
 
 
 def _save_unknown(pic: np.ndarray) -> None:
@@ -196,11 +238,12 @@ def _save_unknown(pic: np.ndarray) -> None:
     logged glyph alone was the last row shift tried, not enough to add it)."""
     try:
         UNKNOWN_SHOTS_DIR.mkdir(parents=True, exist_ok=True)
-        kept = sorted(UNKNOWN_SHOTS_DIR.glob("*.png"))
-        if len(kept) >= UNKNOWN_SHOTS_MAX:
-            return
-        name = f"{len(kept):03d}.png"
-        cv2.imwrite(str(UNKNOWN_SHOTS_DIR / name), cv2.cvtColor(pic, cv2.COLOR_RGB2BGR))
+        kept = sorted(UNKNOWN_SHOTS_DIR.glob("*.png"), key=lambda p: p.stat().st_mtime)
+        for old in kept[: max(0, len(kept) - UNKNOWN_SHOTS_MAX + 1)]:
+            old.unlink()
+        path = UNKNOWN_SHOTS_DIR / time.strftime("%Y%m%d-%H%M%S.png")
+        cv2.imwrite(str(path), cv2.cvtColor(pic, cv2.COLOR_RGB2BGR))
+        logger.warning("potions: slot picture kept in %s", path)
     except (OSError, cv2.error) as exc:
         logger.debug("potions: could not keep the slot picture: %s", exc)
 
