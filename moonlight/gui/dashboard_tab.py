@@ -32,6 +32,7 @@ from moonlight.gui.loop_factory import (
     picked_config,
     save_config_as,
 )
+from moonlight.gui.search_picker import SearchPicker
 from moonlight.gui.settings_tab import PROFILE_OPTIONS
 from moonlight.gui.state_bridge import LogFeed
 from moonlight.gui.tab_base import (
@@ -257,26 +258,16 @@ class DashboardTab(Tab):
     def _build_profile(self, parent: ctk.CTkFrame) -> None:
         box = section(parent, "Profile")
         box.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 0))
-        find = Row(box)
-        find.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        self.ent_search = ctk.CTkEntry(
-            find, width=240, placeholder_text="Search: name or level (crimson 20)"
-        )
-        self.ent_search.pack(side="left")
-        self.ent_search.bind("<KeyRelease>", self._on_search)
-        self.ent_search.bind("<Return>", self._on_search_enter)
-        self.lbl_found = Label(find, text="", anchor="w", text_color=theme.TEXT_DIM)
-        self.lbl_found.pack(side="left", padx=theme.PAD)
         row = Row(box)
         row.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
-        self.menu_profile = ctk.CTkOptionMenu(
+        self.menu_profile = SearchPicker(
             row,
-            values=config_names() or [picked_config().stem],
+            names=config_names,
+            find=lambda names, query: matching_profiles(
+                names, query, profile_levels() if any(w.isdigit() for w in query.split()) else None
+            ),
             command=self._on_pick,
-            width=240,
-            fg_color=theme.RAISED,
-            button_color=theme.RAISED,
-            button_hover_color=theme.HOVER,
+            width=300,
         )
         self.menu_profile.set(picked_config().stem)
         self.menu_profile.pack(side="left")
@@ -297,34 +288,10 @@ class DashboardTab(Tab):
         self.ctx.config_listeners.append(self._show_picked)
 
     def _show_picked(self) -> None:
-        """The dropdown follows a pick made elsewhere (level rotation)."""
-        self.menu_profile.configure(values=self._found() or config_names())
+        """The field follows a pick made elsewhere (level rotation)."""
         self.menu_profile.set(picked_config().stem)
 
-    def _found(self) -> list[str]:
-        query = self.ent_search.get()
-        names = config_names()
-        levels = profile_levels() if any(w.isdigit() for w in query.split()) else None
-        return matching_profiles(names, query, levels)
-
-    def _on_search(self, _event: object = None) -> None:
-        """The dropdown lists only what the search box finds; nothing is picked yet."""
-        found = self._found()
-        query = self.ent_search.get().strip()
-        self.menu_profile.configure(values=found or ["(none found)"])
-        self.lbl_found.configure(text=f"{len(found)} found" if query else "")
-
-    def _on_search_enter(self, _event: object = None) -> None:
-        """Enter picks the first profile found."""
-        found = self._found()
-        if found:
-            self.menu_profile.set(found[0])
-            self._on_pick(found[0])
-
     def _on_pick(self, name: str) -> None:
-        if name == "(none found)":
-            self.menu_profile.set(picked_config().stem)
-            return
         self.ctx.pick_config(name)
         self.lbl_profile.configure(text=f"picked {name}")
 
