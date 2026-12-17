@@ -167,7 +167,8 @@ def _bar_tops(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[
     spots = cv2.findNonZero(cv2.bitwise_and(run[:-3], run[3:]))
     if spots is None:
         return []
-    xs, ys = spots.reshape(-1, 2).T
+    pts = spots.reshape(-1, 2).astype(np.intp)
+    xs, ys = pts[:, 0], pts[:, 1]
     right = xs + BAR_W - 1
     # The fill of a nearly dead creature is dark red, darker than _FILL
     # (owner 2026-12-15: "deep red/black" targets were left): red alone counts.

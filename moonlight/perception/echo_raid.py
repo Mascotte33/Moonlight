@@ -66,7 +66,8 @@ def find_echo_raids(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[
     if not cv2.countNonZero(core):
         return []
     # Few pixels pass the bounds: the colour checks run on those alone.
-    xs, ys = cv2.findNonZero(core).reshape(-1, 2).T
+    pts = cv2.findNonZero(core).reshape(-1, 2).astype(np.intp)
+    xs, ys = pts[:, 0], pts[:, 1]
     red, green, blue = (crop[ys, xs, i].astype(np.int16) for i in range(3))
     bad = (red - green < _CORE_RED_OVER_GREEN) | (green - blue < _CORE_GREEN_OVER_BLUE)
     if bad.all():
