@@ -47,6 +47,7 @@ from moonlight.cavebot.route_plan import (  # noqa: E402
     CITY_DEPOTS,
     SPAWNS_FILE,
     FloorMap,
+    Link,
     find_path,
     known_floor_kinds,
     load_floor_map,
@@ -89,6 +90,33 @@ TRAVEL_FROM = {
 }  # Kazordoon: Mount Sternum Undeads' block jumps into its own refill walk
 #: Floor change actions; one a saved route does not use the same way is a guess.
 FLOOR_ACTIONS = ("stairs", "ladder", "rope", "step")
+
+
+#: Ways the walk map lacks, from the owner's answers (``find_gaps.py`` pictures):
+#: ``at_x,at_y,at_z,to_x,to_y,to_z,action`` per line; action is what the bot does
+#: on the at sqm (rope, ladder, stairs, shovel, "step w", "boat yalahar", "script
+#: door_up"; several joined by ";", e.g. "say hi;say pass;say arena") or "walk"
+#: when it just walks over to the to sqm.
+EXTRA_LINKS = ROOT / "data" / "extra_links.csv"
+
+
+def add_extra_links(floors: FloorMap, path: Path = EXTRA_LINKS) -> int:
+    """Add *path*'s links to *floors*; how many."""
+    if not path.exists():
+        return 0
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split(",", 6)  # the action may hold commas: "npc Tarak: passage, yes"
+        at = (int(parts[0]), int(parts[1]), int(parts[2]))
+        to = (int(parts[3]), int(parts[4]), int(parts[5]))
+        action = parts[6].strip()
+        actions = () if action == "walk" else tuple(a.strip() for a in action.split(";"))
+        link = Link(at, to, actions)
+        floors.links.setdefault(at, []).append(link)
+        count += 1
+    return count
 
 
 @dataclass
@@ -360,6 +388,7 @@ def main() -> None:
     config = route_tool.load_real_config()
     routes_dir, configs = Path(config.routes_dir), ROOT / "profiles"
     floors = load_floor_map(MAP_DIR, routes_dir)
+    add_extra_links(floors)
     known = known_floor_kinds(routes_dir)
     results = []
     for hunt in hunts:

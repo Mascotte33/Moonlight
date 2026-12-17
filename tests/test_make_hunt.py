@@ -92,3 +92,27 @@ def test_the_landing_is_the_next_sqm_on_another_floor() -> None:
     ]
     assert floor_pictures.landing(waypoints, 0) == (1, 2, 6)
     assert floor_pictures.landing(waypoints[:2], 0) is None
+
+
+def test_a_link_walks_onto_its_far_side_and_extra_links_keep_commas(tmp_path: Path) -> None:
+    from moonlight.cavebot.route_plan import FloorMap, Link
+
+    door = Link((32862, 31107, 7), (32862, 31109, 7), ("script door_down",))
+    assert make_hunt.steps_lines([door], 8) == [
+        "32862 31107 7 stand",
+        "script door_down",
+        "32862 31109 7 walk",  # through the door, not round it
+    ]
+    extra = tmp_path / "extra_links.csv"
+    extra.write_text(
+        "# a note\n"
+        "32940,31183,7,32915,31199,7,npc Tarak: passage, yes\n"
+        "32688,31188,7,32688,31193,7,say hi;say pass;say arena\n"
+        "1,2,7,3,4,7,walk\n",
+        encoding="utf-8",
+    )
+    floors = FloorMap(cost=None, known={})  # type: ignore[arg-type]
+    assert make_hunt.add_extra_links(floors, extra) == 3
+    assert floors.links[32940, 31183, 7][0].actions == ("npc Tarak: passage, yes",)
+    assert floors.links[32688, 31188, 7][0].actions == ("say hi", "say pass", "say arena")
+    assert floors.links[1, 2, 7][0].actions == ()

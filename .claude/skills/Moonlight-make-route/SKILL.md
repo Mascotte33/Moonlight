@@ -25,6 +25,13 @@ owner answers "picture 3: ladder"); apply with `python tools/floor_pictures.py s
 in the Rotation tab or `python tools/route_status.py set "<Profile>" works`. Use steps 1-3 when
 the tool says NOT MADE, or for a hunt that needs special scripts, lures or a hand-picked loop.
 
+NOT MADE with "no city depot reachable": run `python tools/find_gaps.py hunts.json --only NAME`.
+Look the place up on TibiaWiki first (gate mechanisms, guards, ferries, dives, quest doors). Ask
+the owner only what the wiki can't settle, and before any video ask the owner (name the video).
+Every question: send the `logs/gaps/NN_*.png` picture and write `x y z note` to
+`logs/map_goto.txt` (the bot's Map tab rings it). Put the answer in `data/extra_links.csv`
+(format in README "When the walk map has no way in") and run make_hunt again.
+
 ## 1. Locate the hunt
 
 The owner names the hunt loosely ("venore amazon camp"). Find it yourself:

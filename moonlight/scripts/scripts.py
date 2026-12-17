@@ -148,7 +148,10 @@ def parse_timers(text: str) -> list[tuple[str, float]]:
 
 
 #: Game-grid (column, row) step to the tile next to the player per screen side.
-_SCREEN_STEPS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+_SCREEN_STEPS = {
+    "up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0),
+    "up_left": (-1, -1), "up_right": (1, -1), "down_left": (-1, 1), "down_right": (1, 1),
+}  # fmt: skip
 
 
 class Bot:
@@ -228,13 +231,14 @@ class Bot:
 
     # doc: docs/prs/near-targeting.md#door-scripts
     def use_tile_next_to_player(self, direction: str, right: bool = True) -> list[Command]:
-        """Right-click (use) the tile next to the player: "up", "down", "left" or "right".
+        """Right-click (use) the tile next to the player: "up", "down", "left", "right"
+        or a corner ("up_left", "down_right", ...).
         ``right=False`` left-clicks it: the target of a "use with crosshair" hotkey."""
         from moonlight.perception.corpses import slot_ring
         from moonlight.perception.creatures import PLAYER_SLOT
 
         if direction not in _SCREEN_STEPS:
-            raise ValueError(f"direction {direction!r} is not up, down, left or right")
+            raise ValueError(f"direction {direction!r} is not one of {', '.join(_SCREEN_STEPS)}")
         grid = self._runner.game_grid
         if grid is None:
             raise RuntimeError("bot.use_tile_next_to_player needs the game_grid region")

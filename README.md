@@ -254,6 +254,33 @@ potions 30%, strong ones from level 70. Nothing that exists is overwritten; a hu
 build (no spawns, no depot the walk map reaches, a route the bot would refuse) is named with the
 reason.
 
+#### When the walk map has no way in
+
+```bash
+python tools/find_gaps.py hunts.json --start 1       # one numbered picture per cut-off hunt, logs/gaps/
+echo "32884 31157 7 the Sunken gate" > logs/map_goto.txt   # the bot's Map tab jumps there, red ring
+```
+
+`find_gaps.py` walks the map from the hunt and from the nearest depot and pictures where the two
+come closest: a wide view with the close-up boxed, then the close-up with HUNT SIDE and TOWN SIDE.
+What the map lacks there (a door, a gate, a guard, a ferry, a hole, a dive) goes into
+`data/extra_links.csv`, which `make_hunt.py` reads:
+
+```
+# at_x,at_y,at_z,to_x,to_y,to_z,action   (several actions joined by ";")
+32862,31107,7,32862,31109,7,script door_down
+32688,31188,7,32688,31193,7,say hi;say pass;say arena
+32940,31183,7,32915,31199,7,npc Tarak: passage, yes
+32884,31157,7,32884,31162,7,script gate_mechanism
+32531,31629,7,32532,31628,8,32531 31628 7 shovel
+32836,31362,7,32856,31549,7,boat vengoth
+32737,31195,7,32728,31194,7,walk
+```
+
+The route stands on `at`, does the actions, then walks onto `to`. `script gate_mechanism` uses a
+Yalahar quarter gate's mechanism (needs the In Service of Yalahar mission of that quarter): it
+right-clicks the tiles round the player, sides then corners, until the player is past the gate.
+
 A made route is a first draft: its floor changes that were never taken in the game are listed,
 and the bank and shop sqm outside the five free cities come from map markers (the building, not
 the NPC). Look at `floor_pictures.py` pictures, fix kinds with `set`, run it once in the game,

@@ -203,6 +203,7 @@ def _print_steps(steps: list[Step], every_sqm: int) -> None:
         if isinstance(step, Link):
             print(*step.at, "stand")
             print(*step.actions, sep="\n")
+            print(*step.to, "walk")  # through the door or gate first, not round it
             walked = 0
             continue
         if isinstance(step, FloorChange):

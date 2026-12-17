@@ -336,6 +336,45 @@ def test_the_door_scripts_right_click_the_tile_next_to_the_player(
     assert r.running is None and not r.failed
 
 
+def _gate_runner(tmp_path: Path, clock: Clock) -> ScriptRunner:
+    source = (Path(__file__).parents[1] / "scripts" / "gate_mechanism.py").read_text()
+    r = runner(tmp_path, clock, gate=source)
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)  # 15 x 11 tiles of 10 px, the player on (7, 5)
+    return r
+
+
+def test_the_gate_mechanism_stops_once_teleported(tmp_path: Path) -> None:
+    from moonlight.core.state import Position
+
+    clock, inp = Clock(), FakeInput()
+    r = _gate_runner(tmp_path, clock)
+    here = WorldState(position=Position(32688, 31188, 7))
+    assert r.start("gate")
+    ticks(r, inp, 4, here)
+    assert inp.sent_lines == ["A 65 55", "C R"]  # left first
+    clock.now = 1.1
+    ticks(r, inp, 3, WorldState(position=Position(32688, 31193, 7)))  # through the gate
+    assert r.running is None and not r.failed
+    assert inp.sent_lines == ["A 65 55", "C R"]
+
+
+def test_the_gate_mechanism_fails_when_the_gate_will_not_move(tmp_path: Path) -> None:
+    from moonlight.core.state import Position
+
+    clock, inp = Clock(), FakeInput()
+    r = _gate_runner(tmp_path, clock)
+    here = WorldState(position=Position(32688, 31188, 7))
+    assert r.start("gate")
+    for step in range(1, 10):
+        ticks(r, inp, 4, here)
+        clock.now = step * 1.1
+    ticks(r, inp, 4, here)
+    assert "not teleported" in r.failed["gate"]
+    assert inp.sent_lines.count("C R") == 8  # every side and corner tried
+    assert "A 85 65" in inp.sent_lines  # down_right
+
+
 def test_drop_when_cap_low_drops_only_under_the_cap() -> None:
     import importlib.util
     from pathlib import Path

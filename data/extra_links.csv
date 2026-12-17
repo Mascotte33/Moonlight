@@ -1,0 +1,57 @@
+# Ways the walk map lacks, from the owner's answers to tools/find_gaps.py pictures (2026-12-16).
+# at_x,at_y,at_z,to_x,to_y,to_z,action  (action on the at sqm; "walk" = just walk over)
+# 1 Yalahar, Mutated Humans quarter wall: stairs up onto the wall and down (owner + video)
+32734,31135,7,32734,31134,6,stairs
+32736,31138,6,32736,31137,5,stairs
+32736,31137,5,32713,31141,5,walk
+32713,31142,5,32712,31141,6,stairs
+32716,31138,6,32715,31139,7,stairs
+32716,31138,7,32715,31138,6,stairs
+32715,31138,6,32713,31141,6,walk
+32713,31141,5,32736,31137,5,walk
+32736,31138,5,32735,31137,6,stairs
+32734,31134,6,32733,31136,7,stairs
+# 1b Yalahar centre -> Mutated Humans quarter: a street the walk map lacks (video 0:28-0:31)
+32737,31195,7,32728,31194,7,walk
+32728,31194,7,32724,31183,7,walk
+32724,31183,7,32722,31172,7,walk
+32722,31172,7,32724,31183,7,walk
+32724,31183,7,32728,31194,7,walk
+32728,31194,7,32737,31195,7,walk
+# 3 Vengoth ferry: Harlow, Yalahar Trade Quarter docks <-> Vengoth west (TibiaWiki Ferryman NPCs; travel_npcs.csv)
+32836,31362,7,32856,31549,7,boat vengoth
+32856,31549,7,32836,31362,7,boat yalahar
+# 3b Yalahar centre -> Trade Quarter: walk the wall top (floor 6), then the stairs down (video "Como chegar em Vengoth" 0:30-0:36, owner OK)
+32826,31269,6,32829,31275,6,walk
+32829,31275,6,32826,31269,6,walk
+# 5 Yalahar guard Hal between Alchemist and Arena quarters: hi, pass, <quarter> (owner; TibiaWiki Yalahar Guard NPCs)
+32688,31188,7,32688,31193,7,say hi;say pass;say arena
+32688,31193,7,32688,31188,7,say hi;say pass;say alchemist
+# 6 Yalahar Magician Quarter: over the walls by steps, copied from the YalaharMagicians route (owner: "the circle is in magician route")
+32840,31163,7,32837,31135,7,32834 31156 7 step w;32834 31154 6 step w;32834 31146 5 step w;32834 31144 6 step w
+32837,31135,7,32860,31129,7,walk
+32860,31129,7,32862,31137,7,32860 31129 7 step s;32860 31132 6 step s
+32862,31137,7,32860,31129,7,32860 31134 7 step w;32860 31132 6 step w
+32860,31129,7,32835,31142,7,walk
+32835,31142,7,32840,31163,7,32835 31142 7 step s;32835 31144 6 step s;32834 31152 5 step s;32834 31154 6 step s
+# 7 Tarak: Monument Tower <-> Sunken Quarter, "hi, passage, yes" (TibiaQA; travel_npcs.csv)
+32940,31183,7,32915,31199,7,npc Tarak: passage, yes
+32915,31199,7,32940,31183,7,npc Tarak: passage, yes
+# 7a Sunken Quarter gate: the Yalahar gate mechanism teleports past the gate (owner; TibiaWiki Teleporters: Mechanism)
+32884,31157,7,32884,31162,7,script gate_mechanism
+32884,31162,7,32884,31157,7,script gate_mechanism
+# 7b Monument Tower: up the rope ladder east of Tarak's dock, then step into a water vortex (helmet of the deep on!) (TibiaWiki Tarak)
+32949,31182,6,32952,31181,9,32949 31182 6 step d
+# 7c back up: walk onto the yellow tile by the vortex landing, you come up at the Monument Tower (owner, picture 7c)
+32950,31181,9,32949,31182,6,32950 31181 9 step w
+# 8 Yalahar Magician Quarter djinn territories: quest doors (Efreet area: Blue Djinn quest; Marid area: Green Djinn quest) (owner; TibiaWiki Magician Quarter)
+32862,31107,7,32862,31109,7,script door_down
+32862,31109,7,32862,31107,7,script door_up
+32835,31109,7,32835,31111,7,script door_down
+32835,31111,7,32835,31109,7,script door_up
+# 9 Northport "The Cave": dig the sand between two mossy stones, rope back up (TibiaWiki The Cave; needs The Isle of Evil mission 5)
+32531,31629,7,32532,31628,8,32531 31628 7 shovel
+32532,31628,8,32531,31629,7,32531 31628 8 rope
+# 9b GUESS, check in game: the magic forcefield at the pocket's north tip leads down into the cave
+32531,31625,8,32530,31622,9,32531 31625 8 step w
+32530,31622,9,32531,31625,8,32530 31622 9 step s
