@@ -95,6 +95,7 @@ CITY_DEPOTS: dict[str, Spot] = {
     "PortHope": (32623, 32746, 7),
     "LibertyBay": (32327, 32835, 7),
     "Svargrond": (32263, 31140, 7),
+    "Issavi": (33920, 31480, 7),
 }
 #: How far (sqm) from its depot sqm you still count as in that city's depot.
 CITY_DEPOT_SQM = 50
