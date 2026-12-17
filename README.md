@@ -238,12 +238,12 @@ python tools/map.py check "BogRaiders 50-100"                # then the usual ch
 
 ```json
 [{"name": "BogRaiders", "min_level": 50, "max_level": 100,
-  "spots": [["*", "Bog Raiders - Route"]], "template": "Yalahar Elves"}]
+  "spots": [["*", "Bog Raiders - Route"]], "template": "Yalahar Elves", "town": ""}]
 ```
 
 Each spot is `[monster, place]` from `data/spawns.json` (`python tools/map.py monsters <Name>`
 lists the places): `*` takes every monster of the place, a place starting with `=` must match
-whole, and a third item `[x, y, radius]` keeps only the spawns that close. `make_hunt.py` keeps
+whole, and a third item `[x, y, radius]` keeps only the spawns that close. `town` (optional, e.g. `"Darashia"`) names the depot city when the nearest one is cut off. `make_hunt.py` keeps
 the busiest spawns on one floor (35 sqm around the busiest one, `--radius`), walks them in a loop,
 picks the nearest city depot the walk map reaches, and writes all five parts. A hunt whose depot
 is Venore, Thais, Carlin or Yalahar gets the start block of the saved route of that city

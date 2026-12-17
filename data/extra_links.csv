@@ -55,3 +55,15 @@
 # 9b GUESS, check in game: the magic forcefield at the pocket's north tip leads down into the cave
 32531,31625,8,32530,31622,9,32531 31625 8 step w
 32530,31622,9,32531,31625,8,32530 31622 9 step s
+# 10 Carlin Cults (TibiaWiki Cults of Tibia Quest/Spoiler): graveyard stairs down (32404,31790), use the Fragile Torch Bearer SW of the stairs,
+#   SW past the coffins through the Key 3520 doors, narrow corridor south, Gate of Deathstruction into the Forbidden Temple.
+#   Not on the bot's map past 32405,31805,8: walk it once in game (the client minimap records it), then add the links here.
+# 11 Terramite Breeding Tunnels (TibiaWiki): dig the loose stone pile in the desert west of Darashia, rope back up; a teleporter at the end leads back to the entrance
+33116,32483,7,33114,32483,8,33115 32483 7 shovel
+33114,32483,8,33116,32483,7,33115 32483 8 rope
+# 12 Darama Terramite Cave, Kha'labal side (TibiaWiki entrance 33104,32697): GUESS a hole above the cave's ladder (33103,32698,8); check in game
+33103,32697,7,33102,32698,8,33103 32698 7 stairs
+33102,32698,8,33103,32697,7,33103 32698 8 ladder
+# 13 Ankrahmun north entrance (TibiaQA: "north entrance of Ankrahmun"): GUESS an open gateway the minimap draws as wall; check in game
+33110,32770,7,33110,32768,7,walk
+33110,32768,7,33110,32770,7,walk

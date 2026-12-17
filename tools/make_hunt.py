@@ -127,6 +127,7 @@ class Hunt:
     spots: list[list[Any]]
     template: str = "Yalahar Elves"
     buy: list[list[Any]] = field(default_factory=list)
+    town: str = ""  # the depot city; empty: the nearest one the walk map reaches
 
 
 def spawns_of(data: list[dict[str, Any]], spots: list[list[Any]]) -> tuple[list[Spot], set[str]]:
@@ -229,12 +230,12 @@ def waypoints_of(lines: list[str]) -> list[dict[str, Any]]:
     return out
 
 
-def pick_town(floors: FloorMap, start: Spot) -> tuple[str, list[Any]] | None:
-    """The nearest city (by walk) whose depot the walk map reaches from *start*."""
+def pick_town(floors: FloorMap, start: Spot, town: str = "") -> tuple[str, list[Any]] | None:
+    """The nearest city (by walk) whose depot the walk map reaches from *start*, or *town*."""
     by_line = sorted(TOWNS, key=lambda c: math.dist(TOWNS[c][0][:2], start[:2]))
     found = []
-    for city in by_line[:3]:
-        steps = find_path(start, TOWNS[city][0], floors, margin=200)
+    for city in [town] if town else by_line[:3]:
+        steps = find_path(start, TOWNS[city][0], floors, margin=400 if town else 200)
         if steps is not None:
             found.append((len(steps), city, steps))
     if not found:
@@ -257,7 +258,7 @@ def build(
         hunt_stops = stops(area, 8)
         centre = (sum(p[0] for p in area) / len(area), sum(p[1] for p in area) / len(area))
         for near_centre in sorted(hunt_stops, key=lambda p: math.dist(p[:2], centre))[:2]:
-            town = pick_town(floors, near_centre)
+            town = pick_town(floors, near_centre, hunt.town)
             if town is not None:
                 break
         if town is not None:
