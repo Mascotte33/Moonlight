@@ -244,6 +244,11 @@ def pick_town(floors: FloorMap, start: Spot, town: str = "") -> tuple[str, list[
     return city, steps
 
 
+def reachable_stops(first: Spot, all_stops: list[Spot], walks: Any) -> list[Spot]:
+    """*first*, then the other stops *walks* (first, stop) says the walk map reaches."""
+    return [first] + [p for p in all_stops if p != first and walks(first, p)]
+
+
 def build(
     hunt: Hunt, data: list[dict[str, Any]], floors: FloorMap, radius: int, every: int
 ) -> dict[str, Any]:
@@ -257,9 +262,13 @@ def build(
             break
         hunt_stops = stops(area, 8)
         centre = (sum(p[0] for p in area) / len(area), sum(p[1] for p in area) / len(area))
-        for near_centre in sorted(hunt_stops, key=lambda p: math.dist(p[:2], centre))[:2]:
+        for near_centre in sorted(hunt_stops, key=lambda p: math.dist(p[:2], centre))[:6]:
             town = pick_town(floors, near_centre, hunt.town)
             if town is not None:
+                # spawns in a closed cage or pocket: left out, not walked to
+                hunt_stops = reachable_stops(
+                    near_centre, hunt_stops, lambda a, b: find_path(a, b, floors) is not None
+                )
                 break
         if town is not None:
             break

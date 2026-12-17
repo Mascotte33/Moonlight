@@ -116,3 +116,12 @@ def test_a_link_walks_onto_its_far_side_and_extra_links_keep_commas(tmp_path: Pa
     assert floors.links[32940, 31183, 7][0].actions == ("npc Tarak: passage, yes",)
     assert floors.links[32688, 31188, 7][0].actions == ("say hi", "say pass", "say arena")
     assert floors.links[1, 2, 7][0].actions == ()
+
+
+def test_stops_the_walk_map_cannot_reach_are_left_out() -> None:
+    caged = (3, 3, 8)
+    reach = {(1, 1, 8), (2, 2, 8)}
+    kept = make_hunt.reachable_stops(
+        (1, 1, 8), [(2, 2, 8), caged, (1, 1, 8)], lambda a, b: b in reach
+    )
+    assert kept == [(1, 1, 8), (2, 2, 8)]

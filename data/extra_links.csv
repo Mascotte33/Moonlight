@@ -67,3 +67,60 @@
 # 13 Ankrahmun north entrance (TibiaQA: "north entrance of Ankrahmun"): GUESS an open gateway the minimap draws as wall; check in game
 33110,32770,7,33110,32768,7,walk
 33110,32768,7,33110,32770,7,walk
+# 14 Vandura Rotworm Cave (Liberty Bay): tibiamaps marker "Rotworms" at 32225,32849,7; dig with shovel, rope back up (GUESS, same as Terramite Tunnels)
+32224,32849,7,32225,32849,8,32225 32849 7 shovel
+32224,32849,8,32224,32849,7,32225 32849 8 rope
+# 15 Nomad Cave secret entrance (TibiaWiki Nomad_Cave: dig the hidden hole at 129.190|127.41, may need several digs; quest door inside needs Arito's Task)
+33213,32552,7,33215,32552,8,33214 32552 7 shovel
+33215,32552,8,33213,32552,7,33214 32552 8 rope
+# 16 Mother of Scarabs Lair north entrance (TibiaWiki: 129.212|127.65; tibiamaps down/up markers) - dig + rope (GUESS kind)
+33237,32577,7,33237,32577,8,33236 32577 7 shovel
+33237,32577,8,33237,32577,7,33236 32577 8 rope
+# 15b Nomad Cave: the quest door inside (Arito's Task) between the hole and the nomads
+33246,32534,8,33248,32534,8,walk
+33248,32534,8,33246,32534,8,walk
+# 17 Nibelor dog sled: Iskan (Svargrond, 126.45|121.107) "passage" -> Nibelor; Nilsor (Nibelor, 126.73|121.68) "passage" -> Svargrond. Needs the Barbarian Test Quest (TibiaWiki Dog_Sled, Iskan, Nilsor)
+32300,31083,7,32328,31045,7,npc Iskan: passage, yes
+32328,31045,7,32300,31083,7,npc Nilsor: passage, yes
+# 18 Edron Captain Seahorse <-> Krailos Captain Pelagia (TibiaWiki Captain_Pelagia: passages to Edron)
+33175,31765,6,33491,31712,6,boat krailos
+33491,31712,6,33175,31765,6,boat edron
+# 19 Svargrond Buddel (travel_npcs.csv 32255,31197; wiki 125.254|121.219 is on an unmapped pier) <-> Okolnir Buddel (125.225|122.149) (TibiaWiki Buddel)
+32255,31197,7,32225,31381,7,boat okolnir
+32225,31381,7,32255,31197,7,boat svargrond
+# 20 Liberty Bay Captain Waverider "peg leg" (Shattered Isles quest) <-> Meriana Sebastian (126.91|127.111)
+32347,32855,7,32347,32623,7,npc Captain Waverider: peg leg, yes
+32347,32623,7,32347,32855,7,boat liberty bay
+# 21 Meriana Sebastian <-> Nargor Sebastian (125.27|128.46) (Shattered Isles quest: access to Nargor)
+32347,32623,7,32027,32814,7,boat nargor
+32027,32814,7,32347,32623,7,boat meriana
+# 22 Liberty Bay Captain Waverider <-> Treasure Island Captain Waverider (125.131|128.145), 200 gp there, 50 back
+32347,32855,7,32131,32913,7,boat treasure island
+32131,32913,7,32347,32855,7,boat liberty bay
+# 23 Yalahar Foreigner Quarter Maris (127.137|122.61) <-> Fenrock Maris (TibiaWiki Maris)
+32793,31117,7,32562,31312,7,boat fenrock
+32562,31312,7,32793,31117,7,boat yalahar
+# 24 Darashia Dragon Lair: Gate of Expertise, level 40 (TibiaWiki Darashia_Dragon_Lair)
+33266,32277,7,33266,32279,7,walk
+33266,32279,7,33266,32277,7,walk
+# 25 Liberty Bay quara cave: hole down at 32243,32894,8, ladder up at 32244,32891,9 (tibiamaps down/up markers; kinds GUESS)
+32243,32893,8,32243,32895,9,32243 32894 8 stairs
+32244,32892,9,32244,32890,8,32244 32891 9 ladder
+# 26 Kha'zeel Scarab Lair entrance (TibiaWiki 129.53|127.35; tibiamaps red down 33080,32545,7) - hole down, ladder up (GUESS)
+33079,32545,7,33080,32546,8,33080 32545 7 stairs
+33080,32546,8,33079,32545,7,33080 32545 8 ladder
+# 27 Meriana Gargoyle Cave from the Meriana garden (TibiaWiki 126.133|127.92) - hole down, ladder up (GUESS kind)
+32388,32604,7,32388,32604,8,32389 32604 7 stairs
+32388,32604,8,32388,32604,7,32389 32604 8 ladder
+# 28 Vandura Mountain (Liberty Bay wyrms): the two stair flights floor 6 -> 5 -> 4 at y 32731 (walk map has floor 5 as stairs only; GUESS which tiles)
+32369,32731,6,32374,32731,4,32370 32731 6 stairs;32372 32731 5 stairs
+32374,32731,4,32369,32731,6,32373 32731 4 stairs;32371 32731 5 stairs
+# 29 Nargor: a door in the pirate base between the dock side and the hunt (walk map gap; GUESS door)
+31979,32817,6,31979,32819,6,script door_down
+31979,32819,6,31979,32817,6,script door_up
+# 30 Liberty Bay quara cave: a door between the stairs room and the quaras (walk map gap; GUESS door)
+32247,32890,8,32249,32890,8,walk
+32249,32890,8,32247,32890,8,walk
+# 31 Krailos Spider Lair (TibiaWiki 131.150|124.0; tibiamaps down 33686,31744,7 / up "To Krailos surface") - hole down, ladder up (GUESS kind)
+33686,31744,7,33685,31744,8,33686 31744 7 stairs
+33685,31744,8,33686,31744,7,33686 31744 8 ladder
