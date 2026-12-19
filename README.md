@@ -238,6 +238,7 @@ python tools/floor_pictures.py set "BogRaiders 50-100" 214 ladder   # fix one af
 python tools/route_status.py                                 # every profile with its Works mark
 python tools/route_status.py set "Bog Raiders" works         # works, unknown or broken
 python tools/map.py check "BogRaiders 50-100"                # then the usual check
+python tools/hunt_loop.py "BogRaiders 50-100"                # trim a saved route's hunt loop (--all: every route)
 ```
 
 `hunts.json` is a list of hunts:
@@ -251,7 +252,9 @@ Each spot is `[monster, place]` from `data/spawns.json` (`python tools/map.py mo
 lists the places): `*` takes every monster of the place, a place starting with `=` must match
 whole, and a third item `[x, y, radius]` keeps only the spawns that close. `town` (optional, e.g. `"Darashia"`) names the depot city when the nearest one is cut off. `make_hunt.py` keeps
 the busiest spawns on one floor (35 sqm around the busiest one, `--radius`), walks them in a loop,
-picks the nearest city depot the walk map reaches, and writes all five parts. A hunt whose depot
+trims that loop to the fewest stops whose screens (15 x 11 sqm) show every room it passes, in the
+shortest round (`tools/hunt_loop.py`, which also does it for a saved route; loops with doors, npc
+talk or more than one floor are left alone), picks the nearest city depot the walk map reaches, and writes all five parts. A hunt whose depot
 is Venore, Thais, Carlin or Yalahar gets the start block of the saved route of that city
 (Dark Cathedral, Mount Sternum Cyclops, Forest Fury, Yalahar Elves). The
 profile is the template's with the hunt's monsters to attack, the route, the levels, Cavebot

@@ -15,7 +15,8 @@ monster ``*`` takes every monster of that place; a place starting with ``=``
 must match whole, else it is a part of the place's name; ``near`` ([x, y,
 radius]) keeps only spawns that close. The hunt keeps the densest spawns on
 one floor (``--radius`` sqm around the busiest spawn), walks them in a loop
-from the one nearest the depot, and picks the nearest city depot the walk
+from the one nearest the depot, then trims that loop to the fewest stops whose
+screens show its rooms (``tools/hunt_loop.py``), and picks the nearest city depot the walk
 map reaches. The route gets the travel block, the hunt loop, the refill
 (depot, bank, shop) and the buy list; the profile is the template's with
 the hunt's monsters to attack, the route, the levels, Cavebot Rotate off and
@@ -51,12 +52,16 @@ from moonlight.cavebot.route_plan import (  # noqa: E402
     known_floor_kinds,
     load_floor_map,
 )
-from moonlight.core.wiring import MAP_DIR  # noqa: E402
+from moonlight.core.wiring import MAP_DIR, walk_map_walkable  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("route_tool", ROOT / "tools" / "route.py")
 assert _spec is not None and _spec.loader is not None
 route_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route_tool)
+_loop_spec = importlib.util.spec_from_file_location("hunt_loop", ROOT / "tools" / "hunt_loop.py")
+assert _loop_spec is not None and _loop_spec.loader is not None
+hunt_loop = importlib.util.module_from_spec(_loop_spec)
+_loop_spec.loader.exec_module(hunt_loop)
 
 Spot = tuple[int, int, int]
 
@@ -350,7 +355,8 @@ def guesses(waypoints: list[dict[str, Any]], known: dict[Spot, str]) -> list[str
 
 def profile_for(hunt: Hunt, route_name: str, monsters: list[str], configs: Path) -> dict[str, Any]:
     """The template profile with this hunt's monsters, route and levels."""
-    cfg = json.loads((configs / f"{hunt.template}.json").read_text(encoding="utf-8"))
+    template = configs / f"{hunt.template}.json"
+    cfg: dict[str, Any] = json.loads(template.read_text(encoding="utf-8"))
     cfg["min_level"], cfg["max_level"] = hunt.min_level, hunt.max_level
     cfg["rotate"] = False
     cfg["route_status"] = "unknown"
@@ -380,6 +386,7 @@ def main() -> None:
     floors = load_floor_map(MAP_DIR, routes_dir)
     add_extra_links(floors)
     known = known_floor_kinds(routes_dir)
+    walkable = walk_map_walkable(MAP_DIR)
     results = []
     for hunt in hunts:
         route_name = f"{hunt.name} {hunt.min_level}-{hunt.max_level}"
@@ -395,6 +402,10 @@ def main() -> None:
             print(f"{route_name}: NOT MADE: {exc}", flush=True)
             results.append({"name": route_name, "error": str(exc)})
             continue
+        # the stops in spawn order snake through the rooms: the fewest that show them instead
+        swept = None if walkable is None else hunt_loop.rebuild(made["waypoints"], walkable)
+        if isinstance(swept, tuple):
+            made["waypoints"], made["hunt_loop"] = swept
         made["proven_travel"] = proven_travel(made["waypoints"], made["city"], routes_dir)
         made["guesses"] = guesses(made["waypoints"], known)
         buy = hunt.buy or (
