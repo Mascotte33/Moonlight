@@ -9,6 +9,7 @@ The town trip itself is part of the waypoint list (``check``, ``say``,
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -36,16 +37,34 @@ class RefillConfig:
 
 
 # doc: docs/prs/potion-count.md#last-read
+#: Potions a count may grow by between two checks with no refill (loot).
+LOOT_MARGIN = 10
+
+
 def supplies_low(
-    config: RefillConfig | None, grab: Callable[[], np.ndarray] | None
-) -> Callable[[], bool] | None:
+    config: RefillConfig | None,
+    grab: Callable[[], np.ndarray] | None,
+    pressed: Callable[[], dict[str, int]] | None = None,
+) -> Callable[..., bool] | None:
     """The cavebot's cap and potion refill trigger, or None when all are off.
 
     Each call reads every number that is on, logs one ``check:`` line per
     number ending with what that number says, and fills :data:`LAST_READ`.
+    Called with a frame it reads that frame instead of grabbing one (the
+    cavebot reads on a worker: the potion search held the tick ~1 s live).
+
+    Potion counts are checked against the potion keys pressed since the last
+    read (*pressed*, the healer's count by default): the last count minus them
+    is the estimate. A count that does not read goes by the estimate; one that
+    grew more than ``LOOT_MARGIN`` with no refill between is a misread and the
+    estimate stands. With no estimate yet, an unreadable count refills once.
     """
     if config is None or grab is None:
         return None
+    if pressed is None:
+        from moonlight.healing.healing import potions_pressed
+
+        pressed = potions_pressed
     from moonlight.perception.cap import CapReader
     from moonlight.perception.potions import PotionCounter
 
@@ -57,10 +76,32 @@ def supplies_low(
     checks = [c for c in checks if c[2] > 0]
     if not checks:
         return None
-    reader = CapReader(grab) if config.cap_below > 0 else None
-    counter = PotionCounter(grab) if len(checks) > (reader is not None) else None
+    given = threading.local()
+    one_at_a_time = threading.Lock()
+    #: Numbers an unreadable read already sent to town: a second unreadable read
+    #: goes on hunting (no town loop), until the number reads again.
+    refilled_unread: set[str] = set()
+    #: Potion field -> (last trusted count, keys pressed then).
+    known: dict[str, tuple[int, int]] = {}
+    #: The last check sent the bot to town: the next counts are new (bought).
+    refilling = [False]
 
-    def low() -> bool:
+    def frame() -> np.ndarray:
+        shot: np.ndarray | None = getattr(given, "frame", None)
+        return grab() if shot is None else shot
+
+    reader = CapReader(frame) if config.cap_below > 0 else None
+    counter = PotionCounter(frame) if len(checks) > (reader is not None) else None
+
+    def low(shot: np.ndarray | None = None) -> bool:
+        with one_at_a_time:
+            given.frame = shot
+            try:
+                return read()
+            finally:
+                given.frame = None
+
+    def read() -> bool:
         got: dict[str, tuple[int | None, np.ndarray | None]] = {}
         if reader is not None:
             got["refill.cap_below"] = (reader.cap(), reader.crop)
@@ -68,17 +109,70 @@ def supplies_low(
             counts = counter.counts()
             for kind in ("health", "mana"):
                 got[f"refill.{kind}_potions_below"] = (counts[kind], counter.crops.get(kind))
+        presses = pressed()
         due = False
         for field, name, below in checks:
             LAST_READ[field] = got[field]
             n = got[field][0]
-            if n is None:  # unknown never sends the bot to town
+            if field != "refill.cap_below":
+                n = _cross_check(field, name, n, presses, known, refilling[0])
+            if n is None and field == "refill.cap_below":
                 logger.info("check: %s ? | continue", name)
+            elif n is None and field in refilled_unread:
+                logger.warning("check: %s ? (does not read, refilled once) | continue", name)
+            elif n is None:
+                # 2026-12-16 02:59: two "MP pots ? | continue" and the bot hunted
+                # until it had no potions left, and died.
+                refilled_unread.add(field)
+                due = True
+                logger.warning("check: %s ? (does not read) | refill", name)
             elif n < below:
                 due = True
                 logger.info("check: %s %d < %d | refill", name, n, below)
             else:
                 logger.info("check: %s %d >= %d | continue", name, n, below)
+            if n is not None:
+                refilled_unread.discard(field)
+        refilling[0] = due
         return due
 
     return low
+
+
+def _kind(field: str) -> str:
+    return "health" if "health" in field else "mana"
+
+
+def _cross_check(
+    field: str,
+    name: str,
+    n: int | None,
+    presses: dict[str, int],
+    known: dict[str, tuple[int, int]],
+    refilled: bool,
+) -> int | None:
+    """The potion count to go by: *n* checked against the last trusted count
+    minus the potion keys pressed since (*known*, updated)."""
+    now = presses.get(_kind(field), 0)
+    last = known.get(field)
+    estimate = None
+    if last is not None and now >= last[1]:  # fewer presses: the healer restarted
+        estimate = max(0, last[0] - (now - last[1]))
+    if n is None:
+        if last is not None and estimate is not None:
+            logger.warning(
+                "check: %s does not read: going by %d (%d read, %d drunk since)",
+                name, estimate, last[0], now - last[1],
+            )  # fmt: skip
+            known[field] = (estimate, now)
+        return estimate
+    if last is not None and estimate is not None and not refilled and n > last[0] + LOOT_MARGIN:
+        logger.warning(
+            "check: %s read %d, but %d were read and %d drunk since: a misread,"
+            " going by %d",
+            name, n, last[0], now - last[1], estimate,
+        )  # fmt: skip
+        known[field] = (estimate, now)
+        return estimate
+    known[field] = (n, now)
+    return n

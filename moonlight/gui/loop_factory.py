@@ -22,6 +22,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -65,7 +66,7 @@ logger = logging.getLogger(__name__)
 
 #: Named configs live here as ``<name>.json``; ``last.txt`` holds the pick.
 CONFIGS_DIR = PROFILES_DIR
-_NAME = re.compile(r"[A-Za-z0-9_' -]+")
+_NAME = re.compile(r"[A-Za-z0-9_'+ -]+")
 
 
 def window_titles() -> list[str]:
@@ -82,11 +83,11 @@ def config_path(name: str, configs_dir: str | Path = CONFIGS_DIR) -> Path:
     """The file for config *name*.
 
     Raises:
-        ConfigError: When *name* is not only letters, digits, spaces, ``'``,
+        ConfigError: When *name* is not only letters, digits, spaces, ``'``, ``+``,
             ``-`` and ``_``.
     """
     if not _NAME.fullmatch(name) or name != name.strip():
-        raise ConfigError(f"bad profile name {name!r}: use letters, digits, spaces, ' - and _")
+        raise ConfigError(f"bad profile name {name!r}: use letters, digits, spaces, ' + - and _")
     return Path(configs_dir) / f"{name}.json"
 
 
@@ -323,8 +324,12 @@ def start_calibration(
     frame: Callable[[], Any],
     log: Callable[[str], None],
     in_front: Callable[[], bool] = lambda: True,
+    force: bool = False,
 ) -> CalibrationProfile:
     """The saved calibration while the client still fits it, else a new one.
+
+    *force* searches a new one even when the saved one fits (the GUI's
+    timed recalibration, owner 2026-12-09).
 
     A new one is searched only while the client is in front: the capture reads
     the screen, so a window over the client would be calibrated instead.
@@ -333,30 +338,46 @@ def start_calibration(
         CalibrationMissingError: When an area the bot needs is not on screen.
         RuntimeError: When a new calibration is due but the client is not in front.
     """
-    from moonlight.calibration.auto import calibrate_and_save
+    from moonlight.calibration.auto import CalibrationMissingError, calibrate_and_save
 
     old: CalibrationProfile | None = None
     try:
         old = load_profile(path)
         check_layout(old, frame, log)
-        if all(n in old.regions for n in REGIONS):
+        if force:
+            log("calibration: timed recalibration, searching again")
+        elif all(n in old.regions for n in REGIONS):
             return old
-        log("calibration: an area is missing, searching again")
+        else:
+            log("calibration: an area is missing, searching again")
     except (ValueError, RuntimeError, OSError) as exc:  # none saved, broken or moved
         log(f"calibration: {exc}, searching the client")
+    fits = old if force and old is not None and all(n in old.regions for n in REGIONS) else None
     if not in_front():
+        if fits is not None:
+            # 2026-12-09 12:37: Tibia covered right after the timed stop kept the
+            # bot from starting again: the saved calibration still fits.
+            log("calibration: Tibia is not in front, keeping the saved calibration")
+            return fits
         # 2026-11-29: the bot window over the client failed the layout check
         # and the restart calibrated whatever covered it.
         raise RuntimeError("calibration: Tibia is not in front, waiting to search it")
-    return calibrate_and_save(frame(), path, old, log)
+    try:
+        return calibrate_and_save(frame(), path, old, log)
+    except CalibrationMissingError:
+        if fits is None:
+            raise
+        log("calibration: the new search missed an area, keeping the saved calibration")
+        return fits
 
 
 # doc: docs/prs/auto-calibration.md#side-panel
 def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
     """Raise when the side-panel readers the bot needs see nothing.
 
-    Cap box and Skills window (level) always; the potion of each kind a
-    refill threshold watches must be on the action bar (its count may not read).
+    The potion of each kind a refill threshold watches must be on the action bar
+    (its count may not read). Cap box and Skills window only warn when they do
+    not read.
     """
     from moonlight.calibration.auto import CalibrationMissingError, missing_message
     from moonlight.perception.cap import CapReader
@@ -379,10 +400,12 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
             break
         if counts.get(kind) is None:
             logger.warning("start: the %s potion count does not read", kind)
+    # Cap box and Skills window are not required (owner 2026-12-15: an unread cap
+    # refused every start all night): cap and level then read as unknown.
     if CapReader(lambda: shot).cap() is None:
-        missing.append("cap")
+        logger.warning("start: the cap does not read (Cap box closed?), cap unknown")
     if LevelReader(lambda: shot).level() is None:
-        missing.append("level")
+        logger.warning("start: the level does not read (Skills window closed?), level unknown")
     if missing:
         raise CalibrationMissingError(missing_message(missing))
 
@@ -409,45 +432,61 @@ class LayoutWatch:
         log: Callable[[str], None],
         clock: Callable[[], float] = time.monotonic,
         in_front: Callable[[], bool] = lambda: True,
+        background: bool = False,
     ) -> None:
+        """*background*: the check runs on a worker (the frame is still grabbed in the
+        tick): its game view and battle list search froze a tick ~300 ms every 30 s."""
         self._profile, self._frame, self._log, self._clock = profile, frame, log, clock
         self._in_front = in_front
         self._ok, self._next_at, self._checks = True, clock() + LAYOUT_EVERY, 0
         self._lost_at: float | None = None
+        self._pool = ThreadPoolExecutor(1, "layout-check") if background else None
+        self._job: Future[bool] | None = None
 
     def __call__(self) -> bool:
         now = self._clock()
-        if now >= self._next_at:
+        if self._job is not None and self._job.done():
+            job, self._job = self._job, None
+            self._take(job.result(), now)
+        if now >= self._next_at and self._job is None:
             self._next_at = now + LAYOUT_EVERY
             self._checks += 1
-            try:
-                check_layout(
-                    self._profile,
-                    self._frame,
-                    lambda _: None,
-                    grid=self._checks % GRID_EVERY == 0,
-                )
-                fits = True
-            except ValueError:
-                fits = False
-            if fits != self._ok:
-                fit_msg = "Layout fits again, resuming"
-                self._log(fit_msg if fits else f"{LAYOUT_CHANGED}, bot paused")
-                self._lost_at = None if fits else now
-            self._ok = fits
+            grid = self._checks % GRID_EVERY == 0
+            if self._pool is None:
+                self._take(self._fits(self._frame, grid), now)
+            else:
+                rgb = self._frame()
+                self._job = self._pool.submit(self._fits, lambda: rgb, grid)
         return self._ok
+
+    def _fits(self, frame: Callable[[], Any], grid: bool) -> bool:
+        try:
+            check_layout(self._profile, frame, lambda _: None, grid=grid)
+        except ValueError:
+            return False
+        return True
+
+    def _take(self, fits: bool, now: float) -> None:
+        if fits != self._ok:
+            fit_msg = "Layout fits again, resuming"
+            self._log(fit_msg if fits else f"{LAYOUT_CHANGED}, bot paused")
+            self._lost_at = None if fits else now
+        self._ok = fits
 
     def lost_for(self) -> float:
         """Seconds the layout has not fit with the client in front (0 while it fits).
 
         A window over the client fails the check too; that is no new layout.
         """
-        if self._lost_at is None:
+        # Read once: the bot thread clears it between a check and the subtraction
+        # (TypeError float - None in the GUI poll, 2026-12-11 11:04).
+        lost_at = self._lost_at
+        if lost_at is None:
             return 0.0
         if not self._in_front():
             self._lost_at = self._clock()  # counts again from when it is in front
             return 0.0
-        return self._clock() - self._lost_at
+        return self._clock() - lost_at
 
 
 def watch_layout(
@@ -456,9 +495,10 @@ def watch_layout(
     log: Callable[[str], None],
     clock: Callable[[], float] = time.monotonic,
     in_front: Callable[[], bool] = lambda: True,
+    background: bool = False,
 ) -> LayoutWatch:
     """A :class:`LayoutWatch` on *profile*."""
-    return LayoutWatch(profile, frame, log, clock, in_front)
+    return LayoutWatch(profile, frame, log, clock, in_front, background)
 
 
 def editor_route() -> tuple[str, list[Waypoint], list[tuple[str, int]]] | None:
@@ -491,6 +531,7 @@ def build_gui_loop(
     calibration_file: Path | None = None,
     raise_client: bool = False,
     login: bool = True,
+    recalibrate: bool = False,
 ) -> GameLoop:
     """Build the real bot loop for the GUI Start button (F-13).
 
@@ -507,6 +548,7 @@ def build_gui_loop(
         state: The shared :class:`~moonlight.core.state.WorldState` to mutate.
         config_path: Path to the real config file; ``None`` uses the picked one.
         calibration_file: The calibration to use; ``None`` is ``data/calibration.json``.
+        recalibrate: Search a new calibration even when the saved one fits.
 
     Raises:
         ValueError: When an area the bot needs is not on screen
@@ -526,7 +568,14 @@ def build_gui_loop(
     capture = ScreenCapture(backend=default_backend(), window_title=real_config.window_title)
     try:
         loop = _build_on(
-            capture, real_config, hardware, state, calibration_file, raise_client, login
+            capture,
+            real_config,
+            hardware,
+            state,
+            calibration_file,
+            raise_client,
+            login,
+            recalibrate,
         )
     except BaseException:
         # doc: docs/prs/auto-calibration.md#x-connections
@@ -546,6 +595,7 @@ def _build_on(
     calibration_file: Path | None,
     raise_client: bool,
     login: bool = True,
+    recalibrate: bool = False,
 ) -> GameLoop:
     """:func:`build_gui_loop` on an open *capture* (closed by the caller on failure)."""
     from moonlight.perception.capture import focus_window
@@ -567,11 +617,14 @@ def _build_on(
         capture.get_frame,
         log,
         capture.is_focused,
+        force=recalibrate,
     )  # before the Arduino opens
     require_side_panel(capture.get_frame, real_config)
     backend = backend or make_backend(real_config, hardware)
     providers = capture_providers(capture, profile, real_config)
-    watch = watch_layout(profile, capture.get_frame, log, in_front=capture.is_focused)
+    watch = watch_layout(
+        profile, capture.get_frame, log, in_front=capture.is_focused, background=True
+    )
     providers["focus_check"] = watch
     loop = build_loop(
         real_config,

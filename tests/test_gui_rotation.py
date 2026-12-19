@@ -58,3 +58,27 @@ def test_level_text(text: str, value: int) -> None:
 def test_level_text_not_a_whole_number_is_refused(text: str) -> None:
     with pytest.raises(ConfigError):
         _level(text)
+
+
+def test_a_route_status_is_saved_and_read_back(tmp_path: Path) -> None:
+    folder = _profiles(tmp_path)
+    set_profile_rotation(ProfileRotation("Yalahar Elves", 35, 60, True, "works"), folder)
+    rows = {r.name: r for r in profile_rotations(folder)}
+    assert rows["Yalahar Elves"].status == "works"
+    assert rows["Venore Swamp Trolls"].status == "unknown"  # a profile without one
+
+
+def test_an_unknown_route_status_is_refused(tmp_path: Path) -> None:
+    folder = _profiles(tmp_path)
+    with pytest.raises(ConfigError):
+        set_profile_rotation(ProfileRotation("Yalahar Elves", 35, 60, True, "maybe"), folder)
+
+
+def test_a_click_on_the_mark_goes_round_the_three_statuses() -> None:
+    from moonlight.gui.rotation_tab import NEXT_STATUS, STATUS_MARKS
+
+    status, seen = "unknown", []
+    for _ in range(3):
+        status = NEXT_STATUS[status]
+        seen.append(STATUS_MARKS[status][0])
+    assert seen == ["✔", "✘", "?"]

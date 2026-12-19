@@ -168,7 +168,9 @@ class HealingTab(Tab):
         def blank_zero(percent: float) -> str:
             return "" if percent == 0.0 else f"{percent:g}"
 
-        self._draw_rules(
+        # Every saved option in any tab reloads this; the same rows are not
+        # rebuilt (~150 ms a click, 2026-12-12).
+        self._draw_rules_if_changed(
             [
                 RuleRow(
                     r.kind,
@@ -181,7 +183,7 @@ class HealingTab(Tab):
             ]
         )
         by_condition = {c.condition: c for c in cures}
-        self._draw_cures(
+        self._draw_cures_if_changed(
             [
                 CureRow(name, by_condition[name].enabled, by_condition[name].hotkey)
                 if name in by_condition
@@ -189,6 +191,14 @@ class HealingTab(Tab):
                 for name in CONDITIONS
             ]
         )
+
+    def _draw_rules_if_changed(self, rows: list[RuleRow]) -> None:
+        if len(rows) != len(self._rule_widgets) or rows != self._rule_rows():
+            self._draw_rules(rows)
+
+    def _draw_cures_if_changed(self, rows: list[CureRow]) -> None:
+        if len(rows) != len(self._cure_widgets) or rows != self._cure_rows():
+            self._draw_cures(rows)
 
     def _rule_rows(self) -> list[RuleRow]:
         return [

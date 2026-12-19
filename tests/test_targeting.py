@@ -797,6 +797,22 @@ def test_follow_guesses_the_nearest_when_the_red_square_never_shows() -> None:
     assert action is not None and action.step == (1, 0)
 
 
+def test_follow_keeps_its_target_when_the_red_square_drops_out() -> None:
+    # Owner 2026-12-14: the square flickered off and the chase went to a nearer
+    # creature at the same HP, then back to the target.
+    targeting = rows(MonsterRow(name="Wolf"))
+    s = _two_wolves()
+    s.creature_slots = ((9, 5), (2, 5))  # two tiles right, five left
+    s.target_square_slot = (2, 5)  # the selected one is on the left
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.step == (-1, 0)
+    s.position = Position(99, 100, 7)  # the step is taken: both wolves shift right
+    s.creature_slots = ((10, 5), (3, 5))
+    s.target_square_slot = None  # the square drops out
+    action = targeting.decide(s, 0.6)
+    assert action is not None and action.step == (-1, 0)  # still the left one
+
+
 def test_follow_walks_at_once_when_one_creature_shows_the_hp() -> None:
     targeting = rows(MonsterRow(name="Wolf"))
     s = _two_wolves()

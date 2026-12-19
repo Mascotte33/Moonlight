@@ -230,6 +230,35 @@ def test_find_icons_and_scan_once_a_second() -> None:
     assert e.icons == frozenset()
 
 
+def test_the_background_scan_never_holds_the_tick_and_sees_the_same() -> None:
+    """A whole-window search (236 ms live) runs on a worker; the icons it finds are
+    the in-tick scan's, taken at the next observe after it is done."""
+    import threading
+    import time
+
+    rng = np.random.default_rng(1)
+    frame = rng.integers(0, 255, (60, 80, 3), dtype=np.uint8)
+    pictures = {"hungry": frame[10:20, 30:45].copy()}
+    gate = threading.Event()
+    clock = Clock()
+    e = Extras(ALL, grab=lambda: frame, clock=clock, pictures=pictures, background=True)
+    scan = e._scan
+
+    def slow(frame: np.ndarray) -> frozenset[str]:
+        gate.wait(5)
+        return scan(frame)
+
+    e._scan = slow  # type: ignore[method-assign]
+    started = time.monotonic()
+    e.observe(WorldState())
+    assert time.monotonic() - started < 0.5 and e.icons == frozenset()  # still looking
+    gate.set()
+    assert e._scan_job is not None
+    e._scan_job.result(5)
+    e.observe(WorldState())
+    assert e.icons == {"hungry"}
+
+
 def test_screenshots_keep_the_newest(tmp_path: Path) -> None:
     for i in range(3):
         (tmp_path / f"2026010{i}-000000.png").write_bytes(b"")

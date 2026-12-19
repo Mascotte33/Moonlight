@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import customtkinter as ctk
@@ -45,6 +46,9 @@ START_SPOT = (32369, 32220, 7)
 #: A press that moves less than this many pixels is a click, not a drag.
 CLICK_PIXELS = 4
 #: Kinds the map adds on a sqm (label, goto, check and deposit have no sqm).
+#: ``x y z`` (and an optional note) written here by tools (``find_gaps.py``) to show
+#: that sqm: the Map tab centres on it and rings it, without raising the window.
+GOTO_FILE = Path(__file__).resolve().parents[2] / "logs" / "map_goto.txt"
 MAP_KINDS = tuple(a for a in ACTIONS if a not in ("label", "goto", "check", "deposit"))
 
 
@@ -171,6 +175,11 @@ class MapTab(Tab):
         self._dragging: int | None = None
         self._before_drag: list[Waypoint] = []
         self._moved = False
+        #: The sqm GOTO_FILE asked to show, and that file's last change time.
+        self._asked: Spot | None = None
+        self._goto_mtime = 0.0
+        self._ring = c_ring = self.canvas.create_oval(0, 0, 0, 0, outline="#ff2020", width=3)
+        self.canvas.itemconfigure(c_ring, state="hidden")
 
         c = self.canvas
         c.bind("<Configure>", self._resized)
@@ -197,9 +206,45 @@ class MapTab(Tab):
         self._me = (pos.x, pos.y, pos.z) if pos.x else None
         if not self._centred:
             self._centre_on_start()
+        self._check_goto()
         if self.chk_follow.get() and self._me is not None:
             self.view.x, self.view.y, self.view.z = self._me
         self._draw()
+        self._place_ring()
+
+    def _check_goto(self) -> None:
+        """Centre on the sqm in GOTO_FILE when the file changed."""
+        try:
+            mtime = GOTO_FILE.stat().st_mtime
+        except OSError:
+            return
+        if mtime == self._goto_mtime:
+            return
+        self._goto_mtime = mtime
+        parts = GOTO_FILE.read_text(encoding="utf-8").split(maxsplit=3)
+        try:
+            spot = (int(parts[0]), int(parts[1]), int(parts[2]))
+        except (IndexError, ValueError):
+            return
+        self._asked = spot
+        self._centred = True
+        self.chk_follow.deselect()
+        self.view.x, self.view.y, self.view.z = spot
+        note = parts[3].strip() if len(parts) > 3 else ""
+        self.lbl_msg.configure(text=f"Asked about the red ring. {note}".strip())
+
+    def _place_ring(self) -> None:
+        """The red ring round the asked sqm, when it is on the floor shown."""
+        spot, v = self._asked, self.view
+        if spot is None or spot[2] != v.z:
+            self.canvas.itemconfigure(self._ring, state="hidden")
+            return
+        x0, y0 = v.origin
+        px, py = (spot[0] - x0) * v.scale, (spot[1] - y0) * v.scale
+        pad = max(v.scale, 6)
+        self.canvas.coords(self._ring, px - pad, py - pad, px + v.scale + pad, py + v.scale + pad)
+        self.canvas.itemconfigure(self._ring, state="normal")
+        self.canvas.tag_raise(self._ring)
 
     def _centre_on_start(self) -> None:
         """First look: the route's first waypoint, else the character."""

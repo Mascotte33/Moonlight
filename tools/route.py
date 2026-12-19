@@ -2,10 +2,10 @@
 """Show, move or delete waypoints of a route file by their GUI numbers.
 
 Usage:
-    python tools/route.py show MountSternumUndeads 150-160
-    python tools/route.py delete MountSternumUndeads 156-238
-    python tools/route.py move MountSternumUndeads 199-335 --after 154
-    python tools/route.py insert MountSternumUndeads 0 < waypoints.txt
+    python tools/route.py show "MountSternumUndeads 30-60" 150-160
+    python tools/route.py delete "MountSternumUndeads 30-60" 156-238
+    python tools/route.py move "MountSternumUndeads 30-60" 199-335 --after 154
+    python tools/route.py insert "MountSternumUndeads 30-60" 0 < waypoints.txt
     python tools/route.py new MyHunt < waypoints.txt
     python tools/route.py buy MyHunt < buy.txt         # one "item, percent" per line
     python tools/route.py path 32369,32220,7 32400,32190,8 > waypoints.txt
@@ -203,6 +203,7 @@ def _print_steps(steps: list[Step], every_sqm: int) -> None:
         if isinstance(step, Link):
             print(*step.at, "stand")
             print(*step.actions, sep="\n")
+            print(*step.to, "walk")  # through the door or gate first, not round it
             walked = 0
             continue
         if isinstance(step, FloorChange):

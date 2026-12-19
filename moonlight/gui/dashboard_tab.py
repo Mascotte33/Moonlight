@@ -9,12 +9,14 @@ the module switches, which each module's tab shows too
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 import urllib.request
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from tkinter import messagebox
 
 import customtkinter as ctk
@@ -22,13 +24,16 @@ import customtkinter as ctk
 from moonlight.core.config import ConfigError
 from moonlight.core.state import WorldState
 from moonlight.gui import theme
+from moonlight.gui.hunt_picker import HuntPicker, HuntRow, hunt_rows
 from moonlight.gui.loop_factory import (
+    CONFIGS_DIR,
     config_names,
     delete_config,
     load_real_config,
     picked_config,
     save_config_as,
 )
+from moonlight.gui.search_picker import SearchPicker
 from moonlight.gui.settings_tab import PROFILE_OPTIONS
 from moonlight.gui.state_bridge import LogFeed
 from moonlight.gui.tab_base import (
@@ -107,6 +112,36 @@ def card_values(stats: dict[str, object], snap: WorldState) -> dict[str, str]:
 
 
 # doc: docs/prs/gui-log.md#one-log-each
+def profile_levels(configs_dir: str | Path = CONFIGS_DIR) -> dict[str, tuple[int, int]]:
+    """Each saved profile's level range (0, 0 when unreadable)."""
+    levels = {}
+    for path in Path(configs_dir).glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            levels[path.stem] = (int(data.get("min_level", 0)), int(data.get("max_level", 0)))
+        except (OSError, ValueError, AttributeError):
+            levels[path.stem] = (0, 0)
+    return levels
+
+
+def matching_profiles(
+    names: list[str], query: str, levels: dict[str, tuple[int, int]] | None = None
+) -> list[str]:
+    """The profiles the search box *query* finds, in *names* order.
+
+    Every word must match: a number is a level the profile's range holds
+    ("crimson 20"), any other word a piece of the name, case and ``'`` ignored.
+    """
+    words = query.lower().replace("'", "").split()
+    found = []
+    for name in names:
+        plain = name.lower().replace("'", "")
+        low, high = (levels or {}).get(name, (0, 0))
+        if all((low <= int(w) <= high) if w.isdigit() else w in plain for w in words):
+            found.append(name)
+    return found
+
+
 def recent_errors(log: LogFeed) -> str:
     """The last 20 warning and error lines, newest first, or "No errors"."""
     lines = log.text(20, levels=("warn", "error")).splitlines()
@@ -226,17 +261,26 @@ class DashboardTab(Tab):
         box.grid(row=0, column=0, sticky="ew", padx=10, pady=(10, 0))
         row = Row(box)
         row.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
-        self.menu_profile = ctk.CTkOptionMenu(
+        self.menu_profile = SearchPicker(
             row,
-            values=config_names() or [picked_config().stem],
+            names=config_names,
+            find=lambda names, query: matching_profiles(
+                names, query, profile_levels() if any(w.isdigit() for w in query.split()) else None
+            ),
             command=self._on_pick,
-            width=240,
-            fg_color=theme.RAISED,
-            button_color=theme.RAISED,
-            button_hover_color=theme.HOVER,
+            width=300,
         )
         self.menu_profile.set(picked_config().stem)
         self.menu_profile.pack(side="left")
+        ctk.CTkButton(
+            row,
+            text="Find a hunt",
+            width=100,
+            command=self._open_hunts,
+            fg_color=theme.MANA,
+            hover_color=theme.MANA_HOVER,
+            text_color=theme.NIGHT,
+        ).pack(side="left", padx=(theme.UNIT, 0))
         for text, command, color, hover in (
             ("New", self._on_new, theme.RAISED, theme.HOVER),
             ("Delete", self._on_delete, theme.BLOOD, theme.BLOOD_HOVER),
@@ -254,13 +298,21 @@ class DashboardTab(Tab):
         self.ctx.config_listeners.append(self._show_picked)
 
     def _show_picked(self) -> None:
-        """The dropdown follows a pick made elsewhere (level rotation)."""
-        self.menu_profile.configure(values=config_names())
+        """The field follows a pick made elsewhere (level rotation)."""
         self.menu_profile.set(picked_config().stem)
 
     def _on_pick(self, name: str) -> None:
         self.ctx.pick_config(name)
         self.lbl_profile.configure(text=f"picked {name}")
+
+    def _open_hunts(self) -> None:
+        """The Hunts window: every profile with its depot city, exp/h and profit/h."""
+        rows = [r for r in hunt_rows(routes_dir=load_real_config().routes_dir) if r.profile]
+        self.hunts = HuntPicker(self.menu_profile, rows, self._on_hunt, picked=picked_config().stem)
+
+    def _on_hunt(self, row: HuntRow) -> None:
+        self.menu_profile.set(row.profile)
+        self._on_pick(row.profile)
 
     def _on_new(self) -> None:
         """Copy the picked profile under a new name and pick the copy."""

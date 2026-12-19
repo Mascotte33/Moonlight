@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from moonlight.targeting.targeting import TargetingDecision
 
 __all__ = [
+    "BUILT_IN_SCRIPTS",
     "DEFAULT_PAUSE_MS",
     "DEFAULT_SCRIPTS_DIR",
     "MIN_PAUSE_MS",
@@ -80,6 +81,9 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+
+#: Scripts the bot has built in: they run with no file in the scripts folder.
+BUILT_IN_SCRIPTS = frozenset({"account_rotate", "cavebot_rotate"})
 
 DEFAULT_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 
@@ -144,7 +148,10 @@ def parse_timers(text: str) -> list[tuple[str, float]]:
 
 
 #: Game-grid (column, row) step to the tile next to the player per screen side.
-_SCREEN_STEPS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+_SCREEN_STEPS = {
+    "up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0),
+    "up_left": (-1, -1), "up_right": (1, -1), "down_left": (-1, 1), "down_right": (1, 1),
+}  # fmt: skip
 
 
 class Bot:
@@ -223,19 +230,21 @@ class Bot:
         return [functools.partial(send.mouse_to, *point), functools.partial(send.click, side)]
 
     # doc: docs/prs/near-targeting.md#door-scripts
-    def use_tile_next_to_player(self, direction: str) -> list[Command]:
-        """Right-click (use) the tile next to the player: "up", "down", "left" or "right"."""
+    def use_tile_next_to_player(self, direction: str, right: bool = True) -> list[Command]:
+        """Right-click (use) the tile next to the player: "up", "down", "left", "right"
+        or a corner ("up_left", "down_right", ...).
+        ``right=False`` left-clicks it: the target of a "use with crosshair" hotkey."""
         from moonlight.perception.corpses import slot_ring
         from moonlight.perception.creatures import PLAYER_SLOT
 
         if direction not in _SCREEN_STEPS:
-            raise ValueError(f"direction {direction!r} is not up, down, left or right")
+            raise ValueError(f"direction {direction!r} is not one of {', '.join(_SCREEN_STEPS)}")
         grid = self._runner.game_grid
         if grid is None:
             raise RuntimeError("bot.use_tile_next_to_player needs the game_grid region")
         (dx, dy), (column, row) = _SCREEN_STEPS[direction], PLAYER_SLOT
         x, y = slot_ring(grid, (column + dx, row + dy)).point
-        return self.click(x, y, right=True)
+        return self.click(x, y, right=right)
 
     def goto(self, label: str) -> list[Command]:
         return [functools.partial(self._runner.goto, label)]

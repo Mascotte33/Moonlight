@@ -191,6 +191,8 @@ class EchoRaids:
         self._moving: set[Tile] = set()
         #: Why each seen trigger is not walked to yet, as last logged.
         self._why: dict[Tile, str] = {}
+        #: Floor-change waypoints on a trigger, walked onto (logged once each).
+        self._walked_onto: set[tuple[int, int, int]] = set()
 
     @property
     def goal(self) -> Tile3 | None:
@@ -253,24 +255,31 @@ class EchoRaids:
         settled: bool,
         rescan: Callable[[], bool],
         index: int,
+        travelling: bool = False,
+        floor_change: bool = False,
     ) -> EchoStep:
         """The trigger to walk next to, else *wp*.
 
         *fight*: a fight is on; *settled*: the view stopped scrolling;
         *rescan*: scan the screen again, False when it could not; *index*:
-        *wp*'s place in the route (for the log).
+        *wp*'s place in the route (for the log); *travelling*: targeting is
+        turned off by the route (a walk to or from town), so nothing is
+        triggered: a fire decoration on Carlin's shop counter was clicked again
+        and again on the way to the depot (2026-12-09 11:36); *floor_change*:
+        *wp* is the route's way to another floor, walked onto even on a trigger
+        (skipped, the route had no way on: Forest Fury 2026-12-12 15:45).
         """
         goal = self._goal
         if goal is not None and goal[:2] not in self.tiles:
             return self._gone(goal)
-        safe = self.trigger and not fight() and hp >= ECHO_RAID_MIN_HP
+        safe = self.trigger and not travelling and not fight() and hp >= ECHO_RAID_MIN_HP
         if goal is not None and self._click is not None:
             # a spawn after a click: look first
             return self._click_goal(goal, pos, now, safe=safe, settled=settled, rescan=rescan)
         candidates = (self.tiles & self._moving) - self._ignored.keys()
         if self._duds:
             candidates = {t for t in candidates if (*t, pos.z) not in self._duds}
-        if self.trigger:
+        if self.trigger and not travelling:
             self._log_waits(pos, candidates, fight=not safe and hp >= ECHO_RAID_MIN_HP, hp=hp)
         replan = False
         if not safe:
@@ -287,6 +296,15 @@ class EchoRaids:
                 return EchoStep(replan=replan or done.replan, resume=done.resume)
             return EchoStep(walk=Waypoint(*goal, "stand"), replan=replan)
         if (wp.x, wp.y) in self.tiles and wp.z == pos.z and has_tile(wp):
+            if floor_change:
+                if (wp.x, wp.y, wp.z) not in self._walked_onto:
+                    self._walked_onto.add((wp.x, wp.y, wp.z))
+                    logger.info(
+                        "cavebot: echo raid on waypoint %d at %s,%s,%s, the way to the next "
+                        "floor: walking onto it",
+                        index, wp.x, wp.y, wp.z,
+                    )  # fmt: skip
+                return EchoStep(walk=wp)
             logger.info(
                 "cavebot: echo raid on waypoint %d at %s,%s,%s, skipping it",
                 index, wp.x, wp.y, wp.z,

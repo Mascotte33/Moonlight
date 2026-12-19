@@ -44,9 +44,10 @@ from moonlight.cavebot.route import (
     has_tile,
 )
 from moonlight.cavebot.town import item_names, item_picture
-from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError
+from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError, file_stamp
 from moonlight.core.state import Position, WorldState
 from moonlight.gui import loop_factory, theme
+from moonlight.gui.hunt_picker import HuntPicker, HuntRow, hunt_rows
 from moonlight.gui.item_list import ItemList
 from moonlight.gui.loop_factory import load_real_config, picked_config
 from moonlight.gui.settings_tab import plain_reason
@@ -62,7 +63,7 @@ from moonlight.gui.tab_base import (
 )
 from moonlight.refill.refill import LAST_READ
 from moonlight.scripts.library import script_names
-from moonlight.scripts.scripts import DEFAULT_SCRIPTS_DIR
+from moonlight.scripts.scripts import BUILT_IN_SCRIPTS, DEFAULT_SCRIPTS_DIR
 
 __all__ = [
     "CAVEBOT_PAGE_OPTIONS",
@@ -381,6 +382,11 @@ class CavebotTab(Tab):
             button.pack(side="right", padx=(theme.UNIT, 0))
             if text == "Save":
                 self.btn_save = button
+        hunts = _button(more, "Find a route", self._open_hunts)
+        hunts.configure(
+            width=120, fg_color=theme.MANA, hover_color=theme.MANA_HOVER, text_color=theme.NIGHT
+        )
+        hunts.pack(side="right")
         self.lbl_pos = Label(
             box,
             text=position_line(Position(0, 0, 0)),
@@ -621,6 +627,23 @@ class CavebotTab(Tab):
         self.menu_route.set(name)
         self._pick_route(name)
 
+    def _open_hunts(self) -> None:
+        """The Hunts window: every route with its depot city, exp/h and profit/h."""
+        rows = [r for r in hunt_rows(routes_dir=self._routes_dir) if r.route]
+        routes = set(route_names(self._routes_dir))
+        self.hunts = HuntPicker(
+            self.menu_route,
+            [r for r in rows if r.route in routes],
+            self._on_hunt,
+            picked=next((r.name for r in rows if r.route == self._name), ""),
+            title="Pick a route",
+            what="Click a route to open it in the editor.",
+        )
+
+    def _on_hunt(self, row: HuntRow) -> None:
+        self.menu_route.set(row.route)
+        self._pick_route(row.route)
+
     def _pick_route(self, name: str) -> None:
         """Load route *name* into the editor and make it the cavebot's route."""
         if name == self._name:
@@ -805,7 +828,9 @@ class CavebotTab(Tab):
         self.wp_list.configure(state="disabled")
 
     def _runs_badly(self, script: str) -> bool:
-        """Script *script* is broken, failed or has no file."""
+        """Script *script* is broken, failed or has no file (a built-in one needs none)."""
+        if script in BUILT_IN_SCRIPTS:
+            return False
         return (
             script in self.ctx.broken_scripts or not (DEFAULT_SCRIPTS_DIR / f"{script}.py").exists()
         )
@@ -898,7 +923,12 @@ class CavebotTab(Tab):
         from moonlight.perception.capture import ScreenCapture
         from moonlight.perception.cursor import screen_cursor
 
-        title = load_real_config().window_title
+        # The title from the config only when the file changed: loading it 10
+        # times a second took ~4 % of the window's time (2026-12-12).
+        stamp = file_stamp(picked_config())
+        if stamp != getattr(self, "_title_stamp", None):
+            self._title_stamp, self._title = stamp, load_real_config().window_title
+        title = self._title
         if self._capture is None or self._capture_title != title:
             self._capture, self._capture_title = ScreenCapture(window_title=title), title
         return cursor_line(screen_cursor(), self._capture.get_window_rect())

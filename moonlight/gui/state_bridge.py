@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from moonlight.core.config import shared_loads
 from moonlight.core.state import WorldState
 from moonlight.gui import loop_factory
 
@@ -491,8 +492,9 @@ class GuiContext:
         recalibrated profile changes the layout, not the config).
         """
         # doc: docs/prs/gui-calibration.md#live-apply
-        for listener in list(self.config_listeners):
-            listener()
+        with shared_loads():  # the tabs read the same file: once
+            for listener in list(self.config_listeners):
+                listener()
         if self.on_config_change is not None:
             self.on_config_change(restart)
 

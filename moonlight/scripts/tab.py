@@ -169,9 +169,18 @@ class ScriptsTab(Tab):
     # -- list ---------------------------------------------------------------
 
     def _draw_rows(self) -> None:
+        cfg = self._config()
+        # Every saved option in any tab redraws this; the same rows are not
+        # rebuilt (~100 ms a click, 2026-12-12).
+        shown = (
+            tuple(script_names(self._dir)), tuple(cfg.ticked), tuple(sorted(cfg.pause_ms.items())),
+            self._selected, frozenset(self._errors),
+        )  # fmt: skip
+        if shown == getattr(self, "_shown", None) and self.rows.winfo_children():
+            return
+        self._shown = shown
         for child in self.rows.winfo_children():
             child.destroy()
-        cfg = self._config()
         for name in script_names(self._dir):
             row = Row(self.rows)
             row.pack(fill="x", pady=(0, theme.UNIT))

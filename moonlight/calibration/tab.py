@@ -9,6 +9,7 @@ functions below so it is tested without a window (R8).
 
 from __future__ import annotations
 
+import threading
 import tkinter as tk
 from collections.abc import Mapping
 from pathlib import Path
@@ -34,6 +35,11 @@ from moonlight.gui import theme
 from moonlight.gui.loop_factory import load_real_config
 from moonlight.gui.tab_base import Label, Row, Tab
 from moonlight.perception.capture import CaptureError, ScreenCapture
+
+#: Milliseconds between looks for the worker's calibration search result.
+_SEARCH_POLL_MS = 50
+#: The worker's search: the areas found, the UI scale, the Stop button; or its error.
+_Search = tuple[dict[str, tuple[int, int, int, int]], float, tuple[int, int]] | BaseException
 
 if TYPE_CHECKING:  # pragma: no cover
     from moonlight.core.state import WorldState
@@ -411,11 +417,43 @@ class CalibrationTab(Tab):
         self.open(image)
 
     def open(self, shot: np.ndarray) -> None:
-        """Start the steps on *shot* (BGR)."""
+        """Start the steps on *shot* (BGR) once its areas are found.
+
+        The search (~2.4 s) runs on a worker thread: on the window's thread it
+        froze every click for that long (2026-12-12).
+        """
+        self.lbl_status.configure(text="Looking for the game areas...")
+        found: list[_Search] = []
+
+        def search() -> None:
+            try:
+                found.append((find_regions(shot)[0], *find_ui_scale(shot)))
+            except BaseException as exc:  # noqa: BLE001 - shown on the window's thread
+                found.append(exc)
+
+        threading.Thread(target=search, name="calibration-search", daemon=True).start()
+        self._take_search(shot, found)
+
+    def _take_search(self, shot: np.ndarray, found: list[_Search]) -> None:
+        if not found:
+            self.parent.after(_SEARCH_POLL_MS, self._take_search, shot, found)
+            return
+        self.lbl_status.configure(text="")
+        result = found[0]
+        if isinstance(result, BaseException):
+            self.ctx.log.error(f"calibration: the search failed: {result!r}")
+            return
+        self._show(shot, *result)
+
+    def _show(
+        self,
+        shot: np.ndarray,
+        found: dict[str, tuple[int, int, int, int]],
+        scale: float,
+        landmark: tuple[int, int],
+    ) -> None:
         self.path = data_dir() / CALIBRATION_FILE
         old = load_old_profile(self.path)
-        found = find_regions(shot)[0]
-        scale, landmark = find_ui_scale(shot)
         self.shot = shot
         self.steps = CalibrationSteps((shot.shape[1], shot.shape[0]), found, old, landmark)
         # No Stop button found: keep the old profile's scale rather than a guessed 1.0.

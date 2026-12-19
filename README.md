@@ -211,6 +211,92 @@ python tools/route.py buy MyHunt < buy.txt   # the buy list, one "item, percent"
 python tools/video_route.py hunt.mp4 > hunt.txt   # route lines from someone's hunting video
 ```
 
+### Every route has the same five parts
+
+1. **Header**: the name `Place MinLvl-MaxLvl` (cavebot rotate reads the range) and the buy list.
+2. **Start (point 0)**: `script targeting_off`, `script ring_off`, `script go_to_city`, then one
+   `label From<City>` block per city that walks to this route's depot and ends with `goto Depot`.
+3. **Hunt loop**: `label StartHunt`, `script ring_on`, `script targeting_on`, the walk through the
+   spawn, then `check GoToRefill` and `goto StartHunt`.
+4. **Refill trip**: `label GoToRefill`, `script ring_off`, `script targeting_off`, the walk to town.
+5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
+   `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
+
+### Making many hunts at once from the spawn data
+
+```bash
+python tools/make_hunt.py hunts.json --report made.json      # a route + a profile per hunt
+python tools/make_hunt.py hunts.json --only BogRaiders       # just one of them
+python tools/floor_pictures.py show "BogRaiders 50-100"      # numbered pictures of the unconfirmed floor changes
+python tools/floor_pictures.py set "BogRaiders 50-100" 214 ladder   # fix one after looking (step needs a key: ... step w)
+python tools/route_status.py                                 # every profile with its Works mark
+python tools/route_status.py set "Bog Raiders" works         # works, unknown or broken
+python tools/map.py check "BogRaiders 50-100"                # then the usual check
+```
+
+`hunts.json` is a list of hunts:
+
+```json
+[{"name": "BogRaiders", "min_level": 50, "max_level": 100,
+  "spots": [["*", "Bog Raiders - Route"]], "template": "Yalahar Elves", "town": ""}]
+```
+
+Each spot is `[monster, place]` from `data/spawns.json` (`python tools/map.py monsters <Name>`
+lists the places): `*` takes every monster of the place, a place starting with `=` must match
+whole, and a third item `[x, y, radius]` keeps only the spawns that close. `town` (optional, e.g. `"Darashia"`) names the depot city when the nearest one is cut off. `make_hunt.py` keeps
+the busiest spawns on one floor (35 sqm around the busiest one, `--radius`), walks them in a loop,
+picks the nearest city depot the walk map reaches, and writes all five parts. A hunt whose depot
+is Venore, Thais, Carlin or Yalahar gets the start block of the saved route of that city
+(Dark Cathedral, Mount Sternum Cyclops, Forest Fury, Yalahar Elves). The
+profile is the template's with the hunt's monsters to attack, the route, the levels, Cavebot
+Rotate off and the route **Works** mark `?`. Buy list by default: mana potions 80% and health
+potions 30%, strong ones from level 70. Nothing that exists is overwritten; a hunt it cannot
+build (no spawns, no depot the walk map reaches, a route the bot would refuse) is named with the
+reason.
+
+#### When the walk map has no way in
+
+```bash
+python tools/find_gaps.py hunts.json --start 1       # one numbered picture per cut-off hunt, logs/gaps/
+echo "32884 31157 7 the Sunken gate" > logs/map_goto.txt   # the bot's Map tab jumps there, red ring
+```
+
+`find_gaps.py` walks the map from the hunt and from the nearest depot and pictures where the two
+come closest: a wide view with the close-up boxed, then the close-up with HUNT SIDE and TOWN SIDE.
+What the map lacks there (a door, a gate, a guard, a ferry, a hole, a dive) goes into
+`data/extra_links.csv`, which `make_hunt.py` reads:
+
+```
+# at_x,at_y,at_z,to_x,to_y,to_z,action   (several actions joined by ";")
+32862,31107,7,32862,31109,7,script door_down
+32688,31188,7,32688,31193,7,say hi;say pass;say arena
+32940,31183,7,32915,31199,7,npc Tarak: passage, yes
+32884,31157,7,32884,31162,7,script gate_mechanism
+32531,31629,7,32532,31628,8,32531 31628 7 shovel
+32836,31362,7,32856,31549,7,boat vengoth
+32737,31195,7,32728,31194,7,walk
+```
+
+The route stands on `at`, does the actions, then walks onto `to`. `script gate_mechanism` uses a
+Yalahar quarter gate's mechanism (needs the In Service of Yalahar mission of that quarter): it
+right-clicks the tiles round the player, sides then corners, until the player is past the gate.
+
+A made route is a first draft: its floor changes that were never taken in the game are listed,
+and the bank and shop sqm outside the five free cities come from map markers (the building, not
+the NPC). Look at `floor_pictures.py` pictures, fix kinds with `set`, run it once in the game,
+then mark it in the Rotation tab's **Works** column: click the mark to go round green tick
+(works), yellow ? (not tested) and red cross (does not work).
+
+#### Picking a hunt
+
+**Find a hunt** on the Dashboard (and **Find a route** on the Cavebot tab) opens one table of
+every hunt: level range, **depot city** (the town of the route's first `finddepo`, where it
+refills and starts), exp/h, profit/h, free or premium, and the Works mark. Type a hunt or city
+name, pick a city, Free account only or your level; sort by name, most exp, most profit or level
+(or click a column title); click a row to load that hunt. The numbers are knight solo numbers
+from TibiaPal/TibiaRoute in `data/hunt_stats.csv`, one line per hunt keyed by the route name
+without its levels (`YalaharDragons`); add a line for a new hunt, or it shows `—`.
+
 `block travel` prints point 0, the start of a route: `script go_to_city`
 reads where you stand and jumps to `From<City>` of that city's depot
 (Venore, Thais, Carlin, Ab'Dendriel, Kazordoon, ...); each `From` block walks

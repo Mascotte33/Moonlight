@@ -422,11 +422,11 @@ class TestMapMatcher:
         assert reader.source == "count" and not reader.lost
 
     # doc: docs/prs/position-tracking.md#position-source
-    @pytest.mark.parametrize(("score", "expected_x"), [(0.2, 103), (0.01, 150)])
+    @pytest.mark.parametrize(("score", "expected_x"), [(0.2, 103), (0.01, 120)])
     def test_only_a_strong_match_moves_a_counted_position(
         self, score: float, expected_x: int
     ) -> None:
-        answers: list[tuple[int, int] | None] = [(150, 100), (100, 100)]
+        answers: list[tuple[int, int] | None] = [(120, 100), (100, 100)]
 
         class _Matcher:
             def match(
@@ -443,6 +443,36 @@ class TestMapMatcher:
             make_terrain(1), -3, axis=1
         )[:, :, None]
         assert reader.read_position(frame, region) == Position(expected_x, 100, 0)
+
+    def test_a_strong_match_far_from_the_count_needs_repeats(self) -> None:
+        # 2026-12-15: a treetop look-alike 1230 tiles away scored strong and
+        # moved the counted position; the route then stopped as unreachable.
+        far = [False]
+
+        class _Matcher:
+            score = 0.01
+
+            def match(
+                self, radar_rgb: np.ndarray, z: int, near: tuple[int, int] | None = None
+            ) -> tuple[int, int] | None:
+                if not far[0]:
+                    return (100, 100)
+                return None if near is not None else (1000 + steps[0] * 3, 500)
+
+        steps = [0]
+        reader = make_reader(map_matcher=_Matcher(), px_per_sqm=1.0)
+        frame, region = make_frame(1)
+        assert reader.read_position(frame, region) == Position(100, 100, 0)
+        far[0] = True
+        for step in range(1, 6):
+            steps[0] = step
+            frame[REGION_Y : REGION_Y + RADAR_HEIGHT, REGION_X : REGION_X + RADAR_WIDTH] = np.roll(
+                make_terrain(1), -3 * step, axis=1
+            )[:, :, None]
+            pos = reader.read_position(frame, region)
+            if step < 5:
+                assert pos == Position(100 + 3 * step, 100, 0)
+        assert pos == Position(1015, 500, 0)  # the same far offset 5 reads in a row
 
     # doc: docs/prs/position-tracking.md#teleport
     def test_a_weak_match_replaces_x_y_kept_over_a_floor_change(self) -> None:
@@ -514,6 +544,28 @@ class TestMapMatcher:
         assert reader.read_position(moved, region) == Position(102, 100, 0)
         assert len(calls) == 2
 
+    def test_reset_to_0_0_0_searches_the_whole_map(self) -> None:
+        nears: list[tuple[int, int] | None] = []
+        answer: list[tuple[int, int] | None] = [(100, 100)]
+
+        class _Matcher:
+            def match(
+                self, radar_rgb: np.ndarray, z: int, near: tuple[int, int] | None = None
+            ) -> tuple[int, int] | None:
+                nears.append(near)
+                return answer[0]
+
+        reader = make_reader(map_matcher=_Matcher())
+        frame, region = make_frame(1)
+        assert reader.read_position(frame, region) == Position(100, 100, 0)
+        reader.reset(Position(0, 0, 0))
+        answer[0] = None
+        nears.clear()
+        assert reader.read_position(frame, region) is None and reader.lost
+        assert nears == [None]  # only the whole map, not near the old spot
+        answer[0] = (500, 600)
+        assert reader.read_position(frame, region) == Position(500, 600, 0)
+
     # doc: docs/prs/client-hotkeys.md#nearby-floors
     def test_no_match_on_the_read_floor_tries_nearby_floors(self) -> None:
         tried: list[tuple[int, tuple[int, int] | None]] = []
@@ -538,6 +590,22 @@ class TestMapMatcher:
         assert reader.read_position(frame, region) == Position(5, 6, 5)
         near = (1, 2)
         assert tried == [(7, near), (7, None), (8, near), (6, near), (9, near), (5, near)]
+
+    def test_no_position_yet_searches_the_whole_map_not_near_0_0(self) -> None:
+        """Near 0,0 is the map's sea corner: sea matched Aragonia's radar (2026-12-10)."""
+        tried: list[tuple[int, int] | None] = []
+
+        class _Matcher:
+            def match(
+                self, radar_rgb: np.ndarray, z: int, near: tuple[int, int] | None = None
+            ) -> tuple[int, int] | None:
+                tried.append(near)
+                return (31797, 31030) if near is not None else (33488, 32741)
+
+        reader = make_reader(map_matcher=_Matcher())
+        frame, region = make_frame(6)
+        assert reader.read_position(frame, region) == Position(33488, 32741, 0)
+        assert tried == [None]
 
 
 class TestFloorIntegration:

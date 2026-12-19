@@ -379,6 +379,27 @@ def test_watch_layout_pauses_until_the_layout_fits_again(anchors: Path) -> None:
     assert logged == ["Layout changed, recalibrate, bot paused", "Layout fits again, resuming"]
 
 
+def test_watch_layout_in_the_background_takes_the_same_answer_a_tick_later(
+    anchors: Path,
+) -> None:
+    """The check runs on a worker (~300 ms every 30 s live); the frame is the tick's."""
+    from moonlight.gui.loop_factory import LAYOUT_EVERY, watch_layout
+
+    now = [0.0]
+    frame = [np.zeros((600, 800, 3), dtype=np.uint8)]
+    logged: list[str] = []
+    profile = CalibrationProfile(window_size=(800, 600))
+    watch = watch_layout(profile, lambda: frame[0], logged.append, lambda: now[0], background=True)
+    frame[0] = np.zeros((500, 800, 3), dtype=np.uint8)
+    now[0] = LAYOUT_EVERY
+    assert watch()  # the check started; its answer is not in yet
+    frame[0] = np.zeros((600, 800, 3), dtype=np.uint8)  # the grabbed frame is checked
+    assert watch._job is not None
+    watch._job.result(5)
+    assert not watch()
+    assert logged == ["Layout changed, recalibrate, bot paused"]
+
+
 def test_watch_layout_counts_how_long_the_layout_does_not_fit(anchors: Path) -> None:
     from moonlight.gui.loop_factory import LAYOUT_EVERY, watch_layout
 
@@ -398,7 +419,18 @@ def test_watch_layout_counts_how_long_the_layout_does_not_fit(anchors: Path) -> 
     assert watch() and watch.lost_for() == 0.0
 
 
-def _app_with(lost_for: float, switching: bool = False) -> Any:
+def _app_with(
+    lost_for: float,
+    switching: bool = False,
+    *,
+    calibrated_ago: float = 0.0,
+    state: str = "move",
+    monsters: tuple[object, ...] = (),
+    script: str | None = None,
+    action: str = "walk",
+    paused: bool = False,
+    focused: bool = True,
+) -> Any:
     from types import SimpleNamespace
 
     from moonlight.gui.app import GuiApp
@@ -406,12 +438,20 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
     stops: list[str] = []
     starts: list[bool] = []
     running = [True]
-    scripts = SimpleNamespace(switching_account=switching)
+    import time
+
+    from moonlight.core.loop import BotState
+
+    scripts = SimpleNamespace(switching_account=switching, running=script)
+    route = SimpleNamespace(waypoints=[SimpleNamespace(action=action)], current=0)
     loop = SimpleNamespace(
         kill_switch_active=False,
         died=False,
-        modules=SimpleNamespace(scripts=scripts),
+        modules=SimpleNamespace(scripts=scripts, cavebot=SimpleNamespace(route=route)),
         layout_lost_for=lambda: lost_for,
+        paused=paused,
+        stopped=False,
+        current_state=BotState(state),
     )
 
     def stop(reason: str) -> None:
@@ -419,18 +459,27 @@ def _app_with(lost_for: float, switching: bool = False) -> Any:
         running[0] = False
 
     ctrl = SimpleNamespace(loop=loop, stop=stop, server=None)
-    app = SimpleNamespace(
-        ctx=SimpleNamespace(controller=ctrl, bot_running=lambda: running[0]),
+    app: Any = SimpleNamespace(
+        ctx=SimpleNamespace(
+            controller=ctrl,
+            bot_running=lambda: running[0],
+            state=SimpleNamespace(
+                snapshot=lambda: SimpleNamespace(monsters=list(monsters), client_focused=focused)
+            ),
+        ),
         log=SimpleNamespace(info=lambda _: None),
         _retry_at=1e18,
         _standby=None,
         _held=False,
         _layout_lost=GuiApp._layout_lost,
+        _calibrated_at=time.monotonic() - calibrated_ago,
+        _recalibrate=False,
         start_bot=lambda resume: starts.append(resume),
         stops=stops,
         starts=starts,
     )
-    GuiApp._keep_running(app)  # type: ignore[arg-type]
+    app._recalibration_due = lambda lp: GuiApp._recalibration_due(app, lp)
+    GuiApp._keep_running(app)
     return app
 
 
@@ -446,6 +495,66 @@ def test_a_short_layout_change_or_an_account_switch_only_pauses() -> None:
 
     for app in (_app_with(RECALIBRATE_AFTER_S - 1), _app_with(60.0, switching=True)):
         assert app.stops == [] and app.starts == []
+
+
+# doc: docs/prs/auto-calibration.md#timed-recalibration
+def test_every_five_minutes_the_bot_calibrates_again_while_walking() -> None:
+    from moonlight.gui.app import RECALIBRATE_EVERY_S
+
+    app = _app_with(0.0, calibrated_ago=RECALIBRATE_EVERY_S, state="idle")
+    assert app.stops == ["timed recalibration"] and app.starts == [True]
+    assert app._recalibrate
+
+
+@pytest.mark.parametrize(
+    "busy",
+    [
+        {"calibrated_ago": 10.0},
+        {"state": "attack"},
+        {"monsters": (object(),)},
+        {"script": "ring_on"},
+        {"action": "stand"},
+        {"paused": True},
+        # owner 2026-12-14: the restart raised Tibia and closed the GUI's route list
+        {"focused": False},
+    ],
+)
+def test_the_timed_recalibration_waits_for_a_calm_moment(busy: dict[str, Any]) -> None:
+    from moonlight.gui.app import RECALIBRATE_EVERY_S
+
+    busy.setdefault("calibrated_ago", RECALIBRATE_EVERY_S)
+    app = _app_with(0.0, **busy)
+    assert app.stops == [] and app.starts == []
+
+
+def test_a_forced_calibration_searches_even_when_the_saved_one_fits(tmp_path: Path) -> None:
+    path = tmp_path / "calibration.json"
+    old = CalibrationProfile(window_size=(800, 600))
+    for name in REGIONS:
+        old.set_region(name, Region(0, 0, 10, 10))
+    old.save(path)
+    found = {n: (5, 5, 20, 20) for n in REGIONS}
+    frame = np.zeros((600, 800, 3), dtype=np.uint8)
+    with mock.patch("moonlight.calibration.auto.find_regions", return_value=(found, [])) as find:
+        loop_factory.start_calibration(path, lambda: frame, lambda _l: None, force=True)
+    find.assert_called_once()
+
+
+@pytest.mark.parametrize("why", ["covered", "missed"])
+def test_a_forced_calibration_that_fails_keeps_the_saved_one(tmp_path: Path, why: str) -> None:
+    """2026-12-09 12:37: Tibia covered after the timed stop kept the bot stopped."""
+    path = tmp_path / "calibration.json"
+    old = CalibrationProfile(window_size=(800, 600))
+    for name in REGIONS:
+        old.set_region(name, Region(0, 0, 10, 10))
+    old.save(path)
+    frame = np.zeros((600, 800, 3), dtype=np.uint8)
+    missed: tuple[dict[str, Any], list[str]] = ({}, list(REGIONS))
+    with mock.patch("moonlight.calibration.auto.find_regions", return_value=missed):
+        got = loop_factory.start_calibration(
+            path, lambda: frame, lambda _l: None, in_front=lambda: why == "missed", force=True
+        )
+    assert got.regions == old.regions
 
 
 def test_the_absolute_pointer_is_used_on_the_main_monitor() -> None:
@@ -507,8 +616,6 @@ def test_optional_areas_never_stop_the_start(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("cap", "level", "mana", "message"),
     [
-        (None, 25, 3, "Cap box not found: open it in Tibia"),
-        (100, None, 3, r"Skills window \(level\) not found"),
         (100, 25, None, "Potions on the action bar not found"),
     ],
 )
@@ -560,6 +667,21 @@ def test_a_potion_on_the_bar_whose_count_does_not_read_still_starts() -> None:
         ),
     ):
         _real_require_side_panel(lambda: np.zeros((6, 8, 3), np.uint8), cfg)
+
+
+@pytest.mark.parametrize(("cap", "level"), [(None, 25), (100, None), (None, None)])
+def test_no_cap_or_level_still_starts(cap: int | None, level: int | None) -> None:
+    """Owner 2026-12-15: an unread cap number refused every start all night;
+    Cap box and Skills window are not required."""
+    with (
+        mock.patch("moonlight.perception.cap.CapReader.__init__", return_value=None),
+        mock.patch("moonlight.perception.cap.CapReader.cap", return_value=cap),
+        mock.patch("moonlight.perception.stamina.LevelReader.level", return_value=level),
+        mock.patch("moonlight.perception.potions.PotionCounter.__init__", return_value=None),
+        mock.patch("moonlight.perception.potions.PotionCounter.counts", return_value={}),
+        mock.patch("moonlight.perception.potions.PotionCounter.crops", {}, create=True),
+    ):
+        _real_require_side_panel(lambda: np.zeros((6, 8, 3), np.uint8), BotConfig.default())
 
 
 @pytest.mark.parametrize(("found", "fits"), [((0, 0, 10, 10), True), ((40, 0, 8, 8), False)])
@@ -663,7 +785,7 @@ def test_a_build_under_a_hold_types_no_credentials(
     class Built(Exception):
         pass
 
-    def calibrate(*_: object) -> None:
+    def calibrate(*_: object, **__: object) -> None:
         raise Built
 
     monkeypatch.setattr(loop_factory, "_login_first", lambda *_: typed.append("login"))

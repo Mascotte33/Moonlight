@@ -26,6 +26,7 @@ __all__ = [
     "Waypoint",
     "has_tile",
     "label_error",
+    "npc_talk",
     "walked_tiles",
 ]
 
@@ -33,7 +34,7 @@ __all__ = [
 ACTIONS = (
     "walk", "node", "stand", "lure", "rope", "shovel", "ladder", "stairs", "label", "goto", "check",
     "say", "key", "drag", "script", "wait", "step", "finddepo", "boat",
-    "deposit", "bank", "trade",
+    "npc", "deposit", "bank", "trade",
 )  # fmt: skip
 
 #: Actions that need no position (executed immediately).
@@ -182,9 +183,9 @@ class RouteFileLoader:
             coords.append(value)
         if not MIN_FLOOR <= coords[2] <= MAX_FLOOR:
             raise RouteError(f"waypoint {index}: z must be {MIN_FLOOR}..{MAX_FLOOR}")
-        if action == "boat" and (bad := label_error(action, label)):
+        if action in ("boat", "npc") and (bad := label_error(action, label)):
             raise RouteError(f"waypoint {index}: {bad}")
-        if action not in (*NO_TILE, "step", "boat"):
+        if action not in (*NO_TILE, "step", "boat", "npc"):
             label = ""
         elif action == "step" and label not in WALK_KEYS.values():
             keys = list(WALK_KEYS.values())
@@ -204,9 +205,25 @@ def label_error(action: str, label: str) -> str | None:
         return "wait label is seconds"
     if action == "boat" and not re.fullmatch(r"[A-Za-z][A-Za-z ]*", label):
         return "boat label is the destination said to the captain: letters and spaces"
+    if action == "npc" and npc_talk(label) is None:
+        return "npc label is the NPC's name, a colon and the words: Lizzie: save, yes"
     if action == "script" and not re.fullmatch(r"\w+", label):
         return "script label is a file name in scripts/ without .py"
     return None
+
+
+def npc_talk(label: str) -> tuple[str, tuple[str, ...]] | None:
+    """An ``npc`` label's NPC name and lines (``hi`` first), or None when malformed.
+
+    ``Lizzie: save, yes`` -> ``("Lizzie", ("hi", "save", "yes"))``.
+    """
+    name, sep, words = label.partition(":")
+    lines = tuple(w.strip() for w in words.split(",") if w.strip())
+    if not sep or not re.fullmatch(r"[A-Za-z][A-Za-z' ]*", name.strip()) or not lines:
+        return None
+    if not all(re.fullmatch(r"[A-Za-z0-9 ]+", line) for line in lines):
+        return None
+    return name.strip(), ("hi", *lines)
 
 
 def has_tile(wp: Waypoint) -> bool:

@@ -14,8 +14,10 @@ checkered slot of a potion you have none of) counts 0.
 
 # doc: docs/prs/potion-count.md#potion-sprites
 
-A count that cannot be read is unknown: it never triggers a refill, only a
-log line (an unknown digit is logged as its picture, to add to ``DIGITS``).
+A count that cannot be read is unknown: the refill check goes to town on it
+(once, until a count reads again). The digit that did not read is logged as
+its picture (to add to ``DIGITS``) and the slot is saved in
+``logs/potion_unknown``.
 
 # doc: docs/prs/potion-count.md#potion-count
 """
@@ -23,6 +25,7 @@ log line (an unknown digit is logged as its picture, to add to ``DIGITS``).
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,16 +34,19 @@ import numpy as np
 
 from moonlight.perception.pictures import for_this_os
 
-__all__ = ["DIGITS", "POTION_TEMPLATES_DIR", "PotionCounter", "read_count"]
+__all__ = ["DIGITS", "POTION_TEMPLATES_DIR", "PotionCounter", "load_shapes", "read_count"]
 
 logger = logging.getLogger(__name__)
 
 POTION_TEMPLATES_DIR = Path("data/templates/potions")
+#: Slot pictures whose count did not read, to add their digits to ``DIGITS``.
+UNKNOWN_SHOTS_DIR = Path("logs") / "potion_unknown"
+#: At most this many of them are kept, the newest (the folder was full from
+#: 2026-12-10 on and no new shape was kept).
+UNKNOWN_SHOTS_MAX = 50
 TYPES = ("health", "mana", "spirit")
 #: Largest mean squared colour difference per mask pixel that counts as a match.
 MATCH_THRESHOLD = 200.0
-#: Rows of the count digits inside a slot picture.
-COUNT_ROWS = slice(24, 30)
 #: Action bar count digits: pixels with an RGB sum of 400 or more, row by row.
 #: The game's count text is white with coloured edges, the potions are darker.
 DIGITS = {
@@ -75,88 +81,51 @@ DIGITS = {
     ".###/#.../####/#..#/#..#/####": "6",
     "####/...#/..#./.##./.#../##..": "7",
     "###./#..#/#..#/####/..##/###.": "9",
+    # Linux client 2026-12-10, 303-335 mana potions: every 3xx count was unknown
+    ".###/...#/..##/...#/...#/####": "3",
+    ".###/#..#/####/#.##/#..#/####": "8",
 }
 
 
-# doc: docs/prs/potion-count.md#nearest-shape
-#: The Linux client draws the count digits in many shapes (slanted, a pixel
-#: wider, a row off). Each glyph takes the digit of the closest known shape:
-#: at most this share of its lit pixels may differ...
-NEAREST_SHARE = 0.3
-#: ...and the next closest other digit must be this many pixels further.
-NEAREST_MARGIN = 2
-#: The second try for a glyph the first could not place: closer to a shape...
-SECOND_SHARE = 0.2
+# doc: docs/prs/potion-count.md#greyscale-digits
+#: Real slot pictures named by their count (``322_1.png``): each digit in them
+#: is a shape the reader knows. The client draws the count digits in many
+#: shapes (blurred, a pixel wider, a row off); a picture whose count did not
+#: read, saved with its count as its name, teaches the reader that shape.
+EXAMPLES_DIR = Path("data/templates/potion_counts")
+#: Rows of a slot picture the count digits are drawn in (they move a row or two).
+COUNT_BAND = slice(22, None)
+#: RGB sum of a pixel of the count text (white); the potions are darker.
+LIT = 400
+#: RGB sums from this one up are a share of a text pixel (the blurred edges).
+SOFT_FROM = 250
+#: A glyph is the digit of the closest shape when the shapes differ in at most
+#: this share of their ink...
+MAX_DIFF = 0.3
+#: ...and the closest shape of any other digit differs by this share more.
+MIN_MARGIN = 0.04
 #: Glyphs with fewer lit pixels are specks of the potion picture, not digits.
 MIN_GLYPH_PIXELS = 4
+#: The narrowest digit (a 1) and the widest (a 4) in lit columns: a wider
+#: glyph is digits that touch.
+MIN_DIGIT_WIDTH = 3
+MAX_DIGIT_WIDTH = 6
+
+Shape = tuple[np.ndarray, str]
 
 
-def _bitmap(glyph: str) -> np.ndarray:
-    return np.array([[c == "#" for c in row] for row in glyph.split("/")])
+def _soft(slot: np.ndarray) -> np.ndarray:
+    """How much each pixel of the count band is text, 0..1."""
+    total = slot[COUNT_BAND].astype(np.float32).sum(axis=2)
+    out: np.ndarray = np.clip((total - SOFT_FROM) / (LIT - SOFT_FROM), 0.0, 1.0)
+    return out
 
 
-def _distance(a: np.ndarray, b: np.ndarray) -> int:
-    """Differing pixels of two 6-row glyphs, at the best sideways offset."""
-    width = max(a.shape[1], b.shape[1]) + 1
-    best = a.size + b.size
-    for da in range(width - a.shape[1] + 1):
-        for db in range(width - b.shape[1] + 1):
-            pa = np.zeros((a.shape[0], width), dtype=bool)
-            pb = np.zeros((b.shape[0], width), dtype=bool)
-            pa[:, da : da + a.shape[1]] = a
-            pb[:, db : db + b.shape[1]] = b
-            best = min(best, int((pa != pb).sum()))
-    return best
-
-
-#: Every known shape as a bitmap, for :func:`_nearest`.
-_SHAPES = [(_bitmap(g), d) for g, d in DIGITS.items() if g.count("/") == 5 and d.isdigit()]
-
-
-def _nearest(
-    glyph: np.ndarray, share: float = NEAREST_SHARE, margin: int = NEAREST_MARGIN
-) -> tuple[str | None, int]:
-    """The digit of the closest known shape and how far it is (None: too far or unsure)."""
-    best: dict[str, int] = {}
-    for shape, digit in _SHAPES:
-        if shape.shape[0] == glyph.shape[0]:
-            best[digit] = min(best.get(digit, 1 << 30), _distance(glyph, shape))
-    if not best:
-        return None, 1 << 30
-    ranked = sorted(best.items(), key=lambda kv: kv[1])
-    digit, dist = ranked[0]
-    runner_up = ranked[1][1] if len(ranked) > 1 else 1 << 30
-    if dist > share * glyph.sum() or runner_up - dist < margin:
-        return None, dist
-    return digit, dist
-
-
-def read_count(slot: np.ndarray) -> int | None:
-    """The count in the bottom right of an action bar *slot* (RGB), or None.
-
-    The rows one up and one down are tried too (a client draws the count a
-    row off now and then); the rows whose glyphs all read and match closest win.
-    """
-    best: tuple[int, str] | None = None
-    unknown = ""
-    for shift in (0, -1, 1):
-        rows = slice(COUNT_ROWS.start + shift, COUNT_ROWS.stop + shift)
-        lit = slot[rows].astype(np.int32).sum(axis=2) >= 400
-        text, cost, unknown = _read_rows(lit)
-        if text and (best is None or cost < best[0]):
-            best = (cost, text)
-        if text and cost == 0:
-            break
-    if best is None:
-        logger.info("potions: unknown digit %s", unknown)
-        return None
-    return int(best[1])
-
-
-def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
-    """The digits in *lit*, how far from known shapes, and the last glyph that did not read."""
-    cols = np.asarray(lit.any(axis=0))
-    text, cost, x = "", 0, 0
+def _spans(soft: np.ndarray) -> list[tuple[int, int]]:
+    """Column ranges of the glyphs: runs of columns with a fully lit pixel."""
+    lit = soft >= 1.0
+    cols = lit.any(axis=0)
+    spans, x = [], 0
     while x < len(cols):
         if not cols[x]:
             x += 1
@@ -164,26 +133,143 @@ def _read_rows(lit: np.ndarray) -> tuple[str | None, int, str]:
         end = x
         while end < len(cols) and cols[end]:
             end += 1
-        part = lit[:, x:end]
+        if lit[:, x:end].sum() >= MIN_GLYPH_PIXELS:
+            spans.append((x, end))
         x = end
-        if part.sum() < MIN_GLYPH_PIXELS:
+    return spans
+
+
+def _tight(part: np.ndarray) -> np.ndarray:
+    rows = np.nonzero(part.max(axis=1) > 0)[0]
+    cols = np.nonzero(part.max(axis=0) > 0)[0]
+    return part[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+
+
+def _strip(soft: np.ndarray, x0: int, x1: int) -> np.ndarray:
+    """The glyph's columns of the band, one column of its blur on each side."""
+    return soft[:, max(0, x0 - 1) : x1 + 1]
+
+
+def load_shapes(examples: Path = EXAMPLES_DIR, skip_count: str | None = None) -> list[Shape]:
+    """The digit shapes: the old bitmaps in ``DIGITS`` and every digit of the
+    example pictures in *examples* (but those of the count *skip_count*)."""
+    shapes: list[Shape] = [
+        (np.array([[c == "#" for c in r] for r in g.split("/")], np.float32), d)
+        for g, d in DIGITS.items()
+        if d.isdigit()
+    ]
+    for path in sorted(examples.glob("*.png")):
+        label = path.stem.split("_")[0]
+        if label == skip_count or not label.isdigit():
             continue
-        glyph = "/".join("".join("#" if v else "." for v in row) for row in part)
-        if glyph in DIGITS:
-            if not DIGITS[glyph].isdigit():
-                return None, 0, glyph
-            text += DIGITS[glyph]
+        bgr = cv2.imread(str(path))
+        if bgr is None:
             continue
-        digit, dist = _nearest(part)
+        soft = _soft(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        spans = _spans(soft)
+        if len(spans) != len(label):
+            continue  # digits that touch: not a shape of one digit
+        for (x0, x1), digit in zip(spans, label, strict=True):
+            shapes.append((_tight(_strip(soft, x0, x1)), digit))
+    unique: dict[tuple[bytes, tuple[int, ...], str], Shape] = {}
+    for shape, digit in shapes:  # most pictures repeat a shape: each is compared once
+        key = (np.round(shape, 2).tobytes(), shape.shape, digit)
+        unique.setdefault(key, (shape, digit))
+    return list(unique.values())
+
+
+def _differs(strip: np.ndarray, shape: np.ndarray) -> float:
+    """Share of ink that differs between *strip* and *shape* at its best spot."""
+    pad = 2
+    h, w = shape.shape
+    big = np.zeros((max(strip.shape[0], h) + 2 * pad, max(strip.shape[1], w) + 2 * pad), np.float32)
+    big[pad : pad + strip.shape[0], pad : pad + strip.shape[1]] = strip
+    sq = big * big
+    diff = cv2.matchTemplate(big, shape, cv2.TM_SQDIFF)
+    inside = cv2.matchTemplate(sq, np.ones_like(shape), cv2.TM_CCORR)
+    total = float(sq.sum())
+    # the shape against its spot, plus the strip's ink left outside the spot
+    cost = diff + (total - inside)
+    return float(cost.min()) / (total + float((shape * shape).sum()) + 1e-6)
+
+
+def _digit(strip: np.ndarray, shapes: list[Shape]) -> tuple[str | None, float]:
+    """The digit of the closest shape and how far (None: too far or unsure)."""
+    best: dict[str, float] = {}
+    for shape, digit in shapes:
+        d = _differs(strip, shape)
+        if d < best.get(digit, 2.0):
+            best[digit] = d
+    if not best:
+        return None, 2.0
+    ranked = sorted(best.items(), key=lambda kv: kv[1])
+    digit, dist = ranked[0]
+    runner_up = ranked[1][1] if len(ranked) > 1 else 2.0
+    if dist > MAX_DIFF or runner_up - dist < MIN_MARGIN:
+        return None, dist
+    return digit, dist
+
+
+def _touching(strip: np.ndarray, shapes: list[Shape]) -> tuple[str | None, float]:
+    """Two digits drawn touching (the bars of 44, 2026-12-10): the split
+    column where both halves read closest."""
+    best: tuple[float, str] | None = None
+    for cut in range(MIN_DIGIT_WIDTH + 1, strip.shape[1] - MIN_DIGIT_WIDTH):
+        a, da = _digit(strip[:, : cut + 1], shapes)
+        b, db = _digit(strip[:, cut - 1 :], shapes)
+        if a is not None and b is not None and (best is None or da + db < best[0]):
+            best = (da + db, a + b)
+    return (None, 2.0) if best is None else (best[1], best[0])
+
+
+_SHAPES: list[Shape] | None = None
+
+
+def _shapes() -> list[Shape]:
+    global _SHAPES
+    if _SHAPES is None:
+        _SHAPES = load_shapes()
+    return _SHAPES
+
+
+def read_count(slot: np.ndarray, shapes: list[Shape] | None = None) -> int | None:
+    """The count in the bottom right of an action bar *slot* (RGB), or None.
+
+    Each glyph is compared in greyscale, blur included, with every known
+    shape at its best spot (a row or a column off), and takes the digit of
+    the closest one.
+    """
+    shapes = _shapes() if shapes is None else shapes
+    soft = _soft(slot)
+    text = ""
+    for x0, x1 in _spans(soft):
+        strip = _strip(soft, x0, x1)
+        digit = None
+        if x1 - x0 <= MAX_DIGIT_WIDTH:
+            digit, _ = _digit(strip, shapes)
+        if digit is None and x1 - x0 >= 2 * MIN_DIGIT_WIDTH:
+            digit, _ = _touching(strip, shapes)
         if digit is None:
-            # A new shape one pixel closer to one digit than to the next: better
-            # than an unknown count, which never triggers a refill (2026-12-01).
-            digit, dist = _nearest(part, share=SECOND_SHARE, margin=1)
-        if digit is None:
-            return None, 0, glyph
+            glyph = "/".join("".join("#" if v >= 1.0 else "." for v in r) for r in soft[:, x0:x1])
+            logger.warning("potions: count does not read, unknown digit %s", glyph)
+            return None
         text += digit
-        cost += dist
-    return text or None, cost, ""
+    return int(text) if text else None
+
+
+def _save_unknown(pic: np.ndarray) -> None:
+    """Keep the picture of a slot whose count did not read (2026-12-09: the
+    logged glyph alone was the last row shift tried, not enough to add it)."""
+    try:
+        UNKNOWN_SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+        kept = sorted(UNKNOWN_SHOTS_DIR.glob("*.png"), key=lambda p: p.stat().st_mtime)
+        for old in kept[: max(0, len(kept) - UNKNOWN_SHOTS_MAX + 1)]:
+            old.unlink()
+        path = UNKNOWN_SHOTS_DIR / time.strftime("%Y%m%d-%H%M%S.png")
+        cv2.imwrite(str(path), cv2.cvtColor(pic, cv2.COLOR_RGB2BGR))
+        logger.warning("potions: slot picture kept in %s", path)
+    except (OSError, cv2.error) as exc:
+        logger.debug("potions: could not keep the slot picture: %s", exc)
 
 
 class PotionCounter:
@@ -237,6 +323,8 @@ class PotionCounter:
                     continue
             else:
                 continue
+            if n is None:
+                _save_unknown(pic)
             for t in ("health", "mana") if kind == "spirit" else (kind,):
                 self.crops.setdefault(t, pic)
                 if n is None:
