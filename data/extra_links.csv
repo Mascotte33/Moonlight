@@ -202,3 +202,13 @@
 # 39 Issavi Exotic Cave: entrance north of the Issavi depot (TibiaWiki 132.127|122.238|7), down under the marked tile, ladder back up (GUESS kinds)
 33918,31469,7,33918,31469,8,33917 31470 7 stairs
 33918,31469,8,33918,31469,7,33917 31470 8 ladder
+# 40 Farmine -> Zao (video "How to get to the Killer Caiman cave in Tibia", YouTube qa_8qgHrAlQ; lift tiles from the OTLand "Farmine Teleport Levers" script):
+# sealed door east of Ongulf, then the lift: stand in the cabin, pull the lever (gate_mechanism clicks around until it moves you); mountain down by stairs to the steppe (GUESS stair tiles)
+33062,31530,10,33062,31528,10,walk
+33062,31528,10,33062,31530,10,walk
+33061,31527,10,32993,31547,4,script gate_mechanism
+32993,31547,4,33061,31527,10,script gate_mechanism
+33014,31547,5,33016,31547,6,33015 31547 5 stairs
+33016,31547,6,33014,31547,5,33015 31547 6 stairs
+33023,31500,6,33025,31502,6,walk
+33025,31502,6,33023,31500,6,walk
