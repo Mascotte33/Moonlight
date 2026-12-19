@@ -1359,6 +1359,39 @@ class TestExtras:
         gl.tick()
         assert gl.current_state is BotState.ATTACK and inp.sent_lines == ["K F8"]
 
+    def test_haste_while_a_drop_round_has_the_walk(self) -> None:
+        """Owner 2026-12-13: no haste on the walk to Dark Cathedral; low-cap drop
+        rounds held the tick for ~30 s each."""
+        clock = FakeClock()
+        extras = self.extras(clock, ExtrasConfig(haste=True, haste_hotkey="F8"))
+
+        class Drop:
+            mid_drag, acts, hand = False, 0, None
+
+            def wants(self, _snap: WorldState) -> bool:
+                return True
+
+            def act(self, _snap: WorldState, _send: object) -> None:
+                self.acts += 1
+
+        drop = Drop()
+        inp = FakeInput()
+        gl, _ = make_loop(
+            make_state(),
+            inp,
+            clock=clock,
+            modules=DecisionModules(extras=extras, drop_items=cast("DropItems", drop)),
+            move_provider=lambda s: True,
+            move_action=lambda: None,
+        )
+        gl.tick()
+        assert drop.acts == 1 and inp.sent_lines == ["K F8"]
+        drop.mid_drag = True  # the mouse button is down: no key in between
+        extras.icons = frozenset()
+        clock.advance(5.0)
+        gl.tick()
+        assert drop.acts == 2 and inp.sent_lines == ["K F8"]
+
     # doc: docs/prs/near-targeting.md#same-tick
     def test_no_haste_in_a_fight_while_a_heal_is_due_even_on_cooldown(self) -> None:
         clock = FakeClock()
