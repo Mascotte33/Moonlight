@@ -4,7 +4,10 @@ Left drag pans, the wheel zooms, ▲/▼ change the floor. A left click on a
 waypoint selects it, a left drag moves it to the sqm dropped on (the floor
 shown) and saves the route file. Right click: on an empty sqm
 "Add <kind> here" (after the selected waypoint; a kind with a label takes
-the Cavebot tab's Label box), on a waypoint its kind or Delete. Undo (or
+the Cavebot tab's Label box), on a waypoint its kind or Delete; on (or
+next to) a route line also "Add walk between N and M" (other kinds in the
+submenu under it; it saves the route file). Edits wait while the cavebot
+walks the route. Undo (or
 Ctrl+Z) takes back the last map edit. The list on the right shows every
 waypoint; a click there selects it and moves the map to it. Monsters shows
 the spawn sqm from ``data/spawns.json``, only those whose name holds the
@@ -30,7 +33,15 @@ from PIL import Image, ImageTk
 
 from moonlight.cavebot.recorder import make_waypoint
 from moonlight.cavebot.route import ACTIONS, RouteError, Waypoint, has_tile
-from moonlight.cavebot.route_map import MapTiles, MapView, Spot, bad_legs, leg_path, waypoint_at
+from moonlight.cavebot.route_map import (
+    MapTiles,
+    MapView,
+    Spot,
+    bad_legs,
+    leg_near,
+    leg_path,
+    waypoint_at,
+)
 from moonlight.cavebot.route_plan import PICTURES_DIR, SPAWNS_FILE, picture_files, spawn_points
 from moonlight.core.state import Position
 from moonlight.core.wiring import MAP_DIR, walk_map_walkable
@@ -376,14 +387,8 @@ class MapTab(Tab):
         self.lbl_tip.configure(text=text)
         self.lbl_tip.place(x=event.x + 14, y=event.y + 14)
 
-    def _editable(self) -> bool:
-        if self.editor.edit_locked:
-            self.lbl_msg.configure(text="Turn Cavebot off to edit the route")
-            return False
-        return True
-
     def _movable(self) -> bool:
-        """Waypoints move (and Undo works) unless the cavebot is walking the route.
+        """Map edits (moves, adds, deletes, Undo) are fine unless the cavebot walks the route.
 
         The Cavebot switch alone does not stop it: the bot may be waiting to
         start. A walking cavebot runs its own copy, so it is left alone.
@@ -457,9 +462,11 @@ class MapTab(Tab):
             saved = self.editor.map_save()
             self.lbl_msg.configure(text=f"Moved waypoint {i + 1}. {saved} (Undo takes back)")
 
-    def _add(self, kind: str, sqm: tuple[int, int, int]) -> None:
-        """Add a *kind* waypoint on *sqm* after the selected one (else at the end)."""
-        if not self._editable():
+    def _add(self, kind: str, sqm: tuple[int, int, int], at: int | None = None) -> None:
+        """Add a *kind* waypoint on *sqm* at index *at*, else after the selected one
+        (else at the end). One put between two waypoints saves the route file."""
+        between = at is not None
+        if not self._movable():
             return
         try:
             wp = make_waypoint(kind, self.editor.typed_label(), Position(*sqm))
@@ -467,17 +474,34 @@ class MapTab(Tab):
             self.lbl_msg.configure(text=f"{exc} (type it in the Cavebot tab's Label box)")
             return
         before = list(self._waypoints)
-        selected = self.editor.selected_waypoint
-        at = len(self._waypoints) if selected is None else selected + 1
+        if at is None:
+            selected = self.editor.selected_waypoint
+            at = len(self._waypoints) if selected is None else selected + 1
         self._waypoints.insert(at, wp)
-        self.lbl_msg.configure(text=f"Added {kind} {at + 1}")
         self._edited(before, at)
+        if between:
+            saved = self.editor.map_save()
+            self.lbl_msg.configure(text=f"Added {kind} {at + 1}. {saved} (Undo takes back)")
+        else:
+            self.lbl_msg.configure(text=f"Added {kind} {at + 1}")
 
     def _menu(self, event: tk.Event) -> None:
         sqm = self._sqm(event)
         i = waypoint_at(self._waypoints, *sqm)
         menu = tk.Menu(self.canvas, tearoff=False)
         if i is None:
+            leg = leg_near(self._waypoints, sqm, self._path)
+            if leg is not None:
+                a, b = leg
+                between = f"between {a + 1} and {b + 1}"
+                menu.add_command(
+                    label=f"Add walk {between}", command=partial(self._add, "walk", sqm, a + 1)
+                )
+                kinds = tk.Menu(menu, tearoff=False)
+                for kind in MAP_KINDS:
+                    kinds.add_command(label=kind, command=partial(self._add, kind, sqm, a + 1))
+                menu.add_cascade(label=f"Add other {between}", menu=kinds)
+                menu.add_separator()
             for kind in MAP_KINDS:
                 menu.add_command(label=f"Add {kind} here", command=partial(self._add, kind, sqm))
         else:
@@ -488,7 +512,7 @@ class MapTab(Tab):
         menu.tk_popup(event.x_root, event.y_root)
 
     def _set_kind(self, index: int, kind: str) -> None:
-        if not self._editable():
+        if not self._movable():
             return
         wp = self._waypoints[index]
         label = wp.label or self.editor.typed_label()
@@ -518,7 +542,7 @@ class MapTab(Tab):
         """Delete *rows* when the route still joins up after; else say why."""
         from moonlight.cavebot.route_map import deleting_breaks
 
-        if not self._editable():
+        if not self._movable():
             return
         why = deleting_breaks(self._waypoints, rows, self._path)
         if why is not None:
