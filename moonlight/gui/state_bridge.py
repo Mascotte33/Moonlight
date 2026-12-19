@@ -472,6 +472,9 @@ class GuiContext:
     on_config_change: Callable[[bool], None] | None = None
     #: GUI Pause: the Targeting and Cavebot switches show off until Start.
     paused: bool = False
+    #: Refill now pressed while the bot was down (a timed recalibration): the
+    #: next start takes it (2026-12-19).
+    refill_pending: bool = False
     # doc: docs/prs/scripts-page.md#scripts-tab
     #: Scripts that are broken or failed; the route editor shows their waypoints red.
     broken_scripts: set[str] = field(default_factory=set)

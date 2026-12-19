@@ -329,6 +329,25 @@ def test_check_jumps_to_town_once_on_refill_now() -> None:
     assert sim.route.current == 3  # the jump used it up
 
 
+def test_a_lookahead_leaves_refill_now_pressed() -> None:
+    """Fights look ahead past the check every tick: that must not use up the press."""
+    wps = [
+        Waypoint(0, 0, 0, "label", "hunt"),
+        walk(100, 100),
+        Waypoint(0, 0, 0, "check", "town"),
+        walk(110, 100),
+        Waypoint(0, 0, 0, "goto", "hunt"),
+        Waypoint(0, 0, 0, "label", "town"),
+        walk(120, 100),
+    ]
+    sim = Sim(wps, Position(100, 100, 7))
+    sim.bot.refill_now = True
+    assert sim.bot._positional_from(2, peek=True) == 6  # the lookahead follows the jump
+    assert sim.bot.refill_now  # still pressed for the real check
+    sim.bot.refill_now = False
+    assert sim.bot._positional_from(2, peek=True) == 3
+
+
 # doc: docs/prs/potion-count.md#potion-count
 def test_check_jumps_to_town_while_potions_are_low() -> None:
     wps = [

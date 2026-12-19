@@ -887,7 +887,13 @@ class CavebotTab(Tab):
         self.lbl_msg.configure(text=skip_depo_break())
 
     def _refill_now(self) -> None:
-        self.lbl_msg.configure(text=refill_now(self.ctx.live_cavebot()))
+        cavebot = self.ctx.live_cavebot()
+        if cavebot is None and self.ctx.controller is not None:
+            # Mid restart (a timed recalibration): the next start takes it.
+            self.ctx.refill_pending = True
+            self.lbl_msg.configure(text="Refill at the next check waypoint (after the restart)")
+            return
+        self.lbl_msg.configure(text=refill_now(cavebot))
 
     def _build_drop_items(self, parent: ctk.CTkFrame) -> None:
         """The drop list: items searched by name (the client's own pictures)."""
