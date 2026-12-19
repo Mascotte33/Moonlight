@@ -354,7 +354,7 @@ class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untype
         self.name = name
         self.values = values
         self.ticked: set[str] = set(values)
-        self._command = command
+        self._on_change = command  # not _command: that is the button's own click
         self.popup: ctk.CTkToplevel | None = None
         self._boxes: dict[str, ctk.CTkCheckBox] = {}
         self._all: ctk.CTkCheckBox | None = None
@@ -371,7 +371,7 @@ class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untype
         if self._all is not None:
             (self._all.select if len(self.ticked) == len(self.values) else self._all.deselect)()
         self._show_text()
-        self._command()
+        self._on_change()
 
     def toggle(self) -> None:
         """Open the tick list under the button, or close it."""

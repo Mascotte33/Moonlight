@@ -192,7 +192,7 @@ def test_window_filters_sorts_and_picks() -> None:
         win.filters["account"].set({"free"})
         assert [r.name for r in win._shown or []] == ["Trolls"]
         win.filters["account"].set(win.filters["account"].values)
-        win.filters["city"].toggle()  # the tick list drops down
+        win.filters["city"].invoke()  # a click on the button drops the tick list down
         root.update()
         assert win.filters["city"].popup is not None
         win.filters["city"]._boxes["Venore"].deselect()
