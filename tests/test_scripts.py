@@ -587,3 +587,35 @@ def test_the_carlin_cult_door_fails_when_it_never_opens(tmp_path: Path) -> None:
     r, inp = _run_cult_door(tmp_path, "never")
     assert "not through" in r.failed["s"]
     assert inp.sent_lines.count("K f8") == 2
+
+
+def _run_pick(tmp_path: Path, drops: bool) -> tuple[ScriptRunner, FakeInput]:
+    """Run pick_right from 32565,31338,9; *drops*: the first pick use lands on floor 10."""
+    from moonlight.core.state import Position
+
+    clock, inp = Clock(), FakeInput()
+    source = (Path(__file__).parents[1] / "scripts" / "pick_right.py").read_text()
+    r = runner(tmp_path, clock, s=source)
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    pos = Position(32565, 31338, 9)
+    assert r.start("s")
+    for _ in range(40):
+        if drops and "C L" in inp.sent_lines:
+            pos = Position(32566, 31338, 10)
+        r.step(WorldState(position=pos), inp)
+        clock.now += 0.25
+    return r, inp
+
+
+def test_pick_right_uses_the_pick_on_the_crack_once_when_it_drops(tmp_path: Path) -> None:
+    r, inp = _run_pick(tmp_path, drops=True)
+    assert r.running is None and not r.failed
+    assert inp.sent_lines.count("K f11") == 1
+    assert inp.sent_lines[inp.sent_lines.index("K f11") + 1 :][:2] == ["A 85 55", "C L"]
+
+
+def test_pick_right_fails_when_the_floor_never_changes(tmp_path: Path) -> None:
+    r, inp = _run_pick(tmp_path, drops=False)
+    assert "still on floor 9" in r.failed["s"]
+    assert inp.sent_lines.count("K f11") == 2
