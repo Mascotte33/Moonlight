@@ -1003,6 +1003,16 @@ class CavebotTab(Tab):
         self._changed()
         self.map_selected(selected)
 
+    @property
+    def unsaved(self) -> bool:
+        """The editor has edits its route file does not."""
+        return self._dirty
+
+    def map_save(self) -> str:
+        """Save as the Save button does (for a Map tab drop); what happened, in words."""
+        self._save()
+        return str(self.lbl_msg.cget("text"))
+
     def _changed(self) -> None:
         """Mark the editor unsaved and redraw; Save writes the route file."""
         self._error = ""
