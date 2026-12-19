@@ -382,6 +382,17 @@ class MapTab(Tab):
             return False
         return True
 
+    def _movable(self) -> bool:
+        """Waypoints move (and Undo works) unless the cavebot is walking the route.
+
+        The Cavebot switch alone does not stop it: the bot may be waiting to
+        start. A walking cavebot runs its own copy, so it is left alone.
+        """
+        if self.editor.route_walking:
+            self.lbl_msg.configure(text="Stop the bot to move waypoints")
+            return False
+        return True
+
     def _edited(self, before: list[Waypoint], selected: int | None) -> None:
         """A map edit changed the route from *before*: remember it for Undo, tell the editor."""
         self._undo.push(before, self._waypoints)
@@ -389,7 +400,7 @@ class MapTab(Tab):
         self._draw()
 
     def _undo_edit(self) -> None:
-        if not self._editable():
+        if not self._movable():
             return
         saved = not self.editor.unsaved
         if not self._undo.undo(self._waypoints):
@@ -419,7 +430,7 @@ class MapTab(Tab):
             return
         self._moved = True
         i = self._dragging
-        if i is None or self.editor.edit_locked:
+        if i is None or self.editor.route_walking:
             # Pan by the whole drag since the press: per-event moves of a
             # pixel or two round to 0 sqm and a slow drag went nowhere.
             self.view.x, self.view.y = self._view_at_press
@@ -439,8 +450,8 @@ class MapTab(Tab):
         if not self._moved:
             self.editor.map_selected(i)
             self._draw()
-        elif self.editor.edit_locked:
-            self._editable()  # it panned instead: say why
+        elif not self._movable():
+            pass  # it panned instead; the message says why
         elif self._waypoints != self._before_drag:
             self._edited(self._before_drag, i)  # the drag moved it
             saved = self.editor.map_save()

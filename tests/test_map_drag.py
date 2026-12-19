@@ -38,9 +38,13 @@ def test_only_a_waypoint_with_a_sqm_moves_and_keeps_its_kind() -> None:
     assert wps[1] == Waypoint(0, 0, 0, "label", "start")
 
 
-def _tab(waypoints: list[Waypoint], *, locked: bool = False) -> SimpleNamespace:
+def _tab(waypoints: list[Waypoint], *, walking: bool = False) -> SimpleNamespace:
     editor = MagicMock(
-        route_waypoints=waypoints, edit_locked=locked, unsaved=False, selected_waypoint=None
+        route_waypoints=waypoints,
+        edit_locked=True,  # the Cavebot switch on does not stop a move
+        route_walking=walking,
+        unsaved=False,
+        selected_waypoint=None,
     )
     editor.map_save.return_value = "Saved r"
     tab = SimpleNamespace(
@@ -54,7 +58,7 @@ def _tab(waypoints: list[Waypoint], *, locked: bool = False) -> SimpleNamespace:
         _draw=MagicMock(),
     )
     tab._sqm = lambda e: MapTab._sqm(tab, e)  # type: ignore[arg-type]
-    tab._editable = lambda: MapTab._editable(tab)  # type: ignore[arg-type]
+    tab._movable = lambda: MapTab._movable(tab)  # type: ignore[arg-type]
     tab._edited = lambda before, sel: MapTab._edited(tab, before, sel)  # type: ignore[arg-type]
     return tab
 
@@ -92,14 +96,14 @@ def test_a_click_selects_and_saves_nothing() -> None:
     tab.editor.map_save.assert_not_called()
 
 
-def test_while_cavebot_runs_a_drag_pans_and_says_why() -> None:
+def test_while_the_cavebot_walks_a_drag_pans_and_says_why() -> None:
     wps = [Waypoint(1000, 2000, 6)]
-    tab = _tab(wps, locked=True)
+    tab = _tab(wps, walking=True)
     _mouse(tab, (200, 100), (240, 100))
     assert wps == [Waypoint(1000, 2000, 6)]  # the live route is untouched
     assert tab.view.x == 990  # panned
     tab.editor.map_save.assert_not_called()
-    assert "Turn Cavebot off" in tab.lbl_msg.configure.call_args.kwargs["text"]
+    assert "Stop the bot" in tab.lbl_msg.configure.call_args.kwargs["text"]
 
 
 def test_map_save_writes_the_route_file_like_the_save_button(tmp_path: Path) -> None:
