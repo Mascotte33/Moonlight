@@ -70,3 +70,51 @@ def test_the_account_the_rotation_left_playing_is_typed(tmp_path: Path) -> None:
     save_playing(1)
     pressed, _, _ = _run(tmp_path, window=False, game_after=3, text="aa pw1\nbb pw2\n")
     assert pressed[:4] == ["esc", "ctrl+a", "b", "b"]
+
+
+def test_a_chosen_account_is_typed_not_the_playing_one(tmp_path: Path) -> None:
+    from moonlight.scripts.rotation import save_playing
+
+    save_playing(0)
+    accounts = tmp_path / "accounts.txt"
+    accounts.write_text("aa pw1\nbb pw2\n", encoding="utf-8")
+    pressed: list[str] = []
+    checks = [0]
+
+    def in_game() -> bool:
+        checks[0] += 1
+        return checks[0] > 2
+
+    login_on_start(
+        RotationConfig(accounts_file=accounts),
+        window_open=lambda: True,
+        start_client=lambda _exe: None,
+        focus_client=lambda: True,
+        in_game=in_game,
+        press=pressed.append,
+        quiet=lambda _on: None,
+        log_info=lambda _m: None,
+        sleep=lambda _s: None,
+        clock=lambda: 0.0,
+        account=1,
+    )
+    assert pressed[:4] == ["esc", "ctrl+a", "b", "b"]
+
+
+def test_an_account_past_the_file_is_refused_before_any_key(tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts.txt"
+    accounts.write_text("aa pw1\n", encoding="utf-8")
+    pressed: list[str] = []
+    with pytest.raises(ValueError, match="1 account"):
+        login_on_start(
+            RotationConfig(accounts_file=accounts),
+            window_open=lambda: True,
+            start_client=lambda _exe: None,
+            focus_client=lambda: True,
+            in_game=lambda: False,
+            press=pressed.append,
+            quiet=lambda _on: None,
+            log_info=lambda _m: None,
+            account=3,
+        )
+    assert pressed == []

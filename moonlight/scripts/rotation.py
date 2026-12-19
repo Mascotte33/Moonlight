@@ -29,6 +29,8 @@ import subprocess
 import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from datetime import time as day_time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,7 +42,16 @@ from moonlight.window import WINDOWS, focus_window
 if TYPE_CHECKING:
     from moonlight.scripts.scripts import Bot
 
-__all__ = ["Account", "Rotation", "RotationConfig", "load_accounts", "stamina_is_low"]
+__all__ = [
+    "Account",
+    "Rotation",
+    "RotationConfig",
+    "german_now",
+    "load_accounts",
+    "save_may_run_long",
+    "save_wait",
+    "stamina_is_low",
+]
 
 log = logging.getLogger(__name__)
 
@@ -132,6 +143,42 @@ def load_accounts(path: Path, at_least: int = 2) -> tuple[Account, ...]:
     return tuple(accounts)
 
 
+#: Tibia's daily server save is at 10:00 German time (CET/CEST): no login
+#: tries from SAVE_FROM to SAVE_UNTIL (the servers are down; owner 2026-12-19).
+SAVE_FROM = day_time(9, 58)
+SAVE_UNTIL = day_time(10, 15)
+#: A login that fails before this is the save running long: tried again.
+SAVE_RETRY_UNTIL = day_time(10, 45)
+SAVE_RETRY_WAIT = 60.0  # s between two logins while the save runs long
+#: s the game must stay unread in the save hours before the bot logs back in.
+KICK_SECONDS = 20.0
+
+
+def _last_sunday(year: int, month: int) -> datetime:
+    """01:00 UTC on the last Sunday of *month*: when the EU clocks change."""
+    day = datetime(year, month + 1, 1, 1, tzinfo=UTC) - timedelta(days=1)
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+def german_now(utc: datetime | None = None) -> datetime:
+    """German wall time (CET, CEST in summer), without a time zone database."""
+    utc = utc or datetime.now(UTC)
+    summer = _last_sunday(utc.year, 3) <= utc < _last_sunday(utc.year, 10)
+    return (utc + timedelta(hours=2 if summer else 1)).replace(tzinfo=None)
+
+
+def save_wait(now: datetime) -> float:
+    """Seconds until the server save is over; 0 outside it (*now*: German time)."""
+    if not SAVE_FROM <= now.time() < SAVE_UNTIL:
+        return 0.0
+    return (datetime.combine(now.date(), SAVE_UNTIL) - now).total_seconds()
+
+
+def save_may_run_long(now: datetime) -> bool:
+    """A failed login at *now* (German time) may be the server save still running."""
+    return SAVE_FROM <= now.time() < SAVE_RETRY_UNTIL
+
+
 class Rotation:
     """Which account plays and the switch to the next one (which restarts Tibia)."""
 
@@ -146,12 +193,17 @@ class Rotation:
         focus_client: Callable[[], bool] | None = None,
         restart_client: bool | None = None,
         client_in_front: Callable[[], bool] | None = None,
+        wall: Callable[[], datetime] | None = None,
+        title_in_game: Callable[[], bool | None] | None = None,
     ) -> None:
         if config.accounts_file is None:
             raise ValueError("rotation needs an accounts file")
         self.config = config
         self.accounts = load_accounts(config.accounts_file)
         self._clock = clock
+        self._wall = wall or (lambda: german_now())  # looked up per call (tests pin it)
+        self._title_in_game = title_in_game or (lambda: WINDOWS.in_game(window_title))
+        self._unread_since: float | None = None
         self._start_client = start_client or (lambda exe: subprocess.Popen([str(exe)]))
         self._window_open = window_open or (lambda: WINDOWS.find(window_title) is not None)
         self._focus_client = focus_client or (lambda: focus_window(window_title))
@@ -210,8 +262,13 @@ class Rotation:
             # does not close it (2026-11-26: the switch waited on it forever).
             self._focus_client()
             yield LOGIN_SCREEN_WAIT
+        wait = save_wait(self._wall())
+        if wait:
+            log.info("rotation: server save, waiting %.0f min", wait / 60)
+            yield wait
         n = len(self.accounts)
-        for step in range(1, n + 1):
+        step = 1
+        while step <= n:
             nxt = (self.index + step) % n
             yield from self._login(bot, self.accounts[nxt])
             if (yield from self._wait(bot, in_game=True, limit=LOGIN_WAIT)):
@@ -220,10 +277,52 @@ class Rotation:
                 self._logged_in(nxt)
                 self.switched = True
                 return
-            log.warning("rotation: account %d did not log in, skipped", nxt + 1)
             yield bot.press("esc")  # close the error message
+            if save_may_run_long(self._wall()):  # the save runs long: same account again
+                log.warning("rotation: server save still running, trying again")
+                yield SAVE_RETRY_WAIT
+                continue
+            log.warning("rotation: account %d did not log in, skipped", nxt + 1)
             yield 1
+            step += 1
         self._fail("no account logged in")
+
+    # doc: docs/prs/stamina-switch.md#server-save
+    def kicked_by_save(self, screen_ok: bool) -> bool:
+        """The server save logged the character out: the game unread for
+        :data:`KICK_SECONDS` in the save hours, and the client's title says
+        logged out (or cannot tell). A window over the client is no kick."""
+        if screen_ok or not save_may_run_long(self._wall()) or self._title_in_game() is True:
+            self._unread_since = None
+            return False
+        now = self._clock()
+        if self._unread_since is None:
+            self._unread_since = now
+        return now - self._unread_since >= KICK_SECONDS
+
+    def relogin(self, bot: Bot) -> Generator[object, None, None]:
+        """The ``relogin`` script: log the playing account back in after the server
+        save (waits for it to end; retried while it runs long)."""
+        self._unread_since = None
+        log.warning(
+            "rotation: logged out by the server save, account %d logs in again", self.index + 1
+        )
+        wait = save_wait(self._wall())
+        if wait:
+            log.info("rotation: server save, waiting %.0f min", wait / 60)
+            yield wait
+        self._focus_client()
+        while True:
+            yield from self._login(bot, self.accounts[self.index])
+            if (yield from self._wait(bot, in_game=True, limit=LOGIN_WAIT)):
+                log.info("rotation: back in game after the server save")
+                return
+            yield bot.press("esc")  # close the error message
+            if not save_may_run_long(self._wall()):
+                self._fail("the login after the server save failed")
+                return
+            log.warning("rotation: server save still running, trying again")
+            yield SAVE_RETRY_WAIT
 
     def refocus(self, click: Callable[[], object] | None = None) -> None:
         """Focus the client, at most every :data:`REFOCUS_SECONDS` (the loop calls it
@@ -322,6 +421,8 @@ def login_on_start(
     log_info: Callable[[str], None],
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    account: int | None = None,
+    wall: Callable[[], datetime] | None = None,
 ) -> None:
     """Before Start calibrates: open Tibia and log the playing account in.
 
@@ -329,10 +430,14 @@ def login_on_start(
     starts ``client_exe``; on the login screen it types the first account's
     login and password (the command log muted; the account the rotation
     left playing, the first at the very start) and enters its first
-    character, then waits for the game.
+    character, then waits for the game. *account* (a line index from 0)
+    picks the account instead (``tools/login.py``). During the server save
+    it waits until :data:`SAVE_UNTIL` first, and a login that fails before
+    :data:`SAVE_RETRY_UNTIL` is tried again every :data:`SAVE_RETRY_WAIT` s.
 
     Raises:
         RuntimeError: When the client does not start or the game does not show.
+        ValueError: For a bad accounts file or an *account* it does not hold.
     """
     from moonlight.core.random_delay import typing_gap
     from moonlight.scripts.scripts import type_keys
@@ -342,8 +447,17 @@ def login_on_start(
     if config.accounts_file is None:
         return
     accounts = load_accounts(config.accounts_file, at_least=1)
-    playing = load_playing(len(accounts))
-    account = accounts[playing]
+    if account is not None and not 0 <= account < len(accounts):
+        raise ValueError(
+            f"login: the accounts file has {len(accounts)} account(s), not {account + 1}"
+        )
+    playing = load_playing(len(accounts)) if account is None else account
+    chosen = accounts[playing]
+    wall = wall or german_now
+    wait = save_wait(wall())
+    if wait:
+        log_info(f"login: server save, waiting {wait / 60:.0f} min")
+        sleep(wait)
     if not window_open():
         log_info("login: starting Tibia")
         start_client(config.client_exe)
@@ -364,20 +478,26 @@ def login_on_start(
             press(combo)
             sleep(typing_gap())
 
-    keys(["esc"])  # the character list a logout left open -> the login screen
-    sleep(LIST_CLOSE_WAIT)
-    quiet(True)
-    try:
-        keys(["ctrl+a", *type_keys(account.login), "tab"])
-        keys(["ctrl+a", *type_keys(account.password), "enter"])
-    finally:
-        quiet(False)
-    sleep(3.0)  # the character list opens
-    keys(["up"] * LIST_TOP + ["enter"])  # the first character
-    end = clock() + LOGIN_WAIT
-    while not in_game():
-        if clock() > end:
+    while True:
+        keys(["esc"])  # the character list a logout left open -> the login screen
+        sleep(LIST_CLOSE_WAIT)
+        quiet(True)
+        try:
+            keys(["ctrl+a", *type_keys(chosen.login), "tab"])
+            keys(["ctrl+a", *type_keys(chosen.password), "enter"])
+        finally:
+            quiet(False)
+        sleep(3.0)  # the character list opens
+        keys(["up"] * LIST_TOP + ["enter"])  # the first character
+        end = clock() + LOGIN_WAIT
+        while not in_game() and clock() <= end:
+            sleep(0.5)
+        if in_game():
+            break
+        if not save_may_run_long(wall()):
             raise RuntimeError("login: the game did not show after logging in")
-        sleep(0.5)
+        log_info(f"login: server save still running, trying again in {SAVE_RETRY_WAIT:.0f} s")
+        keys(["esc"])  # close the error message
+        sleep(SAVE_RETRY_WAIT)
     log_info("login: in game")
     sleep(2.0)  # the side panel draws

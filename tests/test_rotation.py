@@ -285,3 +285,17 @@ def test_the_next_character_reads_its_own_stamina_before_the_depot(tmp_path: Pat
     rot._logged_in(1)
     assert not r.refill_due()  # account 2 read again: 2400 min is fine
     assert r.last_stamina_minutes == 2400
+
+
+def test_a_server_save_running_long_retries_the_same_account(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    r, rot, clock, client = setup(tmp_path, 100)
+    rot._wall = lambda: datetime(2026, 12, 19, 10, 20)  # the save still runs
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.2, client)
+    play(r, inp, clock, False, 240, client)  # every login refused
+    assert not rot.failed and r.running is not None  # never gives up while it may be the save
+    assert inp.sent_lines.count("K shift+a") == 0  # account A (Abc1) is never tried
+    assert inp.sent_lines.count("K shift+x") >= 2  # B's password typed again
