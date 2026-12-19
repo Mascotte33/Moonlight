@@ -3,9 +3,10 @@
 Each row is a hunt: its profile, route, level range, **depot city** (where
 the route refills; it starts the hunt from that depot), exp/h, profit/h, free
 or premium account and the route's Works mark. Type to keep only the hunts
-whose name holds every word; the City, Account and Works buttons drop down
-an Excel-style tick list (tick the cities, accounts, marks to keep) and
-"My level" narrow it more. A click on a heading sorts by it (again: the other way).
+whose name holds every word; a click on the Depot city, Account or Works
+heading drops down an Excel-style list (sort, and tick the values to keep;
+a filtering heading turns blue) and "My level" narrow it more. A click on
+another heading sorts by it (again: the other way).
 A click on a row picks that hunt: on the Dashboard its profile is loaded, on
 the Cavebot tab its route is opened.
 
@@ -270,13 +271,13 @@ def filter_rows(
 
 #: Column key -> (heading, width in px).
 COLUMNS: dict[str, tuple[str, int]] = {
-    "name": ("Hunt", 230),
+    "name": ("Hunt", 210),
     "levels": ("Levels", 72),
-    "city": ("Depot city", 104),
+    "city": ("Depot city", 120),
     "exp_h": ("Exp/h", 72),
     "profit_h": ("Profit/h", 76),
-    "account": ("Account", 76),
-    "status": ("Works", 56),
+    "account": ("Account", 96),
+    "status": ("Works", 80),
 }
 
 
@@ -332,36 +333,39 @@ QUICK_SORTS = {
 STRIPES = (theme.PANEL, theme.NIGHT)
 
 
-def checklist_text(name: str, ticked: Collection[str], values: list[str]) -> str:
-    """A checklist button's text: ``City: All``, ``City: Venore``, ``City: 3 of 9``."""
-    chosen = [v for v in values if v in ticked]
-    if len(chosen) == len(values):
-        shown = "All"
-    elif len(chosen) == 1:
-        shown = chosen[0]
-    else:
-        shown = f"{len(chosen)} of {len(values)}"
-    return f"{name}: {shown} \u25be"
+def heading_text(key: str, sort: tuple[str, bool]) -> str:
+    """A column heading: its name, the sort arrow, and a \u25be when it filters."""
+    text = COLUMNS[key][0]
+    if sort[0] == key:
+        text += " \u25bc" if sort[1] else " \u25b2"
+    return text + (" \u25be" if key in FILTERS else "")
 
 
 class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untyped
-    """An Excel-style filter: a button that drops down a tick box per value."""
+    """An Excel-style column heading: a click drops down sort buttons and a
+    tick box per value."""
 
     def __init__(
-        self, master: Any, name: str, values: list[str], command: Callable[[], None]
+        self,
+        master: Any,
+        values: list[str],
+        command: Callable[[], None],
+        sort: Callable[[bool], None],
+        **button: Any,
     ) -> None:
-        super().__init__(master, width=116, height=32, command=self.toggle)
-        self.name = name
+        super().__init__(master, command=self.toggle, **button)
         self.values = values
         self.ticked: set[str] = set(values)
         self._on_change = command  # not _command: that is the button's own click
+        self._on_sort = sort
         self.popup: ctk.CTkToplevel | None = None
         self._boxes: dict[str, ctk.CTkCheckBox] = {}
         self._all: ctk.CTkCheckBox | None = None
-        self._show_text()
 
-    def _show_text(self) -> None:
-        self.configure(text=checklist_text(self.name, self.ticked, self.values))
+    @property
+    def filtering(self) -> bool:
+        """Whether some value is unticked."""
+        return len(self.ticked) < len(self.values)
 
     def set(self, ticked: Collection[str]) -> None:
         """Tick exactly *ticked* and filter again."""
@@ -370,7 +374,6 @@ class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untype
             (box.select if value in self.ticked else box.deselect)()
         if self._all is not None:
             (self._all.select if len(self.ticked) == len(self.values) else self._all.deselect)()
-        self._show_text()
         self._on_change()
 
     def toggle(self) -> None:
@@ -384,6 +387,16 @@ class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untype
         popup.geometry(f"+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height() + 2}")
         popup.bind("<Escape>", lambda _e: self.close())
         self.popup = popup
+        for text, descending in (("\u25b2  Sort A to Z", False), ("\u25bc  Sort Z to A", True)):
+            ctk.CTkButton(
+                popup,
+                text=text,
+                anchor="w",
+                height=28,
+                fg_color="transparent",
+                hover_color=theme.HOVER,
+                command=partial(self._sort, descending),
+            ).pack(fill="x", padx=theme.UNIT, pady=(theme.UNIT, 0))
         self._all = ctk.CTkCheckBox(popup, text="Select all", command=self._tick_all)
         self._all.pack(anchor="w", padx=theme.UNIT * 2, pady=(theme.UNIT * 2, theme.UNIT))
         holder: Any = popup
@@ -406,6 +419,10 @@ class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untype
         if self.popup is not None:
             self.popup.destroy()
         self.popup, self._all, self._boxes = None, None, {}
+
+    def _sort(self, descending: bool) -> None:
+        self.close()
+        self._on_sort(descending)
 
     def _tick(self, value: str) -> None:
         if self._boxes[value].get():
@@ -470,12 +487,6 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         self.search.bind("<Return>", lambda _e: self._pick_first())
         self.search.bind("<Escape>", lambda _e: self.destroy())
         self.filters: dict[str, Checklist] = {}
-        for key, name in FILTERS.items():
-            values = sorted({filter_value(r, key) for r in rows}, key=lambda v: (v == BLANK, v))
-            if key == "status":
-                values = [w for w in STATUS_WORDS.values() if w in values]
-            self.filters[key] = Checklist(bar, name, values, self.refresh)
-            self.filters[key].pack(side="left", padx=(theme.UNIT * 2, 0))
         self.bind("<Button-1>", self._click, add="+")
         Label(bar, text="My level", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT * 3, theme.UNIT)
@@ -505,18 +516,25 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         head.pack(fill="x", padx=(theme.PAD + 6, theme.PAD + 16))
         for col, (key, (text, width)) in enumerate(COLUMNS.items()):
             head.grid_columnconfigure(col, minsize=width)
-            button = ctk.CTkButton(
-                head,
-                text=text,
-                width=width - 4,
-                height=26,
-                anchor="w",
-                fg_color="transparent",
-                hover_color=theme.HOVER,
-                text_color=theme.TEXT_DIM,
-                font=ctk.CTkFont(size=theme.SIZE_BODY, weight="bold"),
-                command=partial(self._sort_by, key),
-            )
+            look: dict[str, Any] = {
+                "text": text,
+                "width": width - 4,
+                "height": 26,
+                "anchor": "w",
+                "fg_color": "transparent",
+                "hover_color": theme.HOVER,
+                "text_color": theme.TEXT_DIM,
+                "font": ctk.CTkFont(size=theme.SIZE_BODY, weight="bold"),
+            }
+            button: ctk.CTkButton
+            if key in FILTERS:  # a click drops down sorting and a tick list (Excel)
+                values = sorted({filter_value(r, key) for r in rows}, key=lambda v: (v == BLANK, v))
+                if key == "status":
+                    values = [w for w in STATUS_WORDS.values() if w in values]
+                button = Checklist(head, values, self.refresh, partial(self._sort_way, key), **look)
+                self.filters[key] = button
+            else:
+                button = ctk.CTkButton(head, command=partial(self._sort_by, key), **look)
             button.grid(row=0, column=col, sticky="w")
             self._heads[key] = button
 
@@ -610,7 +628,6 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         for checklist in self.filters.values():
             checklist.close()
             checklist.ticked = set(checklist.values)
-            checklist._show_text()
         self.refresh()
         self.search.focus_set()
 
@@ -622,7 +639,7 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
                 self._rows,
                 self.search.get(),
                 self._level(),
-                {k: c.ticked for k, c in self.filters.items() if len(c.ticked) < len(c.values)},
+                {k: c.ticked for k, c in self.filters.items() if c.filtering},
             ),
             key,
             descending,
@@ -640,13 +657,20 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
             self._shown = shown
         self.count.configure(text=f"{len(shown)} of {len(self._rows)} hunts")
         for k, button in self._heads.items():
-            arrow = (" \u25bc" if descending else " \u25b2") if k == key else ""
-            button.configure(text=COLUMNS[k][0] + arrow)
+            filtered = k in self.filters and self.filters[k].filtering
+            button.configure(
+                text=heading_text(k, self._sort),
+                text_color=theme.MANA if filtered else theme.TEXT_DIM,
+            )
         quick = next((q for q, s in QUICK_SORTS.items() if s == self._sort), None)
         self.quick.set(quick or "")
 
     def _quick_sort(self, name: str) -> None:
         self._sort = QUICK_SORTS[name]
+        self.refresh()
+
+    def _sort_way(self, key: str, descending: bool) -> None:
+        self._sort = (key, descending)
         self.refresh()
 
     def _sort_by(self, key: str) -> None:

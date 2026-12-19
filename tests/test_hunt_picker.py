@@ -14,11 +14,11 @@ from moonlight.gui.hunt_picker import (
     STATUS_WORDS,
     HuntRow,
     HuntStats,
-    checklist_text,
     city_label,
     depot_city,
     filter_rows,
     filter_value,
+    heading_text,
     hunt_key,
     hunt_rows,
     load_hunt_stats,
@@ -146,11 +146,11 @@ def test_works_filter_and_blank_cells() -> None:
     assert [r.name for r in kept] == ["a", "c"]
 
 
-def test_checklist_text() -> None:
-    values = ["Carlin", "Venore", "Yalahar"]
-    assert checklist_text("City", values, values) == "City: All \u25be"
-    assert checklist_text("City", {"Venore"}, values) == "City: Venore \u25be"
-    assert checklist_text("City", {"Venore", "Carlin"}, values) == "City: 2 of 3 \u25be"
+def test_heading_text_marks_sort_and_filter() -> None:
+    assert heading_text("name", ("name", False)) == "Hunt \u25b2"
+    assert heading_text("exp_h", ("name", False)) == "Exp/h"
+    assert heading_text("status", ("name", False)) == "Works \u25be"
+    assert heading_text("city", ("city", True)) == "Depot city \u25bc \u25be"
 
 
 def test_yalahar_is_free_but_sunken_quaras_premium() -> None:
@@ -172,6 +172,7 @@ def test_sort_puts_unknown_numbers_last_both_ways() -> None:
 def test_window_filters_sorts_and_picks() -> None:
     import customtkinter as ctk
 
+    from moonlight.gui import theme
     from moonlight.gui.hunt_picker import HuntPicker
 
     rows = [
@@ -192,13 +193,17 @@ def test_window_filters_sorts_and_picks() -> None:
         win.filters["account"].set({"free"})
         assert [r.name for r in win._shown or []] == ["Trolls"]
         win.filters["account"].set(win.filters["account"].values)
-        win.filters["city"].invoke()  # a click on the button drops the tick list down
+        city = win.filters["city"]
+        assert city is win._heads["city"]  # the Depot city heading itself
+        city.invoke()  # a click on the heading drops the list down
         root.update()
-        assert win.filters["city"].popup is not None
-        win.filters["city"]._boxes["Venore"].deselect()
-        win.filters["city"]._tick("Venore")
+        assert city.popup is not None
+        city._boxes["Venore"].deselect()
+        city._tick("Venore")
         assert [r.name for r in win._shown or []] == ["Elves", "Dragons"]
-        assert win.filters["city"].cget("text") == "City: Yalahar \u25be"
+        assert city.cget("text_color") == theme.MANA  # it filters
+        city._sort(True)  # Sort Z to A, from the same list
+        assert city.popup is None and win._sort == ("city", True)
         win.clear()
         win.level.insert(0, "70")
         win.refresh()
@@ -208,6 +213,6 @@ def test_window_filters_sorts_and_picks() -> None:
         assert win._shown == [] and win.empty.winfo_manager() == "pack"
         win.clear()
         win._pick_first()
-        assert [r.name for r in picked] == ["Trolls"]  # still lowest exp first
+        assert [r.name for r in picked] == ["Elves"]  # still Yalahar (Z to A) first
     finally:
         root.destroy()
