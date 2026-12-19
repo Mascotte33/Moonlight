@@ -987,6 +987,11 @@ class CavebotTab(Tab):
         """True while Cavebot is on (the editor is grayed out)."""
         return self._locked
 
+    @property
+    def route_walking(self) -> bool:
+        """True while a running cavebot walks a route (not just the switch on)."""
+        return self.ctx.live_route() is not None
+
     def typed_label(self) -> str:
         """The Label box, for a kind the Map tab adds that needs one."""
         return str(self.ent_label.get())
