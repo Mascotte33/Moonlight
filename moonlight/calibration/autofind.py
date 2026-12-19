@@ -37,8 +37,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 def mp_fill_mask(rgb: np.ndarray) -> np.ndarray:
     """Blue-dominant pixels, excluding the purple magic-shield overlay (G < R)."""
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    mask: np.ndarray = (b > r + 40) & (b > g + 30) & (g >= r)
-    return mask
+    return np.asarray((b > r + 40) & (b > g + 30) & (g >= r))
 
 
 # doc: docs/prs/gui-calibration.md#bar-finders
