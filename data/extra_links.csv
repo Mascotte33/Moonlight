@@ -265,3 +265,12 @@
 # 40b Formorgar Mines quest door (Ice Islands Quest mission 9 storage FormorgarMinesDoor; canary door_quest.lua + otbm closed door 7040 at 32134,31095,6): open and walk through
 32134,31094,6,32134,31096,6,script door_down
 32134,31096,6,32134,31094,6,script door_up
+# Gnome Deep Hub (Ravenous Lava Lurkers, Warzones 4-6): Kazordoon teleport 32624,31870,11 -> hub 33745,32191,14; hub teleport 33742,32190,14 -> 32624,31868,11
+# (teleport items + destinations from the opentibiabr/canary otservbr.otbm map; TibiaWiki Gnome Deep Hub entrance 127.112|124.124|11, TibiaMaps "Warzones 4-5-6"/"Kazordoon" flags)
+32624,31869,11,33745,32191,14,32624 31869 11 step s
+33743,32190,14,32624,31868,11,33743 32190 14 step a
+# hub east end: "go down here (132.46|125.178|14), then up the next ramp" (TibiaWiki Dangerous Depths Quest/Spoiler); all are ramps, walk on
+# (otbm items 605 ramp down at 33838,32178,14, 1952 ramp west at 33838,32178,15, 1950 ramp east at 33857,32174,15; canary items.xml)
+33837,32178,14,33839,32178,15,33838 32178 14 stairs
+33840,32177,15,33837,32178,14,33838 32178 15 stairs
+33855,32174,15,33858,32174,14,33857 32174 15 stairs
