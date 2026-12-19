@@ -235,3 +235,11 @@
 32352,31125,6,31942,31047,6,npc Captain Haba: hunt, yes
 31938,31042,6,31938,31041,8,31938 31042 6 step w
 31948,31046,6,32342,31123,6,npc Captain Haba: svargrond, yes
+# The Spike (Middle Spike): Kazordoon teleporter by Xelvar <-> inner Spike top; inner Spike floor 11/12 teleporters <-> the Middle Spike caves
+# (teleporter tiles = action ids 4226-4237 in the opentibiabr/canary otservbr.otbm map, destinations from its movements_spike_teleport.lua; TibiaWiki Spike Tasks Quest; TibiaMaps "The Spike"/"Teleport" markers)
+32624,31854,11,32243,32598,8,32624 31854 11 step w
+32243,32597,8,32624,31855,11,32243 32597 8 step w
+32235,32604,11,32227,32598,11,32235 32604 11 step a
+32227,32598,11,32237,32605,11,32227 32598 11 step a
+32235,32604,12,32238,32622,12,32235 32604 12 step a
+32238,32622,12,32237,32605,12,32238 32622 12 step s
