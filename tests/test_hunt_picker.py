@@ -10,12 +10,15 @@ from pathlib import Path
 import pytest
 
 from moonlight.gui.hunt_picker import (
-    ANY,
+    BLANK,
+    STATUS_WORDS,
     HuntRow,
     HuntStats,
     city_label,
     depot_city,
     filter_rows,
+    filter_value,
+    heading_text,
     hunt_key,
     hunt_rows,
     load_hunt_stats,
@@ -104,10 +107,10 @@ def test_rows_join_profile_route_city_and_stats(tmp_path: Path) -> None:
     assert rows == [
         HuntRow(
             "Bog Raiders", "Bog Raiders", "BogRaiders 50-100", 50, 100,
-            "Yalahar", 450_000, 40_000, "premium", "works",
+            "Yalahar", 450_000, 40_000, "free", "works",  # Yalahar is free
         ),
         HuntRow("Spare 10-20", "", "Spare 10-20", 10, 20, "", None, None, "", "unknown"),
-        HuntRow("Trolls", "Trolls", "Trolls 8-25", 8, 25, "Venore", None, None, "", "unknown"),
+        HuntRow("Trolls", "Trolls", "Trolls 8-25", 8, 25, "Venore", None, None, "free", "unknown"),
     ]  # fmt: skip
 
 
@@ -124,11 +127,37 @@ def test_filter_by_words_city_account_and_level() -> None:
     assert names(filter_rows(rows, "elv")) == ["Yalahar Elves"]
     assert names(filter_rows(rows, "venore")) == ["Swamp Trolls"]  # the city counts
     assert names(filter_rows(rows, "port hope")) == ["Port Crocs"]
-    assert names(filter_rows(rows, city="Port Hope")) == ["Port Crocs"]
-    assert names(filter_rows(rows, account="free")) == ["Swamp Trolls"]
+    assert names(filter_rows(rows, picks={"city": {"Port Hope"}})) == ["Port Crocs"]
+    two = {"city": {"Port Hope", "Venore"}}
+    assert names(filter_rows(rows, picks=two)) == ["Swamp Trolls", "Port Crocs"]
+    assert names(filter_rows(rows, picks={"account": {"free"}})) == ["Swamp Trolls"]
+    premium = names(filter_rows(rows, picks={"account": {"premium"}}))
+    assert premium == ["Yalahar Elves", "Port Crocs"]
+    assert names(filter_rows(rows, picks={"account": set()})) == []
     assert names(filter_rows(rows, level=40)) == ["Yalahar Elves"]
     assert names(filter_rows(rows, level=20)) == ["Swamp Trolls", "Port Crocs"]
-    assert names(filter_rows(rows, "", ANY, ANY, None)) == names(rows)
+    assert names(filter_rows(rows, "", None, {})) == names(rows)
+
+
+def test_works_filter_and_blank_cells() -> None:
+    rows = [_row("a", status="works"), _row("b", status="broken"), _row("c")]
+    assert filter_value(rows[2], "city") == BLANK and filter_value(rows[2], "account") == BLANK
+    kept = filter_rows(rows, picks={"status": {STATUS_WORDS["works"], STATUS_WORDS["unknown"]}})
+    assert [r.name for r in kept] == ["a", "c"]
+
+
+def test_heading_text_marks_sort_and_filter() -> None:
+    assert heading_text("name", ("name", False)) == "Hunt \u25b2"
+    assert heading_text("exp_h", ("name", False)) == "Exp/h"
+    assert heading_text("status", ("name", False)) == "Works \u25be"
+    assert heading_text("city", ("city", True)) == "Depot city \u25bc \u25be"
+
+
+def test_yalahar_is_free_but_sunken_quaras_premium() -> None:
+    from moonlight.gui.hunt_picker import FREE_CITIES, load_hunt_stats
+
+    assert "Yalahar" in FREE_CITIES
+    assert load_hunt_stats()["YalaharSunkenQuaras"].account == "premium"
 
 
 def test_sort_puts_unknown_numbers_last_both_ways() -> None:
@@ -143,7 +172,8 @@ def test_sort_puts_unknown_numbers_last_both_ways() -> None:
 def test_window_filters_sorts_and_picks() -> None:
     import customtkinter as ctk
 
-    from moonlight.gui.hunt_picker import FREE_ONLY, HuntPicker
+    from moonlight.gui import theme
+    from moonlight.gui.hunt_picker import HuntPicker
 
     rows = [
         _row("Elves", city="Yalahar", exp_h=80_000, min_level=35, max_level=60),
@@ -160,9 +190,20 @@ def test_window_filters_sorts_and_picks() -> None:
         assert [r.name for r in win._shown or []] == ["Dragons", "Elves", "Trolls"]
         win._sort_by("exp_h")  # again: the other way
         assert [r.name for r in win._shown or []] == ["Trolls", "Elves", "Dragons"]
-        win.account.set(FREE_ONLY)
-        win.refresh()
+        win.filters["account"].set({"free"})
         assert [r.name for r in win._shown or []] == ["Trolls"]
+        win.filters["account"].set(win.filters["account"].values)
+        city = win.filters["city"]
+        assert city is win._heads["city"]  # the Depot city heading itself
+        city.invoke()  # a click on the heading drops the list down
+        root.update()
+        assert city.popup is not None
+        city._boxes["Venore"].deselect()
+        city._tick("Venore")
+        assert [r.name for r in win._shown or []] == ["Elves", "Dragons"]
+        assert city.cget("text_color") == theme.MANA  # it filters
+        city._sort(True)  # Sort Z to A, from the same list
+        assert city.popup is None and win._sort == ("city", True)
         win.clear()
         win.level.insert(0, "70")
         win.refresh()
@@ -172,6 +213,6 @@ def test_window_filters_sorts_and_picks() -> None:
         assert win._shown == [] and win.empty.winfo_manager() == "pack"
         win.clear()
         win._pick_first()
-        assert [r.name for r in picked] == ["Trolls"]  # still lowest exp first
+        assert [r.name for r in picked] == ["Elves"]  # still Yalahar (Z to A) first
     finally:
         root.destroy()

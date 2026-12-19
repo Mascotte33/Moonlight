@@ -3,8 +3,10 @@
 Each row is a hunt: its profile, route, level range, **depot city** (where
 the route refills; it starts the hunt from that depot), exp/h, profit/h, free
 or premium account and the route's Works mark. Type to keep only the hunts
-whose name holds every word; the city and account menus and "Your level"
-narrow it more. A click on a heading sorts by it (again: the other way).
+whose name holds every word; a click on the Depot city, Account or Works
+heading drops down an Excel-style list (sort, and tick the values to keep;
+a filtering heading turns blue) and "My level" narrow it more. A click on
+another heading sorts by it (again: the other way).
 A click on a row picks that hunt: on the Dashboard its profile is loaded, on
 the Cavebot tab its route is opened.
 
@@ -12,8 +14,9 @@ The depot city comes from the route's first ``finddepo`` waypoint (the city
 whose depot is within ``CITY_DEPOT_SQM`` of it). Exp/h, profit/h and the
 account come from ``data/hunt_stats.csv`` (knight solo numbers from
 TibiaPal/TibiaRoute), keyed by the route name without its level range; a
-hunt it lacks shows a dash. A hunt with no account there is premium when its
-depot city is a premium city.
+hunt it lacks shows a dash. A hunt with no account there is free when its
+depot city is a free city, else premium (owner 2026-12-19: in Yalahar only
+Sunken Quaras is premium; the csv marks it).
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from __future__ import annotations
 import csv
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -36,8 +39,8 @@ from moonlight.gui.rotation_tab import STATUS_MARKS
 from moonlight.gui.tab_base import Label, Row
 
 __all__ = [
-    "ANY",
     "COLUMNS",
+    "FILTERS",
     "HUNT_STATS_FILE",
     "HuntPicker",
     "HuntRow",
@@ -45,6 +48,7 @@ __all__ = [
     "city_label",
     "depot_city",
     "filter_rows",
+    "filter_value",
     "hunt_key",
     "hunt_rows",
     "load_hunt_stats",
@@ -56,15 +60,15 @@ HUNT_STATS_FILE = Path("data") / "hunt_stats.csv"
 #: Depots outside ``CITY_DEPOTS`` (no city travel there) that routes still refill at.
 OTHER_DEPOTS = {"Targuna": (31946, 31902, 7)}
 #: The cities a free account can enter; every other city is premium.
-FREE_CITIES = frozenset({"Venore", "Thais", "Carlin", "AbDendriel", "Kazordoon", "Targuna"})
+FREE_CITIES = frozenset(
+    {"Venore", "Thais", "Carlin", "AbDendriel", "Kazordoon", "Targuna", "Yalahar"}
+)
 _CITY_NAMES = {
     "AbDendriel": "Ab'Dendriel",
     "PortHope": "Port Hope",
     "LibertyBay": "Liberty Bay",
     "GrayBeach": "Gray Beach",
 }
-#: :func:`filter_rows`' "no filter" choice.
-ANY = "All"
 _LEVELS = re.compile(r"\s+(\d+)-(\d+)$")
 
 
@@ -202,7 +206,9 @@ def hunt_rows(
     def row(name: str, profile: str, route: str, low: int, high: int, status: str) -> HuntRow:
         city = _route_city(routes[route]) if route in routes else ""
         numbers = stats.get(hunt_key(route), HuntStats(None, None, "", ""))
-        account = numbers.account or ("premium" if city and city not in FREE_CITIES else "")
+        account = numbers.account
+        if not account and city:
+            account = "free" if city in FREE_CITIES else "premium"
         return HuntRow(
             name, profile, route, low, high, city, numbers.exp_h, numbers.profit_h, account, status
         )
@@ -222,24 +228,40 @@ def hunt_rows(
     return sorted(rows, key=lambda r: r.name.lower())
 
 
+#: Columns with an Excel-style checklist filter -> its button's name.
+FILTERS = {"city": "City", "account": "Account", "status": "Works"}
+#: The Works column's checklist words.
+STATUS_WORDS = {"works": "\u2714 works", "unknown": "? not tested", "broken": "\u2718 broken"}
+#: A checklist's word for an empty cell.
+BLANK = "(blank)"
+
+
+def filter_value(r: HuntRow, key: str) -> str:
+    """Row *r*'s entry in column *key*'s checklist."""
+    if key == "city":
+        return city_label(r.city) or BLANK
+    if key == "account":
+        return r.account or BLANK
+    return STATUS_WORDS.get(r.status, STATUS_WORDS["unknown"])
+
+
 def filter_rows(
     rows: list[HuntRow],
     query: str = "",
-    city: str = ANY,
-    account: str = ANY,
     level: int | None = None,
+    picks: Mapping[str, Collection[str]] | None = None,
 ) -> list[HuntRow]:
-    """The rows that hold every word of *query* (name, route or city), in *city*,
-    for *account* (free hunts also suit premium) and whose range holds *level*."""
+    """The rows that hold every word of *query* (name, route or city), whose range
+    holds *level*, and whose entry in each column of *picks* is one of the ticked
+    ones (a column not in *picks* keeps every row)."""
     words = query.lower().replace("'", "").split()
+    picks = picks or {}
     found = []
     for r in rows:
         text = f"{r.name} {r.route} {city_label(r.city)} {r.city}".lower().replace("'", "")
         if not all(w in text for w in words):
             continue
-        if city != ANY and city_label(r.city) != city:
-            continue
-        if account == "free" and r.account != "free":
+        if any(filter_value(r, key) not in ticked for key, ticked in picks.items()):
             continue
         if level is not None and not r.min_level <= level <= (r.max_level or level):
             continue
@@ -249,13 +271,13 @@ def filter_rows(
 
 #: Column key -> (heading, width in px).
 COLUMNS: dict[str, tuple[str, int]] = {
-    "name": ("Hunt", 230),
+    "name": ("Hunt", 210),
     "levels": ("Levels", 72),
-    "city": ("Depot city", 104),
+    "city": ("Depot city", 120),
     "exp_h": ("Exp/h", 72),
     "profit_h": ("Profit/h", 76),
-    "account": ("Account", 76),
-    "status": ("Works", 56),
+    "account": ("Account", 96),
+    "status": ("Works", 80),
 }
 
 
@@ -300,10 +322,6 @@ def _cell(r: HuntRow, key: str) -> tuple[str, str]:
     return mark, colour
 
 
-#: The menus' words for "no filter" and "free account hunts only".
-ANY_CITY = "Any city"
-ANY_ACCOUNT = "Any account"
-FREE_ONLY = "Free account"
 #: Quick sort button -> (column, biggest first).
 QUICK_SORTS = {
     "Name": ("name", False),
@@ -313,6 +331,107 @@ QUICK_SORTS = {
 }
 #: Zebra stripes, the hovered row and the loaded one.
 STRIPES = (theme.PANEL, theme.NIGHT)
+
+
+def heading_text(key: str, sort: tuple[str, bool]) -> str:
+    """A column heading: its name, the sort arrow, and a \u25be when it filters."""
+    text = COLUMNS[key][0]
+    if sort[0] == key:
+        text += " \u25bc" if sort[1] else " \u25b2"
+    return text + (" \u25be" if key in FILTERS else "")
+
+
+class Checklist(ctk.CTkButton):  # type: ignore[misc]  # customtkinter is untyped
+    """An Excel-style column heading: a click drops down sort buttons and a
+    tick box per value."""
+
+    def __init__(
+        self,
+        master: Any,
+        values: list[str],
+        command: Callable[[], None],
+        sort: Callable[[bool], None],
+        **button: Any,
+    ) -> None:
+        super().__init__(master, command=self.toggle, **button)
+        self.values = values
+        self.ticked: set[str] = set(values)
+        self._on_change = command  # not _command: that is the button's own click
+        self._on_sort = sort
+        self.popup: ctk.CTkToplevel | None = None
+        self._boxes: dict[str, ctk.CTkCheckBox] = {}
+        self._all: ctk.CTkCheckBox | None = None
+
+    @property
+    def filtering(self) -> bool:
+        """Whether some value is unticked."""
+        return len(self.ticked) < len(self.values)
+
+    def set(self, ticked: Collection[str]) -> None:
+        """Tick exactly *ticked* and filter again."""
+        self.ticked = {v for v in self.values if v in ticked}
+        for value, box in self._boxes.items():
+            (box.select if value in self.ticked else box.deselect)()
+        if self._all is not None:
+            (self._all.select if len(self.ticked) == len(self.values) else self._all.deselect)()
+        self._on_change()
+
+    def toggle(self) -> None:
+        """Open the tick list under the button, or close it."""
+        if self.popup is not None:
+            self.close()
+            return
+        popup = ctk.CTkToplevel(self)
+        popup.overrideredirect(True)
+        popup.configure(fg_color=theme.PANEL)
+        popup.geometry(f"+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height() + 2}")
+        popup.bind("<Escape>", lambda _e: self.close())
+        self.popup = popup
+        for text, descending in (("\u25b2  Sort A to Z", False), ("\u25bc  Sort Z to A", True)):
+            ctk.CTkButton(
+                popup,
+                text=text,
+                anchor="w",
+                height=28,
+                fg_color="transparent",
+                hover_color=theme.HOVER,
+                command=partial(self._sort, descending),
+            ).pack(fill="x", padx=theme.UNIT, pady=(theme.UNIT, 0))
+        self._all = ctk.CTkCheckBox(popup, text="Select all", command=self._tick_all)
+        self._all.pack(anchor="w", padx=theme.UNIT * 2, pady=(theme.UNIT * 2, theme.UNIT))
+        holder: Any = popup
+        if len(self.values) > 10:
+            holder = ctk.CTkScrollableFrame(popup, fg_color=theme.PANEL, width=170, height=300)
+            holder.pack(fill="both", expand=True)
+        self._boxes = {}
+        for value in self.values:
+            box = ctk.CTkCheckBox(holder, text=value, command=partial(self._tick, value))
+            box.pack(anchor="w", padx=theme.UNIT * 2, pady=2)
+            self._boxes[value] = box
+        ctk.CTkButton(popup, text="Done", width=80, height=28, command=self.close).pack(
+            pady=theme.UNIT * 2
+        )
+        self.set(self.ticked)
+        popup.lift()
+        popup.after(50, popup.focus_force)
+
+    def close(self) -> None:
+        if self.popup is not None:
+            self.popup.destroy()
+        self.popup, self._all, self._boxes = None, None, {}
+
+    def _sort(self, descending: bool) -> None:
+        self.close()
+        self._on_sort(descending)
+
+    def _tick(self, value: str) -> None:
+        if self._boxes[value].get():
+            self.set(self.ticked | {value})
+        else:
+            self.set(self.ticked - {value})
+
+    def _tick_all(self) -> None:
+        self.set(self.values if self._all is not None and self._all.get() else [])
 
 
 class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is untyped
@@ -361,22 +480,14 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         bar = Row(self)
         bar.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
         self.search = ctk.CTkEntry(
-            bar, width=230, height=32, placeholder_text="\U0001f50d  Type a hunt or city name"
+            bar, width=200, height=32, placeholder_text="\U0001f50d  Type a hunt or city name"
         )
         self.search.pack(side="left")
         self.search.bind("<KeyRelease>", lambda _e: self.refresh())
         self.search.bind("<Return>", lambda _e: self._pick_first())
         self.search.bind("<Escape>", lambda _e: self.destroy())
-        cities = sorted({city_label(r.city) for r in rows if r.city})
-        self.city = ctk.CTkOptionMenu(
-            bar, values=[ANY_CITY, *cities], width=130, height=32, command=self._changed
-        )
-        self.city.pack(side="left", padx=(theme.UNIT * 2, 0))
-        self.account = ctk.CTkSegmentedButton(
-            bar, values=[ANY_ACCOUNT, FREE_ONLY], height=32, command=self._changed
-        )
-        self.account.set(ANY_ACCOUNT)
-        self.account.pack(side="left", padx=(theme.UNIT * 2, 0))
+        self.filters: dict[str, Checklist] = {}
+        self.bind("<Button-1>", self._click, add="+")
         Label(bar, text="My level", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT * 3, theme.UNIT)
         )
@@ -405,18 +516,25 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         head.pack(fill="x", padx=(theme.PAD + 6, theme.PAD + 16))
         for col, (key, (text, width)) in enumerate(COLUMNS.items()):
             head.grid_columnconfigure(col, minsize=width)
-            button = ctk.CTkButton(
-                head,
-                text=text,
-                width=width - 4,
-                height=26,
-                anchor="w",
-                fg_color="transparent",
-                hover_color=theme.HOVER,
-                text_color=theme.TEXT_DIM,
-                font=ctk.CTkFont(size=theme.SIZE_BODY, weight="bold"),
-                command=partial(self._sort_by, key),
-            )
+            look: dict[str, Any] = {
+                "text": text,
+                "width": width - 4,
+                "height": 26,
+                "anchor": "w",
+                "fg_color": "transparent",
+                "hover_color": theme.HOVER,
+                "text_color": theme.TEXT_DIM,
+                "font": ctk.CTkFont(size=theme.SIZE_BODY, weight="bold"),
+            }
+            button: ctk.CTkButton
+            if key in FILTERS:  # a click drops down sorting and a tick list (Excel)
+                values = sorted({filter_value(r, key) for r in rows}, key=lambda v: (v == BLANK, v))
+                if key == "status":
+                    values = [w for w in STATUS_WORDS.values() if w in values]
+                button = Checklist(head, values, self.refresh, partial(self._sort_way, key), **look)
+                self.filters[key] = button
+            else:
+                button = ctk.CTkButton(head, command=partial(self._sort_by, key), **look)
             button.grid(row=0, column=col, sticky="w")
             self._heads[key] = button
 
@@ -496,29 +614,32 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
         text = self.level.get().strip()
         return int(text) if text.isdigit() else None
 
-    def _changed(self, _value: object = None) -> None:
-        self.refresh()
+    def _click(self, event: Any) -> None:
+        """A click anywhere in the window closes an open tick list (Excel does too)."""
+        for checklist in self.filters.values():
+            if event.widget is not checklist and checklist.popup is not None:
+                if not str(event.widget).startswith(str(checklist)):
+                    checklist.close()
 
     def clear(self) -> None:
         """Every filter back to "all"."""
         for entry in (self.search, self.level):
             entry.delete(0, "end")
-        self.city.set(ANY_CITY)
-        self.account.set(ANY_ACCOUNT)
+        for checklist in self.filters.values():
+            checklist.close()
+            checklist.ticked = set(checklist.values)
         self.refresh()
         self.search.focus_set()
 
     def refresh(self) -> None:
         """Show the rows the filters keep, in the picked order."""
         key, descending = self._sort
-        city = self.city.get()
         shown = sort_rows(
             filter_rows(
                 self._rows,
                 self.search.get(),
-                ANY if city == ANY_CITY else city,
-                "free" if self.account.get() == FREE_ONLY else ANY,
                 self._level(),
+                {k: c.ticked for k, c in self.filters.items() if c.filtering},
             ),
             key,
             descending,
@@ -536,13 +657,20 @@ class HuntPicker(ctk.CTkToplevel):  # type: ignore[misc]  # customtkinter is unt
             self._shown = shown
         self.count.configure(text=f"{len(shown)} of {len(self._rows)} hunts")
         for k, button in self._heads.items():
-            arrow = (" \u25bc" if descending else " \u25b2") if k == key else ""
-            button.configure(text=COLUMNS[k][0] + arrow)
+            filtered = k in self.filters and self.filters[k].filtering
+            button.configure(
+                text=heading_text(k, self._sort),
+                text_color=theme.MANA if filtered else theme.TEXT_DIM,
+            )
         quick = next((q for q, s in QUICK_SORTS.items() if s == self._sort), None)
         self.quick.set(quick or "")
 
     def _quick_sort(self, name: str) -> None:
         self._sort = QUICK_SORTS[name]
+        self.refresh()
+
+    def _sort_way(self, key: str, descending: bool) -> None:
+        self._sort = (key, descending)
         self.refresh()
 
     def _sort_by(self, key: str) -> None:
