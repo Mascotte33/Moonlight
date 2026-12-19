@@ -90,31 +90,64 @@ class MapTiles:
         return self._tiles[x, y, z]
 
 
-#: A ``step`` whose next waypoint is farther than this on its floor went through a teleport.
-TELEPORT_SQM = 30
+#: A hand action (a ``step``, an NPC passage, a door script) followed by a waypoint
+#: farther than this on its floor went through a teleport or a travel NPC (route
+#: tools put a waypoint every 8 sqm, so a walk leg after a hand action is shorter).
+TELEPORT_SQM = 15
+#: Hand actions that can move the player far: onto a teleport, an NPC's passage.
+JUMP_ACTIONS = ("step", "npc", "script", "say")
 
 
-def _teleport(a: Waypoint, b: Waypoint) -> bool:
-    return a.action == "step" and a.z == b.z and max(abs(a.x - b.x), abs(a.y - b.y)) > TELEPORT_SQM
+def _teleport(a: Waypoint, b: Waypoint, hand: bool) -> bool:
+    far = max(abs(a.x - b.x), abs(a.y - b.y)) > TELEPORT_SQM
+    return (hand or a.action in JUMP_ACTIONS) and a.z == b.z and far
+
+
+#: Scripts that open the way the walk map shows shut (a door, a gate, a dig
+#: spot, a rope over a gap), by name prefix.
+CROSSING_SCRIPTS = ("door_", "gate_", "dig_", "rope_", "carlin_cult_door")
+#: A crossing (door, gate, NPC pass) is taken from at most this far on either side.
+CROSSING_SQM = 15
+
+
+def _crossing(wp: Waypoint) -> bool:
+    """A waypoint that gets the player through a door, gate or NPC-guarded pass."""
+    if wp.action == "script":
+        return wp.label.startswith(CROSSING_SCRIPTS)
+    return wp.action in ("say", "npc")
+
+
+def _crossed(a: Waypoint, b: Waypoint, crossing: bool) -> bool:
+    return crossing and max(abs(a.x - b.x), abs(a.y - b.y)) <= CROSSING_SQM
 
 
 def legs(waypoints: list[Waypoint]) -> list[tuple[int, int]]:
     """Index pairs of positional waypoints in a row, last back to first (routes loop).
 
     A ``goto`` between two of them, or a ``boat`` as the first, is a jump, not a
-    walk: no leg (docs/prs/boat.md#route-check). So is a ``step`` onto a teleport:
-    the next waypoint is more than ``TELEPORT_SQM`` away on the same floor.
+    walk: no leg (docs/prs/boat.md#route-check). So is a hand action (``JUMP_ACTIONS``)
+    followed by a waypoint more than ``TELEPORT_SQM`` away on the same floor (a
+    teleport, a travel NPC), and
+    a door, gate or NPC pass (``_crossing``) between two waypoints at most
+    ``CROSSING_SQM`` apart: the walk map shows doors shut.
     """
     spots = [i for i, wp in enumerate(waypoints) if has_tile(wp)]
     pairs: list[tuple[int, int]] = []
     prev: int | None = None
+    crossing = hand = False
     for i, wp in enumerate(waypoints):
         if wp.action == "goto":
             prev = None
         elif has_tile(wp):
-            if prev is not None and not _teleport(waypoints[prev], wp):
-                pairs.append((prev, i))
+            if prev is not None:
+                a = waypoints[prev]
+                if not _teleport(a, wp, hand) and not _crossed(a, wp, crossing):
+                    pairs.append((prev, i))
             prev = None if wp.action == "boat" else i
+            crossing, hand = _crossing(wp), False
+            continue
+        crossing = crossing or _crossing(wp)
+        hand = hand or wp.action in JUMP_ACTIONS
     if len(spots) > 2 and prev is not None:
         pairs.append((spots[-1], spots[0]))
     return pairs
@@ -138,12 +171,26 @@ def leg_path(walkable: Callable[[int, int, int], bool]) -> LegPath:
     return path
 
 
-def bad_legs(waypoints: list[Waypoint], path: LegPath) -> list[tuple[int, int]]:
-    """The legs on one floor the walk map finds no path for."""
+def bad_legs(
+    waypoints: list[Waypoint], path: LegPath, ramp_path: LegPath | None = None
+) -> list[tuple[int, int]]:
+    """The legs on one floor the walk map finds no path for.
+
+    *ramp_path* may also cross floor-change tiles: a leg onto a floor change
+    may take it, since a wide ramp is yellow on the map over tiles the player
+    walks on before the one that takes him up (Formorgar, 2026-12-19).
+    """
     bad = []
     for i, j in legs(waypoints):
         a, b = waypoints[i], waypoints[j]
-        if a.z == b.z and path((a.x, a.y, a.z), (b.x, b.y, b.z)) is None:
+        if a.z != b.z or path((a.x, a.y, a.z), (b.x, b.y, b.z)) is not None:
+            continue
+        ramp_ok = (
+            ramp_path is not None
+            and b.action in FLOOR_CHANGE_KINDS
+            and ramp_path((a.x, a.y, a.z), (b.x, b.y, b.z)) is not None
+        )
+        if not ramp_ok:
             bad.append((i, j))
     return bad
 
