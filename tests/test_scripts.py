@@ -546,3 +546,44 @@ def test_eggs_reset_starts_a_new_character_at_zero_eggs(
     ticks(r, inp, 3)
     assert r.running is None and not r.failed
     assert (tmp_path / "data" / "tortoise_eggs.txt").read_text() == "0"
+
+
+def _run_cult_door(tmp_path: Path, opens_after: str) -> tuple[ScriptRunner, FakeInput]:
+    """Run carlin_cult_door from 32399,31804 (door left); the player moves on the first
+    step key after *opens_after* ("C R" = the right-click opens it, "C L" = the key)."""
+    from moonlight.core.state import Position
+
+    clock, inp = Clock(), FakeInput()
+    source = (Path(__file__).parents[1] / "scripts" / "carlin_cult_door.py").read_text()
+    r = runner(tmp_path, clock, s=source)
+    attach(r, clicker=AbsoluteClicker())
+    r.game_grid = (0, 0, 150, 110)
+    x, seen = 32399, 0
+    assert r.start("s")
+    for _ in range(80):
+        if len(inp.sent_lines) > seen:
+            seen = len(inp.sent_lines)
+            if opens_after in inp.sent_lines and inp.sent_lines[-1] == "K a":
+                x -= 1  # the door is open: each step key moves one sqm west
+        r.step(WorldState(position=Position(x, 31804, 8)), inp)
+        clock.now += 0.25
+    return r, inp
+
+
+def test_the_carlin_cult_door_opens_a_closed_door_without_the_key(tmp_path: Path) -> None:
+    r, inp = _run_cult_door(tmp_path, "C R")
+    assert r.running is None and not r.failed
+    assert "K f8" not in inp.sent_lines
+    assert inp.sent_lines.count("C R") == 1
+
+
+def test_the_carlin_cult_door_unlocks_a_locked_door_with_the_key(tmp_path: Path) -> None:
+    r, inp = _run_cult_door(tmp_path, "C L")
+    assert r.running is None and not r.failed
+    assert inp.sent_lines[inp.sent_lines.index("K f8") + 1 :][:2] == ["A 65 55", "C L"]
+
+
+def test_the_carlin_cult_door_fails_when_it_never_opens(tmp_path: Path) -> None:
+    r, inp = _run_cult_door(tmp_path, "never")
+    assert "not through" in r.failed["s"]
+    assert inp.sent_lines.count("K f8") == 2

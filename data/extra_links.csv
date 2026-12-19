@@ -57,7 +57,7 @@
 32530,31622,9,32531,31625,8,32530 31622 9 step s
 # 10 Carlin Cults (TibiaWiki Cults of Tibia Quest/Spoiler): graveyard stairs down (32404,31790), use the Fragile Torch Bearer SW of the stairs,
 #   SW past the coffins through the Key 3520 doors, narrow corridor south, Gate of Deathstruction into the Forbidden Temple.
-#   Not on the bot's map past 32405,31805,8: walk it once in game (the client minimap records it), then add the links here.
+#   (links: see "Carlin Cults, Forbidden Temple" below)
 # 11 Terramite Breeding Tunnels (TibiaWiki): dig the loose stone pile in the desert west of Darashia, rope back up; a teleporter at the end leads back to the entrance
 33116,32483,7,33114,32483,8,33115 32483 7 shovel
 33114,32483,8,33116,32483,7,33115 32483 8 rope
@@ -274,3 +274,11 @@
 33837,32178,14,33839,32178,15,33838 32178 14 stairs
 33840,32177,15,33837,32178,14,33838 32178 15 stairs
 33855,32174,15,33858,32174,14,33857 32174 15 stairs
+# Carlin Cults, Forbidden Temple (Carlin) under the graveyard (TibiaWiki Cults of Tibia Quest/Spoiler; canary otservbr.otbm + cults_of_tibia/actions_torch.lua,
+# movements_movement-cults-of-carlin-teleport.lua, door_key.layer.json): fragile torch bearers (aid 5524) at 32400,31793,8 (by the stairs, used from 32401,31793)
+# and 32395,31808,8 (inside the corridor) both move the stone wall 32396,31806 for 5 min; normal door 32405,31798; Key 3520 door 32398,31804 (script
+# carlin_cult_door, key on F8); corridor 32396,31807-31814, then east to 32403,31814, north to the magic portal 32403,31810 -> 32351,31676,8.
+# Exit portal 32351,31679,8 -> 32403,31813,8 (inside the corridor). The corridor is not on the walk map: straight walk legs.
+32401,31793,8,32351,31676,8,script door_left;32405 31797 8 stand;script door_down;32399 31804 8 script carlin_cult_door;32396 31805 8 walk;32396 31814 8 walk;32403 31814 8 walk;32403 31811 8 step w
+32351,31678,8,32403,31813,8,32351 31678 8 step s
+32403,31813,8,32405,31797,8,32403 31814 8 walk;32396 31814 8 walk;32396 31808 8 stand;script door_left;32396 31805 8 walk;32397 31804 8 script carlin_cult_door;32405 31799 8 stand;script door_up
