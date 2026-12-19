@@ -1,0 +1,284 @@
+# Ways the walk map lacks, from the owner's answers to tools/find_gaps.py pictures (2026-12-16).
+# at_x,at_y,at_z,to_x,to_y,to_z,action  (action on the at sqm; "walk" = just walk over)
+# 1 Yalahar, Mutated Humans quarter wall: stairs up onto the wall and down (owner + video)
+32734,31135,7,32734,31134,6,stairs
+32736,31138,6,32736,31137,5,stairs
+32736,31137,5,32713,31141,5,walk
+32713,31142,5,32712,31141,6,stairs
+32716,31138,6,32715,31139,7,stairs
+32716,31138,7,32715,31138,6,stairs
+32715,31138,6,32713,31141,6,walk
+32713,31141,5,32736,31137,5,walk
+32736,31138,5,32735,31137,6,stairs
+32734,31134,6,32733,31136,7,stairs
+# 1b Yalahar centre -> Mutated Humans quarter: a street the walk map lacks (video 0:28-0:31)
+32737,31195,7,32728,31194,7,walk
+32728,31194,7,32724,31183,7,walk
+32724,31183,7,32722,31172,7,walk
+32722,31172,7,32724,31183,7,walk
+32724,31183,7,32728,31194,7,walk
+32728,31194,7,32737,31195,7,walk
+# 3 Vengoth ferry: Harlow, Yalahar Trade Quarter docks <-> Vengoth west (TibiaWiki Ferryman NPCs; travel_npcs.csv)
+32836,31362,7,32856,31549,7,boat vengoth
+32856,31549,7,32836,31362,7,boat yalahar
+# 3b Yalahar centre -> Trade Quarter: walk the wall top (floor 6), then the stairs down (video "Como chegar em Vengoth" 0:30-0:36, owner OK)
+32826,31269,6,32829,31275,6,walk
+32829,31275,6,32826,31269,6,walk
+# 5 Yalahar guard Hal between Alchemist and Arena quarters: hi, pass, <quarter> (owner; TibiaWiki Yalahar Guard NPCs)
+32688,31188,7,32688,31193,7,say hi;say pass;say arena
+32688,31193,7,32688,31188,7,say hi;say pass;say alchemist
+# 6 Yalahar Magician Quarter: over the walls by steps, copied from the YalaharMagicians route (owner: "the circle is in magician route")
+32840,31163,7,32837,31135,7,32834 31156 7 step w;32834 31154 6 step w;32834 31146 5 step w;32834 31144 6 step w
+32837,31135,7,32860,31129,7,walk
+32860,31129,7,32862,31137,7,32860 31129 7 step s;32860 31132 6 step s
+32862,31137,7,32860,31129,7,32860 31134 7 step w;32860 31132 6 step w
+32860,31129,7,32835,31142,7,walk
+32835,31142,7,32840,31163,7,32835 31142 7 step s;32835 31144 6 step s;32834 31152 5 step s;32834 31154 6 step s
+# 7 Tarak: Monument Tower <-> Sunken Quarter, "hi, passage, yes" (TibiaQA; travel_npcs.csv)
+32940,31183,7,32915,31199,7,npc Tarak: passage, yes
+32915,31199,7,32940,31183,7,npc Tarak: passage, yes
+# 7a Sunken Quarter gate: the Yalahar gate mechanism teleports past the gate (owner; TibiaWiki Teleporters: Mechanism)
+32884,31157,7,32884,31162,7,script gate_mechanism
+32884,31162,7,32884,31157,7,script gate_mechanism
+# 7b Monument Tower: up the rope ladder east of Tarak's dock, then step into a water vortex (helmet of the deep on!) (TibiaWiki Tarak)
+32949,31182,6,32952,31181,9,32949 31182 6 step d
+# 7c back up: walk onto the yellow tile by the vortex landing, you come up at the Monument Tower (owner, picture 7c)
+32950,31181,9,32949,31182,6,32950 31181 9 step w
+# 8 Yalahar Magician Quarter djinn territories: quest doors (Efreet area: Blue Djinn quest; Marid area: Green Djinn quest) (owner; TibiaWiki Magician Quarter)
+32862,31107,7,32862,31109,7,script door_down
+32862,31109,7,32862,31107,7,script door_up
+32835,31109,7,32835,31111,7,script door_down
+32835,31111,7,32835,31109,7,script door_up
+# 9 Northport "The Cave": dig the sand between two mossy stones, rope back up (TibiaWiki The Cave; needs The Isle of Evil mission 5)
+32531,31629,7,32532,31628,8,32531 31628 7 shovel
+32532,31628,8,32531,31629,7,32531 31628 8 rope
+# 9b GUESS, check in game: the magic forcefield at the pocket's north tip leads down into the cave
+32531,31625,8,32530,31622,9,32531 31625 8 step w
+32530,31622,9,32531,31625,8,32530 31622 9 step s
+# 10 Carlin Cults (TibiaWiki Cults of Tibia Quest/Spoiler): graveyard stairs down (32404,31790), use the Fragile Torch Bearer SW of the stairs,
+#   SW past the coffins through the Key 3520 doors, narrow corridor south, Gate of Deathstruction into the Forbidden Temple.
+#   (links: see "Carlin Cults, Forbidden Temple" below)
+# 11 Terramite Breeding Tunnels (TibiaWiki): dig the loose stone pile in the desert west of Darashia, rope back up; a teleporter at the end leads back to the entrance
+33116,32483,7,33114,32483,8,33115 32483 7 shovel
+33114,32483,8,33116,32483,7,33115 32483 8 rope
+# 12 Darama Terramite Cave, Kha'labal side (TibiaWiki entrance 33104,32697): GUESS a hole above the cave's ladder (33103,32698,8); check in game
+33103,32697,7,33102,32698,8,33103 32698 7 stairs
+33102,32698,8,33103,32697,7,33103 32698 8 ladder
+# 13 Ankrahmun north entrance (TibiaQA: "north entrance of Ankrahmun"): GUESS an open gateway the minimap draws as wall; check in game
+33110,32770,7,33110,32768,7,walk
+33110,32768,7,33110,32770,7,walk
+# 14 Vandura Rotworm Cave (Liberty Bay): tibiamaps marker "Rotworms" at 32225,32849,7; dig with shovel, rope back up (GUESS, same as Terramite Tunnels)
+32224,32849,7,32225,32849,8,32225 32849 7 shovel
+32224,32849,8,32224,32849,7,32225 32849 8 rope
+# 15 Nomad Cave secret entrance (TibiaWiki Nomad_Cave: dig the hidden hole at 129.190|127.41, may need several digs; quest door inside needs Arito's Task)
+33213,32552,7,33215,32552,8,33214 32552 7 shovel
+33215,32552,8,33213,32552,7,33214 32552 8 rope
+# 16 Mother of Scarabs Lair north entrance (TibiaWiki: 129.212|127.65; tibiamaps down/up markers) - dig + rope (GUESS kind)
+33237,32577,7,33237,32577,8,33236 32577 7 shovel
+33237,32577,8,33237,32577,7,33236 32577 8 rope
+# 15b Nomad Cave: the quest door inside (Arito's Task) between the hole and the nomads
+33246,32534,8,33248,32534,8,walk
+33248,32534,8,33246,32534,8,walk
+# 17 Nibelor dog sled: Iskan (Svargrond, 126.45|121.107) "passage" -> Nibelor; Nilsor (Nibelor, 126.73|121.68) "passage" -> Svargrond. Needs the Barbarian Test Quest (TibiaWiki Dog_Sled, Iskan, Nilsor)
+32300,31083,7,32328,31045,7,npc Iskan: passage, yes
+32328,31045,7,32300,31083,7,npc Nilsor: passage, yes
+# 18 Edron Captain Seahorse <-> Krailos Captain Pelagia (TibiaWiki Captain_Pelagia: passages to Edron)
+33175,31765,6,33491,31712,6,boat krailos
+33491,31712,6,33175,31765,6,boat edron
+# 19 Svargrond Buddel (travel_npcs.csv 32255,31197; wiki 125.254|121.219 is on an unmapped pier) <-> Okolnir Buddel (125.225|122.149) (TibiaWiki Buddel)
+32255,31197,7,32225,31381,7,boat okolnir
+32225,31381,7,32255,31197,7,boat svargrond
+# 20 Liberty Bay Captain Waverider "peg leg" (Shattered Isles quest) <-> Meriana Sebastian (126.91|127.111)
+32347,32855,7,32347,32623,7,npc Captain Waverider: peg leg, yes
+32347,32623,7,32347,32855,7,boat liberty bay
+# 21 Meriana Sebastian <-> Nargor Sebastian (125.27|128.46) (Shattered Isles quest: access to Nargor)
+32347,32623,7,32027,32814,7,boat nargor
+32027,32814,7,32347,32623,7,boat meriana
+# 22 Liberty Bay Captain Waverider <-> Treasure Island Captain Waverider (125.131|128.145), 200 gp there, 50 back
+32347,32855,7,32131,32913,7,boat treasure island
+32131,32913,7,32347,32855,7,boat liberty bay
+# 23 Yalahar Foreigner Quarter Maris (127.137|122.61) <-> Fenrock Maris (TibiaWiki Maris)
+32793,31117,7,32562,31312,7,boat fenrock
+32562,31312,7,32793,31117,7,boat yalahar
+# 24 Darashia Dragon Lair: Gate of Expertise, level 40 (TibiaWiki Darashia_Dragon_Lair)
+33266,32277,7,33266,32279,7,walk
+33266,32279,7,33266,32277,7,walk
+# 25 Liberty Bay quara cave: hole down at 32243,32894,8, ladder up at 32244,32891,9 (tibiamaps down/up markers; kinds GUESS)
+32243,32893,8,32243,32895,9,32243 32894 8 stairs
+32244,32892,9,32244,32890,8,32244 32891 9 ladder
+# 26 Kha'zeel Scarab Lair entrance (TibiaWiki 129.53|127.35; tibiamaps red down 33080,32545,7) - hole down, ladder up (GUESS)
+33079,32545,7,33080,32546,8,33080 32545 7 stairs
+33080,32546,8,33079,32545,7,33080 32545 8 ladder
+# 27 Meriana Gargoyle Cave from the Meriana garden (TibiaWiki 126.133|127.92) - hole down, ladder up (GUESS kind)
+32388,32604,7,32388,32604,8,32389 32604 7 stairs
+32388,32604,8,32388,32604,7,32389 32604 8 ladder
+# 28 Vandura Mountain (Liberty Bay wyrms): the two stair flights floor 6 -> 5 -> 4 at y 32731 (walk map has floor 5 as stairs only; GUESS which tiles)
+32369,32731,6,32374,32731,4,32370 32731 6 stairs;32372 32731 5 stairs
+32374,32731,4,32369,32731,6,32373 32731 4 stairs;32371 32731 5 stairs
+# 29 Nargor: a door in the pirate base between the dock side and the hunt (walk map gap; GUESS door)
+31979,32817,6,31979,32819,6,script door_down
+31979,32819,6,31979,32817,6,script door_up
+# 30 Liberty Bay quara cave: a door between the stairs room and the quaras (walk map gap; GUESS door)
+32247,32890,8,32249,32890,8,walk
+32249,32890,8,32247,32890,8,walk
+# 31 Krailos Spider Lair (TibiaWiki 131.150|124.0; tibiamaps down 33686,31744,7 / up "To Krailos surface") - hole down, ladder up (GUESS kind)
+33686,31744,7,33685,31744,8,33686 31744 7 stairs
+33685,31744,8,33686,31744,7,33686 31744 8 ladder
+# 32 Treasure Island caves: dig the treasure holes (each dig uses up one Pirate Treasure Map - TibiaWiki Treasure_Island_Quest/Spoiler; tibiamaps 'Treasure hole' markers), rope back up
+32105,32960,7,32106,32961,8,32106 32960 7 shovel
+32106,32961,8,32105,32960,7,32106 32960 8 rope
+32125,32934,7,32126,32935,8,32126 32934 7 shovel
+32126,32935,8,32125,32934,7,32126 32934 8 rope
+32142,32946,7,32144,32948,8,32144 32947 7 shovel
+32144,32948,8,32142,32946,7,32144 32947 8 rope
+32200,32947,7,32201,32948,8,32201 32947 7 shovel
+32201,32948,8,32200,32947,7,32201 32947 8 rope
+# 33 Kha'zeel mountain path (Darashia side): the way back down the two ladders the walk map only knows going up (GUESS: the hole at each ladder top)
+33170,32553,5,33169,32551,6,33171 32552 5 stairs
+33175,32530,6,33174,32528,7,33176 32529 6 stairs
+# 33b Kha'zeel mountain path: up the two stair flights the walk map only knows going down (yellow stair tiles on the minimap)
+33179,32557,7,33176,32558,6,33178 32557 7 stairs
+33176,32558,6,33173,32558,5,33175 32558 6 stairs
+# 33c Kha'zeel Scarab Lair inside: up the two stairs the walk map only knows going down (yellow tiles; GUESS landing)
+33083,32537,9,33081,32539,8,33082 32537 9 stairs
+33079,32532,10,33078,32532,9,33078 32532 10 stairs
+# 34 Laguna Islands sea turtle: Meriana north pier <-> Laguna west island pier (step north onto the turtle; needs Marina's permission). Turtle piers found on the minimap; arrival at 32359,32900 confirmed by video (YouTube dtY8Vtyw_ik 0:21)
+32340,32539,7,32359,32902,7,32340 32539 7 step w
+32359,32902,7,32340,32539,7,32359 32902 7 step w
+# 35 Laguna Islands caves: tibiamaps down/up marker pairs - step into the hole, rope back up (GUESS kinds)
+32382,32970,7,32382,32970,8,32383 32971 7 stairs
+32382,32970,8,32382,32970,7,32383 32971 8 rope
+32399,32911,7,32399,32911,8,32400 32912 7 stairs
+32399,32911,8,32399,32911,7,32400 32912 8 rope
+32471,32888,7,32471,32887,8,32472 32888 7 stairs
+32471,32887,8,32471,32888,7,32472 32888 8 rope
+32495,32914,7,32495,32914,8,32496 32915 7 stairs
+32495,32914,8,32495,32914,7,32496 32915 8 rope
+32526,32953,7,32526,32953,8,32527 32954 7 stairs
+32526,32953,8,32526,32953,7,32527 32954 8 rope
+32429,32976,8,32429,32975,9,32430 32976 8 stairs
+32429,32975,9,32429,32976,8,32430 32976 9 rope
+32485,32967,8,32485,32967,9,32486 32968 8 stairs
+32485,32967,9,32485,32967,8,32486 32968 9 rope
+32346,32907,9,32346,32906,10,32347 32907 9 stairs
+32346,32906,10,32346,32907,9,32347 32907 10 rope
+32375,32960,9,32375,32960,10,32376 32961 9 stairs
+32375,32960,10,32375,32960,9,32376 32961 10 rope
+32396,32878,9,32396,32878,10,32397 32879 9 stairs
+32396,32878,10,32396,32878,9,32397 32879 10 rope
+32460,32983,9,32460,32984,10,32461 32984 9 stairs
+32460,32984,10,32460,32983,9,32461 32985 10 rope
+32348,32901,10,32347,32901,11,32349 32902 10 stairs
+32347,32901,11,32348,32901,10,32348 32902 11 rope
+32379,32955,10,32379,32955,11,32380 32956 10 stairs
+32379,32955,11,32379,32955,10,32380 32956 11 rope
+32386,32919,10,32386,32919,11,32387 32920 10 stairs
+32386,32919,11,32386,32919,10,32387 32920 11 rope
+32392,32880,10,32392,32880,11,32393 32881 10 stairs
+32392,32880,11,32392,32880,10,32393 32881 11 rope
+32400,32949,10,32399,32950,11,32401 32950 10 stairs
+32399,32950,11,32400,32949,10,32400 32951 11 rope
+32410,32910,10,32410,32910,11,32411 32911 10 stairs
+32410,32910,11,32410,32910,10,32411 32911 11 rope
+32410,32974,10,32410,32973,11,32411 32974 10 stairs
+32410,32973,11,32410,32974,10,32411 32974 11 rope
+32437,32957,10,32437,32956,11,32438 32958 10 stairs
+32437,32956,11,32437,32957,10,32438 32957 11 rope
+# 36 Demonwar Crypt: Hero Cave portal (TibiaWiki 129.143|123.160|13) -> A Dark Priestess's room (129.233|124.192|15); back through the portal in that room (owner: "same portal back"; GUESS portal tile = the marked tile at the room's south wall)
+33166,31648,13,33257,31937,15,33167 31648 13 stairs
+33259,31941,15,33168,31649,13,33259 31942 15 stairs
+# 37 Steamship: Kazordoon Brodrosch (TibiaWiki 127.149|124.213|15) <-> Farmine Thorgrin (129.1|123.65|14) (The New Frontier Quest)
+32661,31957,15,33025,31553,14,boat farmine
+33025,31553,14,32661,31957,15,boat kazordoon
+# 38 Magic carpets (TibiaWiki): Edron Pino, Darashia Chemar <-> Farmine Melian (Zao), Issavi Tanyt
+33192,31783,3,32986,31538,1,boat farmine
+32986,31538,1,33192,31783,3,boat edron
+33192,31783,3,33957,31514,0,boat issavi
+33957,31514,0,33192,31783,3,boat edron
+33268,32440,6,32986,31538,1,boat farmine
+32986,31538,1,33268,32440,6,boat darashia
+33268,32440,6,33957,31514,0,boat issavi
+33957,31514,0,33268,32440,6,boat darashia
+# 39 Issavi Exotic Cave: entrance north of the Issavi depot (TibiaWiki 132.127|122.238|7), down under the marked tile, ladder back up (GUESS kinds)
+33918,31469,7,33918,31469,8,33917 31470 7 stairs
+33918,31469,8,33918,31469,7,33917 31470 8 ladder
+# 40 Farmine -> Zao (video "How to get to the Killer Caiman cave in Tibia", YouTube qa_8qgHrAlQ; lift tiles from the OTLand "Farmine Teleport Levers" script):
+# sealed door east of Ongulf, then the lift: stand in the cabin, pull the lever (gate_mechanism clicks around until it moves you); mountain down by stairs to the steppe (GUESS stair tiles)
+33062,31530,10,33062,31528,10,walk
+33062,31528,10,33062,31530,10,walk
+33061,31527,10,32993,31547,4,script gate_mechanism
+32993,31547,4,33061,31527,10,script gate_mechanism
+33014,31547,5,33016,31547,6,33015 31547 5 stairs
+33016,31547,6,33014,31547,5,33015 31547 6 stairs
+33023,31500,6,33025,31502,6,walk
+33025,31502,6,33023,31500,6,walk
+# 41 Zao steppe -> north Zao (video "How to Get to the Stampor Cave in Farmine", YouTube 0vQ8ydo2Jn8): lizard teleport on the steppe (2x2 tiles) to a small room, then down to the north steppe
+33199,31348,7,33145,31247,6,33199 31348 7 step a
+33145,31248,6,33148,31250,7,33145 31248 6 step s
+# 41b back south: door in the Killer Caiman cave building (GUESS: door; north side <-> south side)
+33169,31285,8,33169,31287,8,walk
+33169,31287,8,33169,31285,8,walk
+# 41c Stampor Cave: teleport between the north and south halves (video 1:23 and 1:36)
+33156,31197,8,33162,31370,8,33156 31197 8 step s
+33160,31369,8,33156,31197,8,33160 31369 8 step w
+# 42 Yielothax Dimension (TibiaWiki: portal on top of the Raging Mage tower, open only while the Raging Mage lives; video "How to get to Yielothax in Tibia", YouTube QnQUcUjm7v8)
+# tower doorways on the 1 floor up (GUESS: open passages), portal on the top floor (between the two statues), portal back in the dimension (GUESS tiles from the video)
+33141,31517,6,33141,31519,6,walk
+33141,31519,6,33141,31517,6,walk
+33139,31521,6,33139,31523,6,walk
+33139,31523,6,33139,31521,6,walk
+33143,31530,2,32942,31594,8,33143 31528 2 stairs
+32943,31593,8,33143,31530,2,32943 31593 8 step w
+# Sea Serpent Caves North (The Hunt for the Sea Serpent Quest done): Svargrond Captain Haba (npc spawn 32353,31124,6) "hunt, yes" -> open-sea ship 31942,31047,6;
+# the ship's north plank 31938,31041,6 is a teleport to the north cave 31938,31041,8 (needs a Helmet of the Deep / Depth Galea worn); the cave's ladder goes back up to the ship;
+# open-sea Captain Haba (spawn 31950,31045,6) "svargrond, yes" -> Svargrond 32342,31123,6 (Canary datapack captain_haba*.lua, the_hunt_for_the_sea_serpent/movements_teleports.lua, otservbr-npc.xml)
+32352,31125,6,31942,31047,6,npc Captain Haba: hunt, yes
+31938,31042,6,31938,31041,8,31938 31042 6 step w
+31948,31046,6,32342,31123,6,npc Captain Haba: svargrond, yes
+# The Spike (Middle Spike): Kazordoon teleporter by Xelvar <-> inner Spike top; inner Spike floor 11/12 teleporters <-> the Middle Spike caves
+# (teleporter tiles = action ids 4226-4237 in the opentibiabr/canary otservbr.otbm map, destinations from its movements_spike_teleport.lua; TibiaWiki Spike Tasks Quest; TibiaMaps "The Spike"/"Teleport" markers)
+32624,31854,11,32243,32598,8,32624 31854 11 step w
+32243,32597,8,32624,31855,11,32243 32597 8 step w
+32235,32604,11,32227,32598,11,32235 32604 11 step a
+32227,32598,11,32237,32605,11,32227 32598 11 step a
+32235,32604,12,32238,32622,12,32235 32604 12 step a
+32238,32622,12,32237,32605,12,32238 32622 12 step s
+# 42 Gray Island (TibiaWiki Gray Island/Gray Beach/Water Vortex; videos YouTube 4aMLBH09k20 + K6rFAAqrhKU): captains say "gray island" (150 gp), you land on the island's rocks;
+# Scrutinon sails you back ("Do you want to sail Venore?" yes). Open hole down, water vortex underground to Gray Beach, rope back up there (crosshair on the spot in the video)
+33175,31765,6,33195,31985,7,boat gray island
+32953,32021,6,33195,31985,7,boat gray island
+33290,32481,6,33195,31985,7,boat gray island
+32732,31669,6,33195,31985,7,boat gray island
+33189,31982,7,33175,31765,6,boat edron
+33189,31982,7,32953,32021,6,boat venore
+33189,31982,7,33290,32481,6,boat darashia
+33188,31987,7,33188,31987,8,33188 31987 7 step s
+33188,31987,8,33188,31987,7,33188 31988 8 rope
+33200,31977,8,33454,31347,8,33200 31977 8 step d
+33453,31346,8,33453,31344,7,33453 31345 8 rope
+33453,31344,7,33453,31346,8,33453 31344 7 step s
+33456,31348,8,33199,31979,8,33456 31348 8 step d
+# 40 Svargrond -> Formorgar Glacier: ramp north of town, floor 6 up to 5 (Canary otservbr.otbm: 32246-32247,31106,6 ramp item 6915 floorchange north)
+32247,31108,6,32247,31105,5,32247 31106 6 stairs
+# 40a Formorgar Glacier, west strip: ramp up from floor 7 to 6 (Canary otbm 32128,31087,7 ramp 6915 floorchange north; tibiamaps "up" marker)
+32128,31089,7,32128,31086,6,32128 31087 7 stairs
+# 40b Formorgar Mines quest door (Ice Islands Quest mission 9 storage FormorgarMinesDoor; canary door_quest.lua + otbm closed door 7040 at 32134,31095,6): open and walk through
+32134,31094,6,32134,31096,6,script door_down
+32134,31096,6,32134,31094,6,script door_up
+# Gnome Deep Hub (Ravenous Lava Lurkers, Warzones 4-6): Kazordoon teleport 32624,31870,11 -> hub 33745,32191,14; hub teleport 33742,32190,14 -> 32624,31868,11
+# (teleport items + destinations from the opentibiabr/canary otservbr.otbm map; TibiaWiki Gnome Deep Hub entrance 127.112|124.124|11, TibiaMaps "Warzones 4-5-6"/"Kazordoon" flags)
+32624,31869,11,33745,32191,14,32624 31869 11 step s
+33743,32190,14,32624,31868,11,33743 32190 14 step a
+# hub east end: "go down here (132.46|125.178|14), then up the next ramp" (TibiaWiki Dangerous Depths Quest/Spoiler); all are ramps, walk on
+# (otbm items 605 ramp down at 33838,32178,14, 1952 ramp west at 33838,32178,15, 1950 ramp east at 33857,32174,15; canary items.xml)
+33837,32178,14,33839,32178,15,33838 32178 14 stairs
+33840,32177,15,33837,32178,14,33838 32178 15 stairs
+33855,32174,15,33858,32174,14,33857 32174 15 stairs
+# Carlin Cults, Forbidden Temple (Carlin) under the graveyard (TibiaWiki Cults of Tibia Quest/Spoiler; canary otservbr.otbm + cults_of_tibia/actions_torch.lua,
+# movements_movement-cults-of-carlin-teleport.lua, door_key.layer.json): fragile torch bearers (aid 5524) at 32400,31793,8 (by the stairs, used from 32401,31793)
+# and 32395,31808,8 (inside the corridor) both move the stone wall 32396,31806 for 5 min; normal door 32405,31798; Key 3520 door 32398,31804 (script
+# carlin_cult_door, key on F8); corridor 32396,31807-31814, then east to 32403,31814, north to the magic portal 32403,31810 -> 32351,31676,8.
+# Exit portal 32351,31679,8 -> 32403,31813,8 (inside the corridor). The corridor is not on the walk map: straight walk legs.
+32401,31793,8,32351,31676,8,script door_left;32405 31797 8 stand;script door_down;32399 31804 8 script carlin_cult_door;32396 31805 8 walk;32396 31814 8 walk;32403 31814 8 walk;32403 31811 8 step w
+32351,31678,8,32403,31813,8,32351 31678 8 step s
+32403,31813,8,32405,31797,8,32403 31814 8 walk;32396 31814 8 walk;32396 31808 8 stand;script door_left;32396 31805 8 walk;32397 31804 8 script carlin_cult_door;32405 31799 8 stand;script door_up

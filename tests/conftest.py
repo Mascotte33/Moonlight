@@ -54,3 +54,11 @@ def _ring_memory(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
     from moonlight.extras import extras
 
     monkeypatch.setattr(extras, "RING_MEMORY", tmp_path / "ring_on.txt")
+
+
+@pytest.fixture(autouse=True)
+def _potion_shots_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unread potion counts keep their slot picture in a temp folder, never logs/."""
+    from moonlight.perception import potions
+
+    monkeypatch.setattr(potions, "UNKNOWN_SHOTS_DIR", tmp_path / "potion_unknown")

@@ -40,6 +40,7 @@ def gui(
         _update_topbar=lambda: None,
         _update_bottombar=lambda: None,
         _layout_lost=lambda _loop: False,
+        _recalibration_due=lambda _loop: False,
         _poll=lambda: None,
     )
     app._follow_remote = lambda: GuiApp._follow_remote(app)

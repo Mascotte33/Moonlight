@@ -229,6 +229,23 @@ def test_lost_minimap_clears_state_position(monkeypatch: pytest.MonkeyPatch) -> 
     assert state.position == Position(0, 0, 0)
 
 
+def test_a_covered_hp_bar_is_no_popup_while_another_window_is_in_front() -> None:
+    """Owner 2026-12-14: the bot's own window over the HP bar read as a popup, and
+    its Esc (every 2 s) closed the GUI's route list."""
+    profile = make_profile()
+    x, y, w, h = profile.get_region("hp_bar").to_tuple
+    frame = blank_screen()
+    frame[y : y + h, x + 10 : x + w] = (0, 181, 0)  # the left 10 px are covered
+    for in_front in (True, False):
+        state = WorldState()
+
+        def foreground(f: bool = in_front) -> bool:
+            return f
+
+        wiring.make_perceive(state, profile, lambda: frame, client_is_foreground=foreground)()
+        assert state.popup_open is in_front
+
+
 def test_perceive_fails_closed_on_a_covered_hp_bar(caplog: pytest.LogCaptureFixture) -> None:
     """A window over the HP bar pauses the bot instead of healing on a made-up HP."""
     profile = make_profile()
@@ -554,3 +571,12 @@ def test_a_restart_just_after_a_floor_change_goes_on_past_it() -> None:
     assert loop.modules.cavebot is not None
     loop.modules.cavebot.start(nearest=True)
     assert loop.modules.cavebot.route.current == 3
+
+
+def test_the_start_position_hint_is_read_once(tmp_path: Path) -> None:
+    from moonlight.core.wiring import read_position_hint
+
+    hint = tmp_path / "position_hint.txt"
+    hint.write_text("33493,32744,7\n", encoding="utf-8")
+    assert read_position_hint(hint) == Position(33493, 32744, 7)
+    assert not hint.exists() and read_position_hint(hint) is None

@@ -43,6 +43,14 @@ def picture_frames(paths: list[Path], size: int = PICTURE) -> list[ctk.CTkImage]
     return frames
 
 
+def _stamp(path: Path) -> tuple[Path, int]:
+    """*path* and when it last changed (-1 when it is gone)."""
+    try:
+        return path, path.stat().st_mtime_ns
+    except OSError:
+        return path, -1
+
+
 class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
     """Search box, matches and the saved list."""
 
@@ -65,6 +73,8 @@ class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         #: Per row label with more than one look: its looks and the one shown.
         self._animated: list[tuple[ctk.CTkLabel, list[ctk.CTkImage]]] = []
         self._tick = 0
+        #: What the rows show; the same again is not drawn again.
+        self._shown: tuple[object, ...] | None = None
         self._entry = ctk.CTkEntry(
             self, placeholder_text="Search to add…", fg_color=theme.NIGHT,
             border_color=theme.RAISED,
@@ -95,7 +105,7 @@ class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         found = self._search(self._entry.get())[:SHOWN_MATCHES]
         # An emptied frame keeps its old height: the gap under the search box.
         if found:
-            self._matches.pack(fill="x", before=self.list_box)
+            self._matches.pack(fill="x", after=self._entry)  # the list may be hidden
         else:
             self._matches.pack_forget()
         for name in found:
@@ -130,11 +140,22 @@ class ItemList(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
             self._on_change()
 
     def refresh(self) -> None:
-        """Redraw the rows from the saved list."""
+        """Redraw the rows from the saved list, unless they already show it.
+
+        Every saved option in any tab refreshes the lists; rebuilding the same
+        rows (a widget and its pictures each) made each such click take ~0.5 s.
+        """
+        names = self._load()
+        shown = tuple(
+            (name, self._label(name), tuple(_stamp(p) for p in self._pictures(name)))
+            for name in names
+        )
+        if shown == self._shown:
+            return
+        self._shown = shown
         for child in self._rows.winfo_children():
             child.destroy()
         self._animated = []
-        names = self._load()
         if not names:
             Label(self._rows, text=self._empty_text, text_color=theme.TEXT_MUTED).pack(anchor="w")
         for name in names:

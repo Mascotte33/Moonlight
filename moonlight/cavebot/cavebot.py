@@ -152,6 +152,7 @@ import logging
 import random
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -169,6 +170,7 @@ from moonlight.cavebot.route import (
     Route,
     Waypoint,
     has_tile,
+    npc_talk,
     walked_tiles,
 )
 from moonlight.cavebot.route_plan import FloorMap
@@ -182,7 +184,7 @@ from moonlight.cavebot.town import (
     item_picture,
     pick_locker,
 )
-from moonlight.cavebot.travel import captain_at
+from moonlight.cavebot.travel import TravelNpc, captain_at
 from moonlight.core.hand import TickInputs
 from moonlight.core.random_delay import random_delay, typing_gap
 from moonlight.core.state import Position, WorldState
@@ -243,6 +245,10 @@ _STAND_DROP_TILES = 1
 UNREACHABLE_LOOP_TIMES = 3
 #: ... within this many seconds halts the route with an alarm: the skip only loops.
 UNREACHABLE_LOOP_SECONDS = 300.0
+#: The first unreachable loop in this many seconds searches the whole map for
+#: the position and goes on from the nearest waypoint instead of halting: a
+#: look-alike map match 1230 tiles off stopped Forest Fury (2026-12-15).
+RELOCATE_SECONDS = 600.0
 #: A resync to the same waypoint this many times ...
 RESYNC_LOOP_TIMES = 3
 #: ... within this many seconds halts the route: its floor change does not work
@@ -255,6 +261,8 @@ FLOOR_BLIP_SECONDS = 15.0
 #: ... while the player is still this close to where the floor first changed
 #: (the misread lasted 3.2 s, 2026-12-02 13:50).
 FLOOR_BLIP_TILES = 3
+#: A step or boat whose next tile waypoint is farther than this sqm went far.
+_FAR_LANDING = 30
 _FLOOR_CHANGE_ACTIONS = ("rope", "ladder", "stairs", "shovel", "step")
 #: Waypoints after the saved one a resume may go on from (past its floor change).
 _RESUME_AHEAD = 6
@@ -294,6 +302,7 @@ _REACH = {
     "node": 3, "stand": 0, "stairs": 0, "step": 0, "rope": 0, "finddepo": 0,
     # boat -1: never reached by walking; _boat_step decides when it is done.
     "boat": -1,
+    "npc": -1,
     **dict.fromkeys(NO_TILE, 0),
 }  # fmt: skip
 #: A waypoint farther than this on a new floor is not resynced to (path finder window).
@@ -302,9 +311,19 @@ _RESYNC_SQM = 30
 _RESYNC_BACK = 15
 #: Waypoints ahead a floor changed by accident may resync to; further on, go back instead.
 _RESYNC_AHEAD = 15
+#: A floor change taken early: at most this many waypoints, all within
+#: ``_EARLY_TILES`` sqm, were left before the route's own floor change.
+_EARLY_WAYPOINTS = 4
+#: Seconds a refill check read on the worker still counts for its waypoint.
+_CHECK_FRESH = 10.0
+_EARLY_TILES = 2
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
 _ROPE_SETTLE = 0.2
+#: Seconds a step waits standing still on its tile before its key: 0.2 s was
+#: shorter than one walk step, so the screen still showed the tile while the
+#: walk went one sqm past it (Forest Fury stairs, 2026-12-09).
+_STEP_SETTLE_STILL = 0.5
 # doc: docs/prs/position-tracking.md#script-tile
 #: Seconds a script waits for the floor its next waypoint is on (the wagon took 2.4 s)
 #: before it runs again.
@@ -355,7 +374,15 @@ _DEPOT_ALARM = 300.0
 _WRONG_FLOOR_WINDOW = 5.0
 #: A ``step`` that left the player on its own floor (one sqm off the hole) is
 #: walked back to and pressed again this many times before ``wrong_floor``.
-_STEP_RETRIES = 3
+_STEP_RETRIES = 5  # 3 ran out in the Forest Fury stairs (2026-12-09)
+#: A step whose key never moved the player off its tile (a monster on the
+#: ramp, Forest Fury 32424,31716,7 2026-12-09 15:36) tries this long before
+#: its retries count.
+_STEP_BLOCKED_WAIT = 30.0
+#: Seconds a step that teleported may show the old floor before it counts as missed.
+_STEP_SETTLE = 3.0
+#: The sqm a ``step`` key moves the player to.
+_STEP_DELTA = {"w": (0, -1), "s": (0, 1), "a": (-1, 0), "d": (1, 0)}
 #: Pause after an NPC line not in _NPC_PAUSE (a boat destination).
 _NPC_PAUSE_OTHER = (0.7, 1.0)
 
@@ -423,7 +450,19 @@ def _check_route_can_run(
     route: Route, input_backend: InputBackend | None, clicker: ClickController
 ) -> None:
     """Raise ValueError when *route* needs an input backend or clicker the cavebot lacks."""
-    keyed = ("rope", "shovel", "say", "key", "drag", "step", "deposit", "bank", "trade", "boat")
+    keyed = (
+        "rope",
+        "shovel",
+        "say",
+        "key",
+        "drag",
+        "step",
+        "deposit",
+        "bank",
+        "trade",
+        "boat",
+        "npc",
+    )
     needs_keys = any(wp.action in keyed for wp in route.waypoints)
     if needs_keys and input_backend is None:
         raise ValueError("rope/shovel/say/key/drag/step waypoints need an input_backend")
@@ -459,9 +498,10 @@ class Cavebot:
         clock: Callable[[], float] | None = None,
         on_waypoint_reached: Callable[[int], None] | None = None,
         scripts: ScriptRunner | None = None,
-        supplies_low: Callable[[], bool] | None = None,
+        supplies_low: Callable[..., bool] | None = None,
         deposit_pictures: Callable[[], list[Path]] | None = None,
         potion_counts: Callable[[], dict[str, int | None]] | None = None,
+        background: bool = False,
     ) -> None:
         """Create the runner.
 
@@ -505,6 +545,8 @@ class Cavebot:
                 Refill settings; a ``check`` then jumps too.
             deposit_pictures: The pictures of the items a ``deposit`` puts in the stash.
             potion_counts: The action-bar health / mana totals a ``trade`` checks.
+            background: The ``deposit`` look over the item pictures runs on a
+                worker thread, so the loop (healing first) never waits for it.
 
         Raises:
             ValueError: On bad timings, or rope/shovel waypoints or
@@ -591,9 +633,18 @@ class Cavebot:
         self._stash: tuple[int, int] | None = None
         #: ``deposit``: (item, stash) frame pixels of the drag under way.
         self._deposit_drag: tuple[tuple[int, int], tuple[int, int]] | None = None
-        #: ``deposit``: drags done, and the last item spot with how often it came back.
+        #: ``deposit``: drags done, and the last item spot with how often it came back
+        #: and how many slots held that item then.
         self._deposits = 0
-        self._deposit_again: tuple[tuple[int, int] | None, int] = (None, 0)
+        self._deposit_again: tuple[tuple[int, int] | None, int, int] = (None, 0, 0)
+        self._deposit_stuck: set[Path] = set()  # items the stash would not take
+        #: ``deposit``: the look under way (its frame, pictures, next index, worker job).
+        self._deposit_look: _DepositLook | None = None
+        self._look_pool = ThreadPoolExecutor(1, "deposit-look") if background else None
+        #: The refill check read on a worker: (check waypoint, started, its read).
+        self._check_pool = ThreadPoolExecutor(1, "refill-check") if background else None
+        self._check_job: tuple[int, float, Future[bool]] | None = None
+        self._check_answer: bool | None = None
         self._locker_clicked = float("-inf")
         #: The NPC talk under way (talk_steps), when it started, and no step before.
         self._talk: list[TalkStep] | None = None
@@ -611,8 +662,11 @@ class Cavebot:
         self._floor_changed_at: float | None = None
         self._floor_change_wp: Waypoint | None = None
         self._step_retries = 0
+        self._step_blocked_since: float | None = None
         #: ``start(nearest=True)`` read no position: pick the waypoint on the first tick that does.
         self._resume_pending = False
+        #: When an unreachable loop last searched the whole map for the position.
+        self._relocated_at = float("-inf")
         #: ``boat``: the trip under way; how names are read (tests swap it).
         self._boat: BoatTrip | None = None
 
@@ -717,7 +771,9 @@ class Cavebot:
         self._clicker.cancel()  # the pending click targeted the old route
         self._depot_stand, self._depot_wait_since = None, None
         self._deposit_drag, self._locker_clicked = None, float("-inf")
-        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0)
+        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0, 0)
+        self._deposit_stuck = set()
+        self._deposit_look = None
         self._trade_at = self._trade_wait_until = None
         self._rebought_rows = set()
         self._walked, self._floor_exit, self._left_by = (0, set()), None, None
@@ -1092,7 +1148,7 @@ class Cavebot:
                 self.release_walk_key()
                 return
             wp = stand
-        elif wp.action == "boat":
+        elif wp.action in ("boat", "npc"):
             boat_target = self._boat_step(wp, pos, now)
             if boat_target is None:
                 self.release_walk_key()
@@ -1101,7 +1157,7 @@ class Cavebot:
         if (
             wp.action == "step"
             and (pos.x, pos.y, pos.z) == (wp.x, wp.y, wp.z)
-            and now - self._moved_at < self._rope_settle
+            and now - self._moved_at < max(self._rope_settle, _STEP_SETTLE_STILL)
             and not self._sends_done
             and self._hand_done_at is None
         ):
@@ -1149,6 +1205,16 @@ class Cavebot:
                 self._floor_changed_at, self._floor_change_wp = now, wp
             self._advance()  # the stairs, ladder or sewer grate changed the floor
             return
+        if pos.z != wp.z and self._overshot_step(wp, pos):
+            # The walk ran onto the step's own stairs before its key (Forest
+            # Fury 32427,31716,5, 2026-12-09 10:42): the resync went back up
+            # the stairs before it and the hunt looped.
+            logger.info(
+                "cavebot: walked onto waypoint %d's floor change, going on", self.route.current
+            )
+            self._floor_changed_at, self._floor_change_wp = now, wp
+            self._advance()
+            return
         if pos.z != wp.z:
             self.release_walk_key()
             if self._wrong_floor(pos, wp, now):
@@ -1171,6 +1237,8 @@ class Cavebot:
                 settled=now - self._moved_at >= _VIEW_SETTLE,
                 rescan=lambda: self._scan(pos, now),
                 index=self.route.current,
+                travelling=self.walk_past_monsters,
+                floor_change=wp.action in _FLOOR_CHANGE_ACTIONS,
             )  # fmt: skip
             if echo.resume:
                 self.route.current = self._after_detour()
@@ -1329,6 +1397,9 @@ class Cavebot:
         pos = self._read_position()
         wps = self.route.waypoints
         if isinstance(saved, int) and 0 <= saved < len(wps) and pos is not None:
+            after = self._after_done_tileless(saved, pos)
+            if after is not None:
+                return after
             # the saved one, or (just after its floor change) the next few on our floor:
             # 2026-11-26 a restart after a step 6->7 took the nearest, a ladder of
             # another leg one tile away, and climbed it for 18 minutes
@@ -1357,6 +1428,29 @@ class Cavebot:
             logger.info("cavebot: no waypoint within %d sqm, starting the route", RESUME_TILES)
             return 0
         return nearest
+
+    def _after_done_tileless(self, saved: int, pos: Position) -> int | None:
+        """The waypoint after *saved* when *saved* (done) has no tile, a script
+        or a deposit, and the next waypoint with one is close; else None.
+
+        YalaharElves 2026-12-13 16:53-17:15: the timed recalibration restarted
+        the bot as Depo_Break ended; with no tile to go by, the restart took the
+        nearest walk waypoint, before the deposit: deposit and break again, four
+        times. A goto or check (the next one is elsewhere) is not resumed after.
+        """
+        done = self.route.waypoints[saved]
+        if has_tile(done) or done.action in ("goto", "check"):
+            return None
+        for wp in self.route.waypoints[saved + 1 :]:
+            if has_tile(wp):
+                if wp.z == pos.z and max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= RESUME_TILES:
+                    logger.info(
+                        "cavebot: going on from waypoint %d, after waypoint %d (%s %s) done",
+                        saved + 1, saved, done.action, done.label,
+                    )  # fmt: skip
+                    return saved + 1
+                return None
+        return None
 
     def _after_detour(self) -> int:
         """The waypoint to go on with after a detour: the one we were walking to
@@ -1427,7 +1521,36 @@ class Cavebot:
         if self.refill_now:
             logger.info("check: Refill now | refill")
             return True
+        answer, self._check_answer = self._check_answer, None
+        if answer is not None:
+            return answer
         return self._supplies_low is not None and self._supplies_low()
+
+    def _check_pending(self) -> bool:
+        """True while the refill check of the reached ``check`` waypoint is read on
+        the worker: the bot waits on it (its potion search held the tick ~1 s,
+        Forest Fury 2026-12-11 12:51:36). Its answer is then taken by
+        :meth:`_refill_due`, exactly as if read in the tick."""
+        if self._check_pool is None or self._supplies_low is None or self.refill_now:
+            return False
+        index, now = self.route.current, self._clock()
+        job = self._check_job
+        if job is not None and (job[0] != index or now - job[1] > _CHECK_FRESH):
+            job = self._check_job = None  # left the check meanwhile: read again
+        if job is None:
+            frame = self._screen()
+            if frame is None:
+                return False  # no frame to hand over: read in the tick as before
+            self._check_job = (index, now, self._check_pool.submit(self._supplies_low, frame))
+            return True
+        if not job[2].done():
+            return True
+        self._check_job = None
+        try:
+            self._check_answer = job[2].result()
+        except Exception:  # noqa: BLE001 - read in the tick instead, as before
+            logger.exception("cavebot: refill check failed on the worker")
+        return False
 
     # doc: docs/prs/refill.md#drag-waypoint
     def _hand_sends(self, wp: Waypoint) -> list[Callable[[], object]]:
@@ -1513,6 +1636,8 @@ class Cavebot:
             if wp.action == "step":  # a step may lead down a hole or stairs
                 self._floor_changed_at, self._floor_change_wp = now, wp
             self._advance()
+            if wp.action == "step":
+                self._hint_far_landing(wp)
             following = [
                 w for w in self.route.waypoints[self.route.current :]
                 if has_tile(w) and w.action not in JUMP_ACTIONS
@@ -1547,6 +1672,10 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
+            if wp.action == "npc":
+                logger.info(
+                    "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
+                )
             self._advance()
             return
         step = self._talk[self._sends_done]
@@ -1667,7 +1796,7 @@ class Cavebot:
         if (
             old is None
             or target is None
-            or wp.action in ("step", "boat", *_DANGER_ACTIONS, *_FLOOR_DELTA)
+            or wp.action in ("step", "boat", "npc", *_DANGER_ACTIONS, *_FLOOR_DELTA)
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
@@ -1708,8 +1837,25 @@ class Cavebot:
             UNREACHABLE_LOOP_SECONDS,
         )
         self._unreachable_skips.pop(index, None)
+        if now - self._relocated_at >= RELOCATE_SECONDS:
+            self._relocate(now)
+            return True
         self._halt("unreachable_loop")
         return True
+
+    def _relocate(self, now: float) -> None:
+        """Forget the position, search the whole map for it, then go on from
+        the nearest waypoint (:meth:`_resume_waypoint`)."""
+        logger.warning("cavebot: position may be wrong: searching the whole map, then going on")
+        self._relocated_at = now
+        self._unreachable_skips.clear()
+        self.release_walk_key()
+        self._clicker.cancel()
+        with self._state.lock():
+            self._state.position = Position(0, 0, 0)
+            self._state.position_hint = Position(0, 0, 0)
+        self._resume_pending = True
+        self._target = self._retried_target = None
 
     def _redo_script(self, pos: Position) -> bool:
         """Run the script just passed again when the way past it is blocked.
@@ -1807,9 +1953,27 @@ class Cavebot:
         retry = self._clock() + random_delay(_BLOCKED_RETRY)
         self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
 
+    def _hint_far_landing(self, origin: Waypoint) -> None:
+        """After a teleport or boat from *origin*, re-anchor the position at the
+        next tile waypoint when it is far: the radar count would keep the old
+        spot and beat a weak map match (Aragonia tortoise, 2026-12-08)."""
+        nxt = next((w for w in self.route.waypoints[self.route.current :] if has_tile(w)), None)
+        if nxt is None or max(abs(nxt.x - origin.x), abs(nxt.y - origin.y)) <= _FAR_LANDING:
+            return  # a hole or stairs lands next to it: the floor-change guess covers that
+        if origin.action == "step" and abs(nxt.z - origin.z) == 1:
+            # Stairs one floor up or down, then a long walk: the player is next to
+            # the stairs, not at the far waypoint (Forest Fury 32438,31729,4 put the
+            # bot 35 sqm off and stopped it on wrong_floor, 2026-12-09).
+            return
+        logger.info("cavebot: far landing, position near %d,%d,%d", nxt.x, nxt.y, nxt.z)
+        with self._state.lock():
+            self._state.position_hint = Position(nxt.x, nxt.y, nxt.z)
+
     def _advance(self) -> None:
-        self.on_waypoint_reached(self.route.current)
         wp = self.route.waypoints[self.route.current]
+        if wp.action == "check" and self._check_pending():
+            return  # waits on the waypoint for its refill check
+        self.on_waypoint_reached(self.route.current)
         if wp.action == "goto" or (wp.action == "check" and self._refill_due()):
             if wp.action == "check":
                 logger.info("cavebot: refill due, jump to %r", wp.label)
@@ -1821,7 +1985,9 @@ class Cavebot:
         self.route.current += 1
         self._depot_stand, self._depot_wait_since = None, None
         self._deposit_drag, self._locker_clicked = None, float("-inf")
-        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0)
+        self._stash, self._deposits, self._deposit_again = None, 0, (None, 0, 0)
+        self._deposit_stuck = set()
+        self._deposit_look = None
         self._talk, self._sends_done = None, 0
         self._trade_at = self._trade_wait_until = None
         self._rebought_rows = set()
@@ -1894,6 +2060,11 @@ class Cavebot:
         """Where a ``boat`` waypoint walks (its own sqm, then next to the
         captain), or None while it looks, talks or sails."""
         trip = self._boat
+        if trip is None and wp.action == "npc":
+            talk = npc_talk(wp.label)
+            assert talk is not None  # the route loader checked the label
+            npc = TravelNpc("npc", "", talk[0], wp.x, wp.y, wp.z)
+            trip = self._boat = BoatTrip(npc, "", lines=talk[1])
         if trip is None:
             captain = captain_at(wp.x, wp.y, wp.z)
             if captain is None:
@@ -1925,7 +2096,12 @@ class Cavebot:
             self._last_move = now  # looking or sailing is not being stuck
         if step.landed:
             logger.info("cavebot: boat: landed in %s at %s", wp.label, self._where())
+            # A first landing can open a welcome window over the game view
+            # (Targuna, 2026-12-08): Esc closes it and does nothing otherwise.
+            if self._input is not None:
+                self._input.press_combo("esc")
             self._advance()
+            self._hint_far_landing(wp)
         elif step.failed:
             logger.warning("cavebot: boat: %s", step.failed)
             save_shot(self._screen())
@@ -1960,30 +2136,53 @@ class Cavebot:
     def _next_deposit(self) -> bool:
         """``deposit``: start the drag of the next listed item seen right of the
         game window onto the stash. False when the deposit is done: no item
-        left, the same item would not go in (a full stash), or MAX_DEPOSITS."""
-        from moonlight.looting.drop_items import find_item
-
-        pictures = self._deposit_pictures() if self._deposit_pictures is not None else []
-        frame = self._screen() if pictures else None
-        if frame is None or self._stash is None or self._deposits >= MAX_DEPOSITS:
-            logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
-            return False
-        right = self._game_region[0] + self._game_region[2]
-        side = np.ascontiguousarray(frame[:, right:])
-        for path in pictures:
-            at = find_item(side, path)
-            if at is None:
-                continue
-            spot = (at[0] + right, at[1])
-            last, times = self._deposit_again
-            times = times + 1 if spot == last else 1
-            if times > DEPOSIT_SAME_SPOT_TRIES:
-                logger.warning("cavebot: deposit: %s stays in the backpack: stopped", path.stem)
+        left, the same item would not go in (a full stash), or MAX_DEPOSITS.
+        True also while the look runs on (background: a look over every
+        picture took up to 1.7 s, and the whole tick waited for it)."""
+        if self._deposit_look is None:
+            pictures = self._deposit_pictures() if self._deposit_pictures is not None else []
+            frame = self._screen() if pictures else None
+            if frame is None or self._stash is None or self._deposits >= MAX_DEPOSITS:
+                logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
                 return False
-            self._deposit_again = (spot, times)
-            self._deposit_drag = (spot, self._stash)
+            self._deposit_look = _DepositLook(frame, pictures, self._game_region)
+        look, stash = self._deposit_look, self._stash
+        while stash is not None:
+            found = look.next_found(self._deposit_stuck, self._look_pool)
+            if found is _PENDING:
+                return True
+            if found is None:
+                self._deposit_look = None
+                logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
+                return False
+            assert isinstance(found, tuple)
+            index, path, spot = found
+            look.start = index + 1
+            if self._look_pool is not None and not _still_at(self._screen(), path, spot):
+                # Loot or a used item moved the backpack while the worker looked.
+                logger.info("cavebot: deposit: %s moved during the look, looking again", path.stem)
+                self._deposit_look = None
+                return True
+            last, times, slots_before = self._deposit_again
+            slots = look.count(path)
+            # Items that do not stack (swampling clubs): the next one slides into the
+            # stored one's slot, so the same spot again with fewer slots is a stored
+            # drag, not a refused one (the deposit gave up after 3 clubs, 2026-12-12).
+            times = times + 1 if spot == last and slots >= slots_before else 1
+            if times > 1:  # still there: the last drag stored nothing
+                self._deposits -= 1
+            if times > DEPOSIT_SAME_SPOT_TRIES:
+                # An adventurer backpack on the Forest Fury list stopped the whole
+                # deposit (2026-12-09 11:36): the stash takes no containers.
+                logger.warning("cavebot: deposit: %s stays in the backpack, skipped", path.stem)
+                self._deposit_stuck.add(path)
+                self._deposit_again = (None, 0, 0)
+                continue
+            self._deposit_again = (spot, times, slots)
+            self._deposit_drag = (spot, stash)
+            self._deposit_look = None
             return True
-        logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
+        self._deposit_look = None
         return False
 
     # doc: docs/prs/floor-rules.md#confirmed
@@ -1992,8 +2191,27 @@ class Cavebot:
         wp = self._floor_change_wp
         self._floor_changed_at = self._floor_change_wp = None
         self._step_retries = 0
+        self._step_blocked_since = None
         if wp is not None and wp.z != pos.z:
             record_confirmed((wp.x, wp.y, wp.z), wp.action, pos.z)
+
+    def _overshot_step(self, wp: Waypoint, pos: Position) -> bool:
+        """The player is on the floor after step *wp*, next to the sqm its key leads onto."""
+        wps, nxt = self.route.waypoints, self.route.current + 1
+        if wp.action != "step" or wp.label not in _STEP_DELTA or nxt >= len(wps):
+            return False
+        if abs(pos.z - wp.z) != 1 or not has_tile(wps[nxt]) or wps[nxt].z != pos.z:
+            return False
+        dx, dy = _STEP_DELTA[wp.label]
+        return max(abs(pos.x - wp.x - dx), abs(pos.y - wp.y - dy)) <= 1
+
+    @staticmethod
+    def _step_landed_off(step: Waypoint, pos: Position) -> bool:
+        """The step's key left the player next to its target sqm (or still on
+        its own tile) instead of on it: the floor change missed."""
+        dx, dy = _STEP_DELTA.get(step.label, (0, 0))
+        tx, ty = step.x + dx, step.y + dy
+        return (pos.x, pos.y) != (tx, ty) and max(abs(pos.x - tx), abs(pos.y - ty)) <= 1
 
     # doc: docs/prs/floor-rules.md#wrong-floor
     def _wrong_floor(self, pos: Position, wp: Waypoint, now: float) -> bool:
@@ -2016,9 +2234,22 @@ class Cavebot:
             and pos.z == step.z
             and self._step_retries < _STEP_RETRIES
         ):
+            if not self._step_landed_off(step, pos) and now - (changed or now) < _STEP_SETTLE:
+                # On the step's own tile, or far off: a portal whose new floor
+                # the screen does not show yet (Crimson Court 32413,32690,
+                # 2026-12-08). Wait instead of walking back on a stale floor.
+                return True
             # The floor did not change: the key moved the player one sqm off the
             # hole (Tainted Caves 32718,31847 'w' -> 32719,31846, 2026-11-26).
             index = next(i for i, w in enumerate(self.route.waypoints) if w is step)
+            if (pos.x, pos.y) == (step.x, step.y):  # the key did not move the player
+                if self._step_blocked_since is None:
+                    self._step_blocked_since = now
+                    logger.info("cavebot: step %d is blocked, trying for a while", index)
+                if now - self._step_blocked_since < _STEP_BLOCKED_WAIT:
+                    self._floor_changed_at = self._floor_change_wp = None
+                    self.route.current = index
+                    return True
             self._step_retries += 1
             logger.info(
                 "cavebot: step %d left the player on floor %d at %d,%d: back to it (try %d of %d)",
@@ -2069,6 +2300,14 @@ class Cavebot:
         # 2026-11-30 16:13): go back to the floor change that leads there, not on
         # to the next waypoint of this floor, which skips the trip.
         route_z = wps[self.route.current].z
+        early = self._took_floor_change_early(pos)
+        if early is not None:
+            logger.info(
+                "cavebot: floor changed to %d by waypoint %d's floor change, going on",
+                z, early - 1,
+            )  # fmt: skip
+            self._resync_to(early, z, pos)
+            return
         for k in range(self.route.current - 1, max(self.route.current - _RESYNC_BACK, -1), -1):
             wp = wps[k]
             if (
@@ -2143,6 +2382,30 @@ class Cavebot:
                 z, self._state.position_status,
             )  # fmt: skip
             self.alarm = "lost"
+
+    def _took_floor_change_early(self, pos: Position) -> int | None:
+        """The waypoint after the route's own floor change to *pos*'s floor, when the
+        player is at it and only its approach tiles were left; else None.
+
+        Forest Fury 2026-12-11 12:28 and 12:39: a tile next to the stairs down to 4
+        took the player down while the route stood at the stairs (waypoint 179);
+        the resync went back to the stairs up (173) and the whole floor-3 leg
+        was walked again.
+        """
+        wps, cur = self.route.waypoints, self.route.current
+        end = wps[cur]
+        if not has_tile(end):
+            return None
+        for k in range(cur, min(cur + _EARLY_WAYPOINTS, len(wps) - 1)):
+            wp, nxt = wps[k], wps[k + 1]
+            if not has_tile(wp) or wp.z != end.z:
+                return None
+            if max(abs(wp.x - end.x), abs(wp.y - end.y)) > _EARLY_TILES:
+                return None  # a leg is left on the route's floor
+            if wp.action in _FLOOR_CHANGE_ACTIONS and has_tile(nxt) and nxt.z == pos.z:
+                near = max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= FLOOR_BLIP_TILES
+                return k + 1 if near and self._map_reaches(pos, nxt) else None
+        return None
 
     def _resync_to(self, index: int, z: int, pos: Position) -> None:
         now = self._clock()
@@ -2481,7 +2744,6 @@ class Cavebot:
         wp = wps[self.route.current]
         return (
             has_tile(wp)
-            and wp.action != "step"  # its own wait to stand still, then its key
             and _REACH.get(wp.action, 1) == 0
             and self._target == (wp.x, wp.y, wp.z)
         )
@@ -2512,3 +2774,81 @@ class Cavebot:
             # follow-up when the dig click fails. ponytail: add a delay if
             # the client drops the walk click during the dig animation.
             self._clicker.request(tile)
+
+
+#: :meth:`_DepositLook.next_found`: the worker is still looking.
+_PENDING = object()
+
+
+class _DepositLook:
+    """One ``deposit`` look: the deposit pictures, in list order, on one frame's side panels."""
+
+    def __init__(
+        self, frame: np.ndarray, pictures: list[Path], game_region: tuple[int, int, int, int]
+    ) -> None:
+        left = game_region[0]
+        right = left + game_region[2]
+        # Both side panels: an elven hoof stack in a backpack left of the game
+        # window was never stored (Forest Fury 2026-12-09 15:46).
+        self.sides = [(right, np.ascontiguousarray(frame[:, right:]))]
+        if left > 0:
+            self.sides.append((0, np.ascontiguousarray(frame[:, :left])))
+        self.pictures = pictures
+        #: The first picture not looked at yet.
+        self.start = 0
+        self._job: Future[tuple[int, Path, tuple[int, int]] | None] | None = None
+        self._job_start = -1
+
+    def find_from(
+        self, start: int, skip: frozenset[Path]
+    ) -> tuple[int, Path, tuple[int, int]] | None:
+        """The first picture from *start* on (not in *skip*) seen in a side panel."""
+        from moonlight.looting.drop_items import find_item, one_look
+
+        with one_look():
+            for index in range(start, len(self.pictures)):
+                path = self.pictures[index]
+                if path in skip:
+                    continue
+                for x0, side in self.sides:
+                    at = find_item(side, path)
+                    if at is not None:
+                        return index, path, (at[0] + x0, at[1])
+        return None
+
+    def count(self, path: Path) -> int:
+        """How many side-panel slots hold the item at *path*."""
+        from moonlight.looting.drop_items import count_items
+
+        return sum(count_items(side, path) for _, side in self.sides)
+
+    def next_found(
+        self, skip: set[Path], pool: ThreadPoolExecutor | None
+    ) -> tuple[int, Path, tuple[int, int]] | None | object:
+        """``(index, picture, frame spot)`` of the next item from :attr:`start`, None when
+        no item is left, or ``_PENDING`` while *pool*'s worker looks."""
+        if pool is None:
+            return self.find_from(self.start, frozenset(skip))
+        if self._job is None or self._job_start != self.start:
+            self._job = pool.submit(self.find_from, self.start, frozenset(skip))
+            self._job_start = self.start
+        if not self._job.done():
+            return _PENDING
+        job, self._job = self._job, None
+        return job.result()
+
+
+def _still_at(frame: np.ndarray | None, path: Path, spot: tuple[int, int]) -> bool:
+    """The item at *path* is still at *spot* (its frame centre) in *frame*, give or take
+    a few px (as the drop's check before a drag)."""
+    from moonlight.looting.drop_items import SAME_SPOT_PIXELS, _load, find_item
+
+    loaded = _load(path)
+    if frame is None or loaded is None:
+        return False
+    h, w = loaded[0].shape[:2]
+    x, y = spot
+    pad = SAME_SPOT_PIXELS
+    top, left = max(0, y - h // 2 - pad), max(0, x - w // 2 - pad)
+    at = find_item(np.ascontiguousarray(frame[top : y + h, left : x + w]), path)
+    return at is not None and abs(left + at[0] - x) <= pad and abs(top + at[1] - y) <= pad

@@ -29,6 +29,7 @@ from collections import deque
 from collections.abc import Sequence
 from typing import Any
 
+import cv2
 import mss
 import numpy as np
 
@@ -41,6 +42,9 @@ __all__ = [
     "WindowNotFoundError",
     "focus_window",
 ]
+
+#: mss pixels (BGR or BGRA, by channel count) to RGB.
+_TO_RGB = {3: cv2.COLOR_BGR2RGB, 4: cv2.COLOR_BGRA2RGB}
 
 #: Classic Tibia client window title. OTS servers may append text; matching is
 #: exact-or-prefix, so this also matches "Tibia - <ServerName>".
@@ -269,16 +273,20 @@ class ScreenCapture:
         :meth:`get_frame` uses it for the client window. Uses the ``mss`` backend
         directly regardless of the configured backend.
         """
-        return np.ascontiguousarray(self._grab_rgb_view(x, y, width, height))
+        raw = self._grab_raw(x, y, width, height)
+        return np.asarray(cv2.cvtColor(raw, _TO_RGB[raw.shape[2]]))
 
     def _grab_rgb_view(self, x: int, y: int, width: int, height: int) -> np.ndarray:
         """One mss grab as an RGB *view* (not contiguous, no copy yet)."""
+        return self._grab_raw(x, y, width, height)[:, :, 2::-1]
+
+    def _grab_raw(self, x: int, y: int, width: int, height: int) -> np.ndarray:
+        """One mss grab as it comes: BGR or BGRA."""
         if width <= 0 or height <= 0:
             raise CaptureError(f"Invalid region size {width}x{height}")
         sct = self._ensure_mss()
         region = {"left": x, "top": y, "width": width, "height": height}
-        arr = np.asarray(sct.grab(region))  # (H, W, 3 or 4); BGR or BGRA from mss
-        return arr[:, :, 2::-1]  # reverse the first three channels: BGR(A) -> RGB
+        return np.asarray(sct.grab(region))  # (H, W, 3 or 4); BGR or BGRA from mss
 
     def _grab_dxcam(self, rect: tuple[int, int, int, int]) -> tuple[np.ndarray, bool]:
         """Grab one frame via dxcam; return ``(frame, is_new)``.
@@ -441,17 +449,26 @@ class ScreenCapture:
         2560x1369: full 43 ms, bounding box 21 ms, five regions 84 ms).
         """
         left, top, width, height = rect
-        frame = np.zeros((height, width, 3), dtype=np.uint8)
         boxes = [
             (max(0, x), max(0, y), min(width, x + w), min(height, y + h)) for x, y, w, h in regions
         ]
         boxes = [b for b in boxes if b[2] > b[0] and b[3] > b[1]]
         if not boxes:
-            return frame
+            return np.zeros((height, width, 3), dtype=np.uint8)
         x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
         x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-        # Convert straight into the frame: one copy instead of two.
-        frame[y0:y1, x0:x1] = self._grab_rgb_view(left + x0, top + y0, x1 - x0, y1 - y0)
+        # Black only around the box, which the grab fills: zeroing the whole
+        # 5 MB frame first was wasted where the box covers it.
+        frame = np.empty((height, width, 3), dtype=np.uint8)
+        frame[:y0], frame[y1:] = 0, 0
+        frame[y0:y1, :x0], frame[y0:y1, x1:] = 0, 0
+        # Convert straight into the frame: OpenCV writes the RGB pixels in place,
+        # 1 ms where numpy's copy of a channel-reversed view took 11 ms (1680x978).
+        raw = self._grab_raw(left + x0, top + y0, x1 - x0, y1 - y0)
+        box = frame[y0:y1, x0:x1]
+        out = cv2.cvtColor(raw, _TO_RGB[raw.shape[2]], dst=box)
+        if not np.shares_memory(out, box):  # OpenCV wrote elsewhere: copy it in
+            box[...] = out
         return frame
 
     def get_stats(self) -> dict[str, object]:

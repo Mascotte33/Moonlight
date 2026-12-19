@@ -9,6 +9,29 @@ Make the route `"<HuntName> <min>-<max>"` (the name carries the level range that
 `cavebot_rotate` reads). The order of its parts is `data/waypoints/route_steps.txt`:
 0 point 0, 1 hunt, 2 check, 3 to town, 4 refill, 5 back, 6 before use.
 
+## 0. Fast path: a first draft from the spawn data
+
+For a hunt that is a known spawn (`python tools/map.py monsters <Monster>` names its place),
+write a one-hunt spec and let the tool draft the whole route and its profile:
+
+```
+python tools/make_hunt.py hunt.json --report made.json
+python tools/floor_pictures.py show "<Name> <min>-<max>"    # numbered pictures in logs/floors/
+```
+
+Send the pictures with `SendUserFile` and ask per picture "stairs, ladder, rope or step?" (the
+owner answers "picture 3: ladder"); apply with `python tools/floor_pictures.py set ROUTE N KIND
+[KEY]`. Then step 4 (check). The route's Works mark stays `?` until the owner ran it; they set it
+in the Rotation tab or `python tools/route_status.py set "<Profile>" works`. Use steps 1-3 when
+the tool says NOT MADE, or for a hunt that needs special scripts, lures or a hand-picked loop.
+
+NOT MADE with "no city depot reachable": run `python tools/find_gaps.py hunts.json --only NAME`.
+Look the place up on TibiaWiki first (gate mechanisms, guards, ferries, dives, quest doors). Ask
+the owner only what the wiki can't settle, and before any video ask the owner (name the video).
+Every question: send the `logs/gaps/NN_*.png` picture and write `x y z note` to
+`logs/map_goto.txt` (the bot's Map tab rings it). Put the answer in `data/extra_links.csv`
+(format in README "When the walk map has no way in") and run make_hunt again.
+
 ## 1. Locate the hunt
 
 The owner names the hunt loosely ("venore amazon camp"). Find it yourself:

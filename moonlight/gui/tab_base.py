@@ -29,12 +29,11 @@ from typing import (
     Union,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 import customtkinter as ctk
 
-from moonlight.core.config import MODULES, BotConfig, ConfigError
+from moonlight.core.config import MODULES, BotConfig, ConfigError, type_hints
 from moonlight.gui import theme
 from moonlight.gui.loop_factory import load_real_config, picked_config
 
@@ -90,14 +89,14 @@ def _field_type(path: list[str]) -> Any:
     hint: Any = BotConfig
     for name in path:
         try:
-            hint = _unwrap(get_type_hints(hint)[name])
+            hint = _unwrap(type_hints(hint)[name])
         except (KeyError, TypeError):
             raise ConfigError(f"unknown option field {'.'.join(path)!r}") from None
     return hint
 
 
 def _allows_none(path: list[str]) -> bool:
-    raw = get_type_hints(_field_type(path[:-1]))[path[-1]]
+    raw = type_hints(_field_type(path[:-1]))[path[-1]]
     return type(None) in get_args(raw)
 
 

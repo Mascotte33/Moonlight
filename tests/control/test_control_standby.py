@@ -163,6 +163,7 @@ def gui_app(endpoints: Endpoints, released: list[str]) -> Any:
         log=None,
         _held=True,
         _retry_at=0.0,
+        _recalibrate=False,
         _start_error="",
         _standby=None,
         _update_topbar=lambda: None,

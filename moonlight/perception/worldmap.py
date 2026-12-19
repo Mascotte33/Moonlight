@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import itertools
 import re
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -67,8 +69,9 @@ _ROCK = (102, 102, 102)
 # doc: docs/prs/near-targeting.md#rock-is-unexplored
 def _rock_as_black(rgb: np.ndarray) -> np.ndarray:
     """A copy of *rgb* with the rock grey blacked out."""
-    out = rgb[:, :, :3].copy()
-    out[(out == _ROCK).all(axis=2)] = 0
+    out = np.ascontiguousarray(rgb[:, :, :3]).copy()
+    # inRange: 7x faster than numpy's .all(axis=2) on a whole floor (178 -> 27 ms).
+    out[cv2.inRange(out, _ROCK, _ROCK) > 0] = 0
     return out
 
 
@@ -168,6 +171,10 @@ class WorldMap:
                 x, y, z = (int(v) for v in m.groups())
                 self._tiles.setdefault(z, []).append((x, y, path))
         self._floors: dict[int, tuple[np.ndarray, int, int]] = {}
+        #: One floor loads at a time: the tick, or the worker loading the floors next to it.
+        self._load_lock = threading.Lock()
+        self._preload = ThreadPoolExecutor(1, "map-preload")
+        self._preloading: set[int] = set()
         self._coarse: dict[int, np.ndarray] = {}
         self._zooms = tuple(max(1, int(z)) for z in zooms)
         #: Radar px per sqm of the last match; the user can change the minimap zoom.
@@ -180,6 +187,9 @@ class WorldMap:
         self._near_max_score = float(near_max_score)
         self._clock = clock
         self._last_full: float | None = None
+        self._last_prepared: (
+            tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray, tuple[int, ...]]] | None
+        ) = None
 
     @property
     def empty(self) -> bool:
@@ -198,17 +208,17 @@ class WorldMap:
         floor = self._floor(z)
         if floor is None:
             return None
+        self._preload_next_to(z)
         image, x0, y0 = floor
         if near is None:
             now = self._clock()
             if self._last_full is not None and now - self._last_full < self._every:
                 return None
             self._last_full = now
-        radar_rgb = _rock_as_black(radar_rgb)
+        radar_rgb, lit, zooms = self._prepared(radar_rgb)
         h, w = radar_rgb.shape[:2]
-        lit = _lit(radar_rgb)
         best: tuple[float, int, int, int, bool] | None = None
-        for z_ in _radar_zooms(radar_rgb, self._zooms):
+        for z_ in zooms:
             distinct = False
             if near is None:
                 spot, distinct = self._coarse_spot(radar_rgb, lit, z, image, x0, y0, z_)
@@ -238,6 +248,18 @@ class WorldMap:
         self.zoom, self.score = best[3], best[0]
         return best[1], best[2]
 
+    def _prepared(self, radar: np.ndarray) -> tuple[np.ndarray, np.ndarray, tuple[int, ...]]:
+        """The radar with rock as black, its pixels to compare and its zooms; one
+        read matches the same crop near, then on the whole floor, then a floor
+        off: prepared once (unchanged pixels give the same answer)."""
+        last = self._last_prepared
+        if last is not None and last[0] is radar and np.array_equal(last[1], radar):
+            return last[2]
+        rgb = _rock_as_black(radar)
+        prepared = (rgb, _lit(rgb), _radar_zooms(rgb, self._zooms))
+        self._last_prepared = (radar, radar.copy(), prepared)
+        return prepared
+
     def _coarse_spot(
         self,
         radar_rgb: np.ndarray,
@@ -264,8 +286,22 @@ class WorldMap:
         distinct = bool(res.min() >= DISTINCT_RATIO * score)
         return (x0 + (bx * f + w // 2) // zoom, y0 + (by * f + h // 2) // zoom), distinct
 
+    def _preload_next_to(self, z: int) -> None:
+        """Load the floors above and below *z* on a worker: after stairs, a rope or
+        a hole the first match no longer waits for a floor to load (~200 ms each)."""
+        for near in (z - 1, z + 1):
+            if near in self._tiles and near not in self._floors and near not in self._preloading:
+                self._preloading.add(near)
+                self._preload.submit(self._floor, near)
+
     def _floor(self, z: int) -> tuple[np.ndarray, int, int] | None:
         """The stitched RGB map of floor *z* and its world origin (cached)."""
+        if z in self._floors:
+            return self._floors[z]
+        with self._load_lock:
+            return self._load_floor(z)
+
+    def _load_floor(self, z: int) -> tuple[np.ndarray, int, int] | None:
         if z not in self._floors:
             tiles = self._tiles.get(z)
             if not tiles:

@@ -20,9 +20,15 @@ GOLDEN = Path(__file__).resolve().parents[0] / "golden"
 GRID = (0, 0, 15 * 96, 11 * 96)
 
 
-def _bar(frame: np.ndarray, x: int, y: int, fill: int = BAR_W - 2) -> None:
+def _bar(
+    frame: np.ndarray,
+    x: int,
+    y: int,
+    fill: int = BAR_W - 2,
+    bgr: tuple[int, int, int] = (0, 192, 0),
+) -> None:
     frame[y : y + 4, x : x + BAR_W] = 0
-    frame[y + 1 : y + 3, x + 1 : x + 1 + fill] = (0, 192, 0)
+    frame[y + 1 : y + 3, x + 1 : x + 1 + fill] = bgr
 
 
 def _frame() -> np.ndarray:
@@ -43,6 +49,14 @@ def test_bar_fill_is_the_creatures_hp() -> None:
     bars = creature_bars(frame, GRID)
     assert bars[(3, 2)] == 100.0
     assert 50 < bars[(10, 8)] < 55
+
+
+def test_a_dark_red_bar_of_a_nearly_dead_creature_is_found() -> None:
+    """2026-12-15: targets at deep red HP had no bar on screen and were left."""
+    frame = _frame()
+    _bar(frame, 3 * 96 + 33, 2 * 96 - 9, fill=2, bgr=(0, 0, 60))
+    bars = creature_bars(frame, GRID)
+    assert list(bars) == [(3, 2)] and 5 < bars[(3, 2)] < 8
 
 
 def test_player_slot_and_black_boxes_are_ignored() -> None:

@@ -333,6 +333,16 @@ def _same_hp_creatures(state: WorldState) -> int:
     return sum(abs(hp - selected.hp_percent) <= 5 for hp in state.creature_hp_percents)
 
 
+def _seen(state: WorldState) -> str:
+    """The screen as targeting saw it, for the hp-stuck log (owner 2026-12-15:
+    targets at deep red HP were left; which read missed them?)."""
+    bars = ", ".join(
+        f"{c - PLAYER_SLOT[0]:+d},{r - PLAYER_SLOT[1]:+d} hp {hp:.0f}"
+        for (c, r), hp in zip(state.creature_slots, state.creature_hp_percents, strict=False)
+    )
+    return f"screen bars [{bars}], red square {state.target_square_slot}"
+
+
 def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
@@ -505,6 +515,9 @@ class TargetingDecision:
         #: The walk to a "follow" target: from where, the step pressed, the slots left.
         self._walk: tuple[Position, tuple[int, int], list[tuple[int, int]]] | None = None
         self._walk_selection: tuple[int, str] | None = None
+        #: World tile the chased target was last seen on (the red square or the
+        #: creature chased); a same-HP guess picks the creature nearest to it.
+        self._target_tile: tuple[int, int, int] | None = None
         self._square_wait_until = 0.0
         self._next_deselect_at = float("-inf")
         #: Screen slots of the last keep-distance walk (goal last), for the
@@ -570,6 +583,7 @@ class TargetingDecision:
             return None
         self._watched_since = now
         name = selected.name or "?"
+        logger.info("targeting: %s hp stuck at %.0f, %s", name, selected.hp_percent, _seen(state))
         if all(m.battle_list_row == selected.battle_list_row for m in candidates):
             self._watched = None
             reason = f"{name} hp stuck at {selected.hp_percent:.0f}, nothing else to attack"
@@ -748,6 +762,7 @@ class TargetingDecision:
         if selection != self._walk_selection:
             self._walk_selection = selection
             self._square_wait_until = now + _SQUARE_WAIT_SECONDS
+            self._target_tile = None
         queued: tuple[tuple[int, int], int] | None = None
         if self._walk is not None:
             if state.position.x == 0 or state.position == self._walk[0]:
@@ -784,13 +799,39 @@ class TargetingDecision:
             ):
                 return None  # which one is a guess: wait for the red square
             target = target_slot(state)
+            if state.target_square_slot is None and _same_hp_creatures(state) > 1:
+                target = self._nearest_to_last_seen(state, target)
         else:
             target = state.target_square_slot
         if target is None:
             return None
+        if state.position.x != 0:
+            self._target_tile = _world_tile(state, target)
         blocked = (set(state.creature_slots) | set(state.echo_raid_slots)) - {target}
         blocked |= wall_slots(state, self._walkable)
         return _walk_to_target(target, blocked)
+
+    def _nearest_to_last_seen(
+        self, state: WorldState, guess: tuple[int, int] | None
+    ) -> tuple[int, int] | None:
+        """Of the creatures at the target's HP, the one nearest to where the target
+        was last seen (owner 2026-12-14: with the square gone for a moment the
+        chase went to a nearer creature at the same HP); *guess* without one."""
+        last, pos, selected = self._target_tile, state.position, state.selected_target
+        if last is None or selected is None or pos.x == 0 or last[2] != pos.z:
+            return guess
+        seen = (last[0] - pos.x + PLAYER_SLOT[0], last[1] - pos.y + PLAYER_SLOT[1])
+        matches = [
+            slot
+            for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)
+            if abs(hp - selected.hp_percent) <= 5
+        ]
+        kept = min(
+            matches, key=lambda s: (_distance(s, seen), _distance(s, PLAYER_SLOT)), default=guess
+        )
+        if kept != guess:
+            logger.info("targeting: no red square, kept the target at %s, not %s", kept, guess)
+        return kept
 
     def _send_walk(
         self, state: WorldState, now: float, selected: Monster, path: list[tuple[int, int]]

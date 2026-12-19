@@ -29,6 +29,18 @@ _cached: dict[str, int] = {}  # title -> window id, checked before a full scan
 _stamper: Any = None  # hidden window whose property changes give the server time
 
 
+_atoms: dict[str, int] = {}  # of _display: an atom's id never changes on its connection
+
+
+def _atom(d: Any, name: str) -> int:
+    """``d.intern_atom(name)``, asked of the server once (0.17 ms a round trip;
+    the window lookup on every grab asked for two)."""
+    atom = _atoms.get(name)
+    if atom is None:
+        atom = _atoms[name] = int(d.intern_atom(name))
+    return atom
+
+
 def _d() -> Any:
     """The shared Display, opened on first use; None without X."""
     global _display
@@ -44,7 +56,7 @@ def _d() -> Any:
 
 def _title(d: Any, wid: int) -> str:
     win = d.create_resource_object("window", wid)
-    prop = win.get_full_property(d.intern_atom("_NET_WM_NAME"), d.intern_atom("UTF8_STRING"))
+    prop = win.get_full_property(_atom(d, "_NET_WM_NAME"), _atom(d, "UTF8_STRING"))
     if prop is not None and prop.value:
         value = prop.value
         return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
@@ -55,7 +67,7 @@ def _title(d: Any, wid: int) -> str:
 def _clients(d: Any) -> list[int]:
     from Xlib import X
 
-    prop = d.screen().root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
+    prop = d.screen().root.get_full_property(_atom(d, "_NET_CLIENT_LIST"), X.AnyPropertyType)
     return list(prop.value) if prop is not None else []
 
 
@@ -79,7 +91,7 @@ def _matches(title: str, wanted: str) -> bool:
 def _active(d: Any) -> int | None:
     from Xlib import X
 
-    prop = d.screen().root.get_full_property(d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+    prop = d.screen().root.get_full_property(_atom(d, "_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
     return int(prop.value[0]) if prop is not None and prop.value and prop.value[0] else None
 
 
@@ -170,7 +182,7 @@ def _server_time(d: Any) -> int:
         _stamper = d.screen().root.create_window(
             -10, -10, 1, 1, 0, X.CopyFromParent, event_mask=X.PropertyChangeMask
         )
-    _stamper.change_property(d.intern_atom("_MOONLIGHT_TIME"), d.intern_atom("STRING"), 8, b"t")
+    _stamper.change_property(_atom(d, "_MOONLIGHT_TIME"), _atom(d, "STRING"), 8, b"t")
     d.flush()
     for _ in range(100):
         e = d.next_event()
@@ -192,7 +204,7 @@ def activate(wid: int) -> bool:
             root = d.screen().root
             message = event.ClientMessage(
                 window=d.create_resource_object("window", wid),
-                client_type=d.intern_atom("_NET_ACTIVE_WINDOW"),
+                client_type=_atom(d, "_NET_ACTIVE_WINDOW"),
                 # 2: asked by a user tool. A real time, not CurrentTime: Cinnamon's
                 # focus-stealing guard ignored CurrentTime requests (2026-11-27).
                 data=(32, [2, _server_time(d), 0, 0, 0]),
@@ -216,7 +228,7 @@ def active_title() -> str | None:
             return None
         try:
             prop = d.screen().root.get_full_property(
-                d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType
+                _atom(d, "_NET_ACTIVE_WINDOW"), X.AnyPropertyType
             )
             if prop is None or not prop.value or not prop.value[0]:
                 return None

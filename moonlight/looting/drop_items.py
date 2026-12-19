@@ -16,13 +16,15 @@ no free sqm the round ends and the next timer tries again.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import functools
 import logging
 import random
 import shutil
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -302,6 +304,36 @@ def _picture(path: Path) -> tuple[np.ndarray, np.ndarray, float, int] | None:
     return entry[1:]
 
 
+#: Per thread: inside :func:`one_look`, the last frame :func:`_scores` was given,
+#: as float32 and squared.
+_FLOATS = threading.local()
+
+
+@contextlib.contextmanager
+def one_look() -> Iterator[None]:
+    """Searches for many pictures in frames nobody changes meanwhile: each frame is
+    made float32 and squared once, not once a picture (a look over ~40 pictures
+    made both again for each, numpy holding the GIL the tick needs)."""
+    _FLOATS.on, _FLOATS.kept = True, []
+    try:
+        yield
+    finally:
+        _FLOATS.on, _FLOATS.kept = False, []
+
+
+def _as_float(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """*frame* as float32 and squared (kept for the same frame within :func:`one_look`)."""
+    kept: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = getattr(_FLOATS, "kept", [])
+    for seen, image, squared in kept:
+        if seen is frame:
+            return image, squared
+    image = frame.astype(np.float32)
+    squared = image * image
+    if getattr(_FLOATS, "on", False):
+        kept[:] = [*kept[-1:], (frame, image, squared)]  # both side panels of a look
+    return image, squared
+
+
 def _scores(frame: np.ndarray, path: Path) -> tuple[np.ndarray, int, int] | None:
     """Per-pixel match of the item at *path* in *frame* (mean squared difference), w, h.
 
@@ -316,8 +348,8 @@ def _scores(frame: np.ndarray, path: Path) -> tuple[np.ndarray, int, int] | None
     h, w = mask.shape[:2]
     if h > frame.shape[0] or w > frame.shape[1]:
         return None
-    image = frame.astype(np.float32)
-    i2 = cv2.matchTemplate(image * image, mask, cv2.TM_CCORR)
+    image, squared = _as_float(frame)
+    i2 = cv2.matchTemplate(squared, mask, cv2.TM_CCORR)
     it = cv2.matchTemplate(image, masked, cv2.TM_CCORR)
     scores = np.maximum(i2 - 2.0 * it + sum_t2, 0.0)
     return scores / float(max(count, 1)), w, h
@@ -653,6 +685,10 @@ class DropItems:
         sides = [(np.ascontiguousarray(frame[:, right:]), right)]
         if left_end > 0:  # owner 2026-12-04: backpacks open in the left panel too
             sides.append((np.ascontiguousarray(frame[:, :left_end]), 0))
+        with one_look():
+            return self._found_in(sides)
+
+    def _found_in(self, sides: list[tuple[np.ndarray, int]]) -> list[tuple[Path, Point]]:
         found: list[tuple[Path, Point]] = []
         for path in self.pictures():
             for side, x0 in sides:

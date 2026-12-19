@@ -33,6 +33,8 @@ BAR_W = 31
 _BAR_H = 4
 _BLACK = 25
 _FILL = 80
+#: Lowest red of a dark-red fill (the frame is BGR: the third plane is red).
+_DARK_RED = 40
 GRID_COLUMNS, GRID_ROWS = 15, 11
 #: The player's own game-grid slot (col, row).
 PLAYER_SLOT = (7, 5)
@@ -110,9 +112,14 @@ def _view_sample(frame: np.ndarray, grid: tuple[int, int, int, int]) -> np.ndarr
     return out
 
 
+_WINDOWS: dict[tuple[int, ...], np.ndarray] = {}
+
+
 def _view_still(last_view: np.ndarray, view: np.ndarray) -> bool:
     """True when the game view did not slide between the two samples (player standing)."""
-    window = cv2.createHanningWindow(view.shape[::-1], cv2.CV_32F)
+    window = _WINDOWS.get(view.shape)
+    if window is None:
+        window = _WINDOWS[view.shape] = cv2.createHanningWindow(view.shape[::-1], cv2.CV_32F)
     (dx, dy), _ = cv2.phaseCorrelate(last_view, view, window)
     return max(abs(dx), abs(dy)) * _VIEW_STEP < _WALK_PX
 
@@ -151,22 +158,32 @@ def _bar_tops(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[
     crop = frame[gy : gy + gh, gx : gx + gw]
     if crop.shape[0] < _BAR_H or crop.shape[1] < BAR_W:
         return []
-    # cv2.max is ~10x faster than crop.max(axis=2) on a full game grid.
-    bright = cv2.max(cv2.max(crop[:, :, 0], crop[:, :, 1]), crop[:, :, 2])
+    # cv2.max on split planes is ~10x faster than crop.max(axis=2) on a full game grid.
+    blue, green, red = cv2.split(np.ascontiguousarray(crop[:, :, :3]))
+    bright = cv2.max(cv2.max(blue, green), red)
     black = bright < _BLACK
-    run = _runs(black)
-    sides = black[1:-2] & black[2:-1]
-    n = run.shape[1]
-    ys, xs = np.nonzero(
-        run[:-3]
-        & run[3:]
-        & sides[:, :n]
-        & sides[:, BAR_W - 1 :]
+    run = _runs(black).view(np.uint8)
+    # Black top and bottom rows are rare: check the rest only at those spots.
+    spots = cv2.findNonZero(cv2.bitwise_and(run[:-3], run[3:]))
+    if spots is None:
+        return []
+    pts = spots.reshape(-1, 2).astype(np.intp)
+    xs, ys = pts[:, 0], pts[:, 1]
+    right = xs + BAR_W - 1
+    # The fill of a nearly dead creature is dark red, darker than _FILL
+    # (owner 2026-12-15: "deep red/black" targets were left): red alone counts.
+    filled = (bright >= _FILL) | ((red >= _DARK_RED) & (red >= 2 * cv2.max(blue, green)))
+    keep = (
+        black[ys + 1, xs]
+        & black[ys + 2, xs]
+        & black[ys + 1, right]
+        & black[ys + 2, right]
         # A creature at 0 HP has no bar, so the first fill pixel has color.
-        & (bright[1:-2, 1 : n + 1] >= _FILL)
+        & filled[ys + 1, xs + 1]
     )
+    ys, xs = ys[keep], xs[keep]
     return [
-        (x, y, 100.0 * int((bright[y + 1, x + 1 : x + BAR_W - 1] >= _FILL).sum()) / (BAR_W - 2))
+        (x, y, 100.0 * int(filled[y + 1, x + 1 : x + BAR_W - 1].sum()) / (BAR_W - 2))
         for y, x in zip(ys.tolist(), xs.tolist(), strict=True)
     ]
 
@@ -191,22 +208,33 @@ def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[i
     """
     gx, gy, gw, gh = grid
     view = frame[gy : gy + gh, gx : gx + gw, :3]
-    red = (
-        (view[:, :, 0] >= _SQUARE_MIN_RED)
-        & (view[:, :, 1] <= _SQUARE_MAX_GREEN_BLUE)
-        & (view[:, :, 2] <= _SQUARE_MAX_GREEN_BLUE)
-    ).view(np.uint8)
+    # One OpenCV pass, the same pixels as three numpy compares at 1/5 the cost.
+    red = cv2.inRange(
+        view,
+        (_SQUARE_MIN_RED, 0, 0),
+        (255, _SQUARE_MAX_GREEN_BLUE, _SQUARE_MAX_GREEN_BLUE),
+    )
     tw, th = gw / GRID_COLUMNS, gh / GRID_ROWS
     # Blood is the same pure red, in blobs: only long straight runs (the
     # square's edges) are kept. The creature drawn over the square cuts some
     # edges short; the edges left still meet in a corner, one tile wide.
     run = round(_SQUARE_MIN_EDGE_TILES * min(tw, th))
+    # Only around the red, *run* px more: the erosion there sees the real
+    # black around it, so the edges come out the same as over the whole grid
+    # (which took ~3 ms a tick live, mostly on black).
+    rx, ry, rw, rh = cv2.boundingRect(red)
+    if rw == 0:
+        return None
+    ox, oy = max(0, rx - run), max(0, ry - run)
+    red = red[oy : min(gh, ry + rh + run), ox : min(gw, rx + rw + run)]
     flat, upright = np.ones((1, run), np.uint8), np.ones((run, 1), np.uint8)
     edges = cv2.bitwise_or(
         cv2.dilate(cv2.erode(red, flat), flat), cv2.dilate(cv2.erode(red, upright), upright)
     )
     count, _labels, stats, _ = cv2.connectedComponentsWithStats(edges, connectivity=8)
-    pieces = [tuple(int(v) for v in stats[i][:4]) for i in range(1, count)]
+    pieces = [
+        (int(sx) + ox, int(sy) + oy, int(sw), int(sh)) for sx, sy, sw, sh, _ in stats[1:count]
+    ]
     most_w, most_h = _SQUARE_MAX_TILES * tw, _SQUARE_MAX_TILES * th
     for px, py, pw, ph in pieces:
         # Edges cut apart by the creature: every piece that fits in one

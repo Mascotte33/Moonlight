@@ -76,6 +76,11 @@ def test_bad_name_refused(name: str) -> None:
         save_config_as(BotConfig.default(), name)
 
 
+def test_level_range_name_kept() -> None:
+    save_config_as(BotConfig.default(), "Targuna Crimson Court 16+")
+    assert config_names() == ["Targuna Crimson Court 16+"]
+
+
 def test_dropdown_lists_the_files() -> None:
     for name in ("b", "a"):
         save_config_as(BotConfig.default(), name)
