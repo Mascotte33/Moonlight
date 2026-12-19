@@ -97,9 +97,9 @@
 # 22 Liberty Bay Captain Waverider <-> Treasure Island Captain Waverider (125.131|128.145), 200 gp there, 50 back
 32347,32855,7,32131,32913,7,boat treasure island
 32131,32913,7,32347,32855,7,boat liberty bay
-# 23 Yalahar Foreigner Quarter Maris (127.137|122.61) <-> Fenrock Maris (TibiaWiki Maris)
-32793,31117,7,32562,31312,7,boat fenrock
-32562,31312,7,32793,31117,7,boat yalahar
+# 23 Yalahar Foreigner Quarter Maris (127.137|122.61) <-> Fenrock Maris (TibiaWiki Maris); Yalahar end = Maris home sqm in data/travel_npcs.csv (was 32793,31117,7)
+32648,31293,6,32562,31312,7,boat fenrock
+32562,31312,7,32648,31293,6,boat yalahar
 # 24 Darashia Dragon Lair: Gate of Expertise, level 40 (TibiaWiki Darashia_Dragon_Lair)
 33266,32277,7,33266,32279,7,walk
 33266,32279,7,33266,32277,7,walk
@@ -282,3 +282,22 @@
 32401,31793,8,32351,31676,8,script door_left;32405 31797 8 stand;script door_down;32399 31804 8 script carlin_cult_door;32396 31805 8 walk;32396 31814 8 walk;32403 31814 8 walk;32403 31811 8 step w
 32351,31678,8,32403,31813,8,32351 31678 8 step s
 32403,31813,8,32405,31797,8,32403 31814 8 walk;32396 31814 8 walk;32396 31808 8 stand;script door_left;32396 31805 8 walk;32397 31804 8 script carlin_cult_door;32405 31799 8 stand;script door_up
+# 43 Fenrock Dragon Lords (The Hidden City of Beregar Quest done; level 100+; one Golden Mug per entry). Positions from the opentibiabr/canary
+#   otservbr.otbm map + scripts (register_actions.lua aid 50090, npc/pythius_the_rotten.lua, moviments_pythius_teleport.lua), TibiaWiki Fenrock Dragon Lair, video TivewQvQn6M
+# 43a Fenrock floor 9 crack (tibiamaps "Use pick on cracks to get down" 32566,31338,9): use a pick on it -> 32566,31338,10 (pick on F11, use with crosshair)
+32565,31338,9,32566,31338,10,script pick_right
+# 43b floor 11 stairs west (32612,31407) land on floor 12 at 32611,31407 beside the next stairs (32610,31407) -> floor 13 at 32609,31407; back: two ramps east
+32613,31407,11,32608,31407,13,32613 31407 11 step a;32611 31407 12 step a
+32608,31407,13,32613,31407,11,32608 31407 13 step d;32609 31407 13 step d;32611 31407 12 step d
+# 43c Pythius the Rotten's chamber (floor 15): hi, offer, yes, golden mug (3 minutes access), then the magic forcefield 32598,31402,15 -> 32601,31397,14
+32598,31403,15,32601,31397,14,npc Pythius the Rotten: offer, yes, golden mug;step w
+# 43d way out: the forcefield in the small room 32599,31397,14 -> Pythius' chamber 32598,31406,15
+32599,31396,14,32598,31406,15,32599 31396 14 step s
+# 43e lair -> the small room: two steps south over the ramp (32600,31395,15 ramp up, otbm item 1954)
+32600,31393,15,32600,31396,14,32600 31393 15 step s;32600 31394 15 step s
+# 43f Beregar mines floor 12: over the ramp's top (32601,31460, otbm 1951) onto the ramp up east (32602,31460, otbm 1950) -> floor 11 32603,31460
+32600,31460,12,32603,31460,11,32600 31460 12 step d;32601 31460 12 step d
+# 43g Fenrock floor 10, back up to floor 9: over the ramp's top (32559,31337, otbm 1953) onto the ramp up west (32558,31337, otbm 1952)
+32560,31337,10,32557,31337,9,32560 31337 10 step a;32559 31337 10 step a
+# 43h Beregar mines, the way back: floor 11 stairs west (32602,31460) land on floor 12 at the ramp's top 32601,31460, two steps north onto the stairs 32601,31458 -> floor 13 32601,31457 (otbm 469/1950/1951/1954)
+32603,31460,11,32602,31457,13,32603 31460 11 step a;32601 31460 12 step w;32601 31459 12 step w
