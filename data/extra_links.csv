@@ -258,3 +258,10 @@
 33453,31346,8,33453,31344,7,33453 31345 8 rope
 33453,31344,7,33453,31346,8,33453 31344 7 step s
 33456,31348,8,33199,31979,8,33456 31348 8 step d
+# 40 Svargrond -> Formorgar Glacier: ramp north of town, floor 6 up to 5 (Canary otservbr.otbm: 32246-32247,31106,6 ramp item 6915 floorchange north)
+32247,31108,6,32247,31105,5,32247 31106 6 stairs
+# 40a Formorgar Glacier, west strip: ramp up from floor 7 to 6 (Canary otbm 32128,31087,7 ramp 6915 floorchange north; tibiamaps "up" marker)
+32128,31089,7,32128,31086,6,32128 31087 7 stairs
+# 40b Formorgar Mines quest door (Ice Islands Quest mission 9 storage FormorgarMinesDoor; canary door_quest.lua + otbm closed door 7040 at 32134,31095,6): open and walk through
+32134,31094,6,32134,31096,6,script door_down
+32134,31096,6,32134,31094,6,script door_up
