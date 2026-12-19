@@ -16,6 +16,7 @@ from moonlight.extras.extras import (
     ICONS,
     NPCS_TAB,
     PM_RGB,
+    PZ_HOLD_SECONDS,
     TAB_RED,
     Extras,
     ExtrasConfig,
@@ -109,6 +110,18 @@ def test_haste_only_walking_without_haste_or_pz() -> None:
     assert extras(ALL, clock, "pz").due(walking=True) is None
     # No haste picture: the bot cannot tell, so it never presses.
     assert extras(ALL, clock, pictures=("pz",)).due(walking=True) is None
+
+
+def test_no_haste_for_a_moment_after_the_pz_icon() -> None:
+    # Owner 2026-12-14: haste in the depot; the icon row read empty for ~1 s.
+    clock = Clock()
+    e = extras(ALL, clock, "pz")
+    assert e.due(walking=True) is None
+    e.icons = frozenset()  # the read lost every icon
+    clock.now = 1.0
+    assert e.due(walking=True) is None
+    clock.now = 1.0 + PZ_HOLD_SECONDS
+    assert e.due(walking=True) == "F2"  # out of the pz for real
 
 
 # doc: docs/prs/near-targeting.md#haste-in-fight
