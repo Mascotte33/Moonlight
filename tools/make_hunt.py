@@ -78,6 +78,8 @@ TOWNS: dict[str, tuple[Spot, Spot | None, Spot | None]] = {
     "Svargrond": ((32263, 31140, 7), (32303, 31133, 7), (32303, 31133, 7)),
     "Issavi": ((33920, 31480, 7), (33947, 31508, 7), (33911, 31512, 7)),
     "Farmine": ((33019, 31460, 10), (33012, 31492, 10), (33010, 31534, 10)),
+    # depot underground, bank = the machine Eighty there, trader Rock In A Hard Place up (TibiaWiki)
+    "GrayBeach": ((33447, 31313, 8), (33452, 31309, 8), (33458, 31303, 6)),
 }
 #: Cities whose shop and bank sqm are the saved routes' (the rest: markers).
 KNOWN_TOWNS = ("Venore", "Thais", "Carlin", "Kazordoon", "Yalahar")

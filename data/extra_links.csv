@@ -243,3 +243,18 @@
 32227,32598,11,32237,32605,11,32227 32598 11 step a
 32235,32604,12,32238,32622,12,32235 32604 12 step a
 32238,32622,12,32237,32605,12,32238 32622 12 step s
+# 42 Gray Island (TibiaWiki Gray Island/Gray Beach/Water Vortex; videos YouTube 4aMLBH09k20 + K6rFAAqrhKU): captains say "gray island" (150 gp), you land on the island's rocks;
+# Scrutinon sails you back ("Do you want to sail Venore?" yes). Open hole down, water vortex underground to Gray Beach, rope back up there (crosshair on the spot in the video)
+33175,31765,6,33195,31985,7,boat gray island
+32953,32021,6,33195,31985,7,boat gray island
+33290,32481,6,33195,31985,7,boat gray island
+32732,31669,6,33195,31985,7,boat gray island
+33189,31982,7,33175,31765,6,boat edron
+33189,31982,7,32953,32021,6,boat venore
+33189,31982,7,33290,32481,6,boat darashia
+33188,31987,7,33188,31987,8,33188 31987 7 step s
+33188,31987,8,33188,31987,7,33188 31988 8 rope
+33200,31977,8,33454,31347,8,33200 31977 8 step d
+33453,31346,8,33453,31344,7,33453 31345 8 rope
+33453,31344,7,33453,31346,8,33453 31344 7 step s
+33456,31348,8,33199,31979,8,33456 31348 8 step d
