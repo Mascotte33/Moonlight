@@ -308,9 +308,7 @@ class DashboardTab(Tab):
     def _open_hunts(self) -> None:
         """The Hunts window: every profile with its depot city, exp/h and profit/h."""
         rows = [r for r in hunt_rows(routes_dir=load_real_config().routes_dir) if r.profile]
-        self.hunts = HuntPicker(
-            self.menu_profile, rows, self._on_hunt, picked=picked_config().stem
-        )
+        self.hunts = HuntPicker(self.menu_profile, rows, self._on_hunt, picked=picked_config().stem)
 
     def _on_hunt(self, row: HuntRow) -> None:
         self.menu_profile.set(row.profile)

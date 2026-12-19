@@ -2742,11 +2742,7 @@ class Cavebot:
         if not wps or self._target is None:
             return False
         wp = wps[self.route.current]
-        return (
-            has_tile(wp)
-            and _REACH.get(wp.action, 1) == 0
-            and self._target == (wp.x, wp.y, wp.z)
-        )
+        return has_tile(wp) and _REACH.get(wp.action, 1) == 0 and self._target == (wp.x, wp.y, wp.z)
 
     def _sidestep(self, wp: Waypoint, pos: Position) -> None:
         """Step to the tile beside the walking direction: left first, then right."""
