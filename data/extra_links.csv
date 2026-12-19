@@ -221,3 +221,11 @@
 # 41c Stampor Cave: teleport between the north and south halves (video 1:23 and 1:36)
 33156,31197,8,33162,31370,8,33156 31197 8 step s
 33160,31369,8,33156,31197,8,33160 31369 8 step w
+# 42 Yielothax Dimension (TibiaWiki: portal on top of the Raging Mage tower, open only while the Raging Mage lives; video "How to get to Yielothax in Tibia", YouTube QnQUcUjm7v8)
+# tower doorways on the 1 floor up (GUESS: open passages), portal on the top floor (between the two statues), portal back in the dimension (GUESS tiles from the video)
+33141,31517,6,33141,31519,6,walk
+33141,31519,6,33141,31517,6,walk
+33139,31521,6,33139,31523,6,walk
+33139,31523,6,33139,31521,6,walk
+33143,31530,2,32942,31594,8,33143 31528 2 stairs
+32943,31593,8,33143,31530,2,32943 31593 8 step w
