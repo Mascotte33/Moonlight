@@ -35,6 +35,18 @@ def test_legs_skip_tileless_and_loop_back() -> None:
     assert legs(_route()[:3]) == [(0, 2)]  # two spots: no loop pair
 
 
+def test_legs_skip_a_step_through_a_teleport() -> None:
+    route = [
+        Waypoint(100, 100, 8),
+        Waypoint(101, 100, 8, "step", "d"),  # onto the Gray Beach teleport
+        Waypoint(400, 700, 8),
+        Waypoint(402, 700, 8, "step", "d"),  # an ordinary step: still a leg
+        Waypoint(404, 700, 8),
+    ]
+    assert (1, 2) not in legs(route)
+    assert (3, 4) in legs(route)
+
+
 def test_bad_legs_only_same_floor_without_path() -> None:
     wall_x = 108
 
