@@ -152,6 +152,8 @@ SAVE_RETRY_UNTIL = day_time(10, 45)
 SAVE_RETRY_WAIT = 60.0  # s between two logins while the save runs long
 #: s the game must stay unread in the save hours before the bot logs back in.
 KICK_SECONDS = 20.0
+#: s the focused client gets to show the game before the relogin types.
+RELOGIN_LOOK_WAIT = 2.0
 
 
 def _last_sunday(year: int, month: int) -> datetime:
@@ -291,8 +293,16 @@ class Rotation:
     def kicked_by_save(self, screen_ok: bool) -> bool:
         """The server save logged the character out: the game unread for
         :data:`KICK_SECONDS` in the save hours, and the client's title says
-        logged out (or cannot tell). A window over the client is no kick."""
-        if screen_ok or not save_may_run_long(self._wall()) or self._title_in_game() is True:
+        logged out, or cannot tell while the client is in front. A window over
+        the client is no kick: on Windows the title never tells, and a covered
+        game must not get the login typed into it."""
+        title = self._title_in_game() if not screen_ok else True
+        if (
+            screen_ok
+            or not save_may_run_long(self._wall())
+            or title is True
+            or (title is None and not self.client_in_front())
+        ):
             self._unread_since = None
             return False
         now = self._clock()
@@ -312,6 +322,10 @@ class Rotation:
             log.info("rotation: server save, waiting %.0f min", wait / 60)
             yield wait
         self._focus_client()
+        yield RELOGIN_LOOK_WAIT  # the focused client draws
+        if bot.in_game:  # it was only hidden: typing would go into the game
+            log.info("rotation: the game shows, no login after the server save")
+            return
         while True:
             yield from self._login(bot, self.accounts[self.index])
             if (yield from self._wait(bot, in_game=True, limit=LOGIN_WAIT)):

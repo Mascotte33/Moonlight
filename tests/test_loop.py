@@ -1639,7 +1639,7 @@ def test_after_a_fight_the_route_walks_at_once_with_no_monster_to_attack() -> No
 # doc: docs/prs/stamina-switch.md#server-save
 class TestServerSaveRelogin:
     def _setup(
-        self, tmp_path: Path, wall: datetime, title: bool | None
+        self, tmp_path: Path, wall: datetime, title: bool | None, in_front: bool = True
     ) -> tuple[GameLoop, FakeClock, WorldState, FakeInput, ScriptRunner]:
         clock = FakeClock()
         accounts = tmp_path / "accounts.txt"
@@ -1650,7 +1650,7 @@ class TestServerSaveRelogin:
             clock=clock,
             window_open=lambda: True,
             focus_client=lambda: True,
-            client_in_front=lambda: True,
+            client_in_front=lambda: in_front,
             wall=lambda: wall,
             title_in_game=lambda: title,
         )
@@ -1689,6 +1689,24 @@ class TestServerSaveRelogin:
         ws.screen_ok = False  # the title still names the character
         self._run(gl, clock, 60)
         assert scripts.running is None and keys(inp) == []
+
+    def test_untold_title_and_a_window_over_the_client_is_no_logout(self, tmp_path: Path) -> None:
+        # Windows: the title cannot tell, the GUI covers the client in the save hours.
+        gl, clock, ws, inp, scripts = self._setup(
+            tmp_path, datetime(2026, 12, 19, 9, 59), None, in_front=False
+        )
+        ws.screen_ok = False
+        self._run(gl, clock, 60)
+        assert scripts.running is None and keys(inp) == []
+
+    def test_a_game_that_shows_once_focused_gets_no_login_typed(self, tmp_path: Path) -> None:
+        gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 10, 20), None)
+        ws.screen_ok = False  # unread for a while, the character still in game
+        self._run(gl, clock, 21)
+        assert scripts.running == "relogin"
+        ws.screen_ok = True  # the focused client shows the game
+        self._run(gl, clock, 30)
+        assert keys(inp) == [] and scripts.running is None and not gl.stop_requested
 
     def test_outside_the_save_hours_a_logout_is_only_a_pause(self, tmp_path: Path) -> None:
         gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 14, 0), False)
