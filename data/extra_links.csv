@@ -229,3 +229,9 @@
 33139,31523,6,33139,31521,6,walk
 33143,31530,2,32942,31594,8,33143 31528 2 stairs
 32943,31593,8,33143,31530,2,32943 31593 8 step w
+# Sea Serpent Caves North (The Hunt for the Sea Serpent Quest done): Svargrond Captain Haba (npc spawn 32353,31124,6) "hunt, yes" -> open-sea ship 31942,31047,6;
+# the ship's north plank 31938,31041,6 is a teleport to the north cave 31938,31041,8 (needs a Helmet of the Deep / Depth Galea worn); the cave's ladder goes back up to the ship;
+# open-sea Captain Haba (spawn 31950,31045,6) "svargrond, yes" -> Svargrond 32342,31123,6 (Canary datapack captain_haba*.lua, the_hunt_for_the_sea_serpent/movements_teleports.lua, otservbr-npc.xml)
+32352,31125,6,31942,31047,6,npc Captain Haba: hunt, yes
+31938,31042,6,31938,31041,8,31938 31042 6 step w
+31948,31046,6,32342,31123,6,npc Captain Haba: svargrond, yes
