@@ -183,6 +183,39 @@ def waypoint_at(waypoints: list[Waypoint], x: int, y: int, z: int) -> int | None
     return None
 
 
+def leg_near(
+    waypoints: list[Waypoint], sqm: Spot, path: LegPath | None = None, near: int = 1
+) -> tuple[int, int] | None:
+    """The leg (i, j) whose drawn line passes within *near* sqm of *sqm*, the closest; else None.
+
+    Only legs with both ends on *sqm*'s floor; a leg with a walk-map path is
+    the path's sqm, else the straight line between its ends.
+    """
+    x, y, z = sqm
+    best: tuple[float, tuple[int, int]] | None = None
+    for i, j in legs(waypoints):
+        a, b = waypoints[i], waypoints[j]
+        if a.z != z or b.z != z:
+            continue
+        tiles = path((a.x, a.y, a.z), (b.x, b.y, b.z)) if path is not None else None
+        if tiles is not None:
+            gap = float(min(max(abs(x - tx), abs(y - ty)) for tx, ty in [(a.x, a.y), *tiles]))
+        else:
+            gap = _segment_gap((x, y), (a.x, a.y), (b.x, b.y))
+        if gap <= near and (best is None or gap < best[0]):
+            best = (gap, (i, j))
+    return None if best is None else best[1]
+
+
+def _segment_gap(p: tuple[int, int], a: tuple[int, int], b: tuple[int, int]) -> float:
+    """How far (sqm) point *p* is from the straight line *a*-*b*."""
+    ax, ay, bx, by = *a, *b
+    dx, dy = bx - ax, by - ay
+    length = dx * dx + dy * dy
+    t = 0.0 if length == 0 else min(max(((p[0] - ax) * dx + (p[1] - ay) * dy) / length, 0.0), 1.0)
+    return float(np.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy)))
+
+
 def draw_route(
     area: np.ndarray,
     origin: tuple[int, int],

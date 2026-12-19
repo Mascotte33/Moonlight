@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from moonlight.cavebot.map_tab import MapTab, UndoStack, move_waypoint_to
 from moonlight.cavebot.route import RouteFileLoader, Waypoint
-from moonlight.cavebot.route_map import MapView
+from moonlight.cavebot.route_map import MapView, leg_near
 from moonlight.cavebot.tab import CavebotTab
 
 
@@ -118,3 +118,36 @@ def test_map_save_writes_the_route_file_like_the_save_button(tmp_path: Path) -> 
     assert CavebotTab.map_save(editor) == "Saved r"  # type: ignore[arg-type]
     assert RouteFileLoader.load(tmp_path / "r.json").waypoints == wps
     editor._set_dirty.assert_called_once_with(False)
+
+
+def test_a_sqm_on_or_next_to_a_route_line_is_that_leg() -> None:
+    wps = [Waypoint(1000, 2000, 6), Waypoint(0, 0, 0, "label", "x"), Waypoint(1010, 2000, 6),
+           Waypoint(1010, 2010, 5, "walk")]  # fmt: skip
+    assert leg_near(wps, (1005, 2000, 6)) == (0, 2)  # on the line
+    assert leg_near(wps, (1005, 2001, 6)) == (0, 2)  # one sqm off
+    assert leg_near(wps, (1005, 2003, 6)) is None  # too far
+    assert leg_near(wps, (1005, 2000, 5)) is None  # another floor
+    # With a walk-map path the leg is where the path goes, not the straight line.
+    bend = [(1000, 2001), (1005, 2005), (1010, 2000)]
+    assert leg_near(wps, (1005, 2005, 6), lambda a, b: bend) == (0, 2)
+    assert leg_near(wps, (1005, 2000, 6), lambda a, b: bend) is None
+
+
+def test_add_between_puts_it_after_the_first_end_and_saves() -> None:
+    wps = [Waypoint(1000, 2000, 6), Waypoint(1010, 2000, 6), Waypoint(1020, 2000, 6)]
+    tab = _tab(wps)
+    tab.editor.typed_label.return_value = ""
+    MapTab._add(tab, "walk", (1015, 2000, 6), 2)  # type: ignore[arg-type]
+    assert wps[2] == Waypoint(1015, 2000, 6) and len(wps) == 4
+    tab.editor.map_edited.assert_called_once_with(2)
+    tab.editor.map_save.assert_called_once()
+    MapTab._undo_edit(tab)  # type: ignore[arg-type]
+    assert len(wps) == 3 and Waypoint(1015, 2000, 6) not in wps
+
+
+def test_no_add_while_the_cavebot_walks() -> None:
+    wps = [Waypoint(1000, 2000, 6), Waypoint(1010, 2000, 6)]
+    tab = _tab(wps, walking=True)
+    MapTab._add(tab, "walk", (1005, 2000, 6), 1)  # type: ignore[arg-type]
+    assert len(wps) == 2
+    tab.editor.map_save.assert_not_called()
