@@ -90,11 +90,20 @@ class MapTiles:
         return self._tiles[x, y, z]
 
 
+#: A ``step`` whose next waypoint is farther than this on its floor went through a teleport.
+TELEPORT_SQM = 30
+
+
+def _teleport(a: Waypoint, b: Waypoint) -> bool:
+    return a.action == "step" and a.z == b.z and max(abs(a.x - b.x), abs(a.y - b.y)) > TELEPORT_SQM
+
+
 def legs(waypoints: list[Waypoint]) -> list[tuple[int, int]]:
     """Index pairs of positional waypoints in a row, last back to first (routes loop).
 
     A ``goto`` between two of them, or a ``boat`` as the first, is a jump, not a
-    walk: no leg (docs/prs/boat.md#route-check).
+    walk: no leg (docs/prs/boat.md#route-check). So is a ``step`` onto a teleport:
+    the next waypoint is more than ``TELEPORT_SQM`` away on the same floor.
     """
     spots = [i for i, wp in enumerate(waypoints) if has_tile(wp)]
     pairs: list[tuple[int, int]] = []
@@ -103,7 +112,7 @@ def legs(waypoints: list[Waypoint]) -> list[tuple[int, int]]:
         if wp.action == "goto":
             prev = None
         elif has_tile(wp):
-            if prev is not None:
+            if prev is not None and not _teleport(waypoints[prev], wp):
                 pairs.append((prev, i))
             prev = None if wp.action == "boat" else i
     if len(spots) > 2 and prev is not None:
