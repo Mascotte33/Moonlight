@@ -212,3 +212,12 @@
 33016,31547,6,33014,31547,5,33015 31547 6 stairs
 33023,31500,6,33025,31502,6,walk
 33025,31502,6,33023,31500,6,walk
+# 41 Zao steppe -> north Zao (video "How to Get to the Stampor Cave in Farmine", YouTube 0vQ8ydo2Jn8): lizard teleport on the steppe (2x2 tiles) to a small room, then down to the north steppe
+33199,31348,7,33145,31247,6,33199 31348 7 step a
+33145,31248,6,33148,31250,7,33145 31248 6 step s
+# 41b back south: door in the Killer Caiman cave building (GUESS: door; north side <-> south side)
+33169,31285,8,33169,31287,8,walk
+33169,31287,8,33169,31285,8,walk
+# 41c Stampor Cave: teleport between the north and south halves (video 1:23 and 1:36)
+33156,31197,8,33162,31370,8,33156 31197 8 step s
+33160,31369,8,33156,31197,8,33160 31369 8 step w
