@@ -301,3 +301,24 @@
 32560,31337,10,32557,31337,9,32560 31337 10 step a;32559 31337 10 step a
 # 43h Beregar mines, the way back: floor 11 stairs west (32602,31460) land on floor 12 at the ramp's top 32601,31460, two steps north onto the stairs 32601,31458 -> floor 13 32601,31457 (otbm 469/1950/1951/1954)
 32603,31460,11,32602,31457,13,32603 31460 11 step a;32601 31460 12 step w;32601 31459 12 step w
+# 44 Blessing tour (premium legs). Captains' travel words and landing sqm from the opentibiabr/canary npc scripts
+#   (brodrosch, pemaret, eremo, captain_seahorse, charles, captain_bluebear, captain_breezelda, buddel); TibiaWiki Blessings, Eremo, Nomad, Buddel
+# 44a Kazordoon steamship Brodrosch -> Cormaya underground (Gurbasch)
+32659,31959,15,33311,31989,15,boat cormaya
+# 44b Cormaya Pemaret -> Eremo's Island; Eremo "cormaya, yes" teleports back to Pemaret; Pemaret -> Edron
+33288,31956,6,33314,31883,7,boat eremo
+33321,31882,7,33288,31956,6,npc Eremo: cormaya, yes
+33288,31956,6,33176,31764,6,boat edron
+# 44c Edron Captain Seahorse -> Port Hope; Port Hope Charles -> Thais
+33175,31765,6,32527,32784,6,boat port hope
+32529,32785,6,32310,32210,6,boat thais
+# 44d Thais Captain Bluebear -> Svargrond; Svargrond Captain Breezelda -> Thais
+32310,32210,6,32341,31108,6,boat svargrond
+32341,31107,6,32310,32210,6,boat thais
+# 44e Svargrond Buddel "camp" -> Krimhorn (Barbarian Camp, needs the Barbarian Test Quest; drunk: 1 in 5 lands elsewhere unless a
+#   Dwarven Ring is in the backpack, which he takes); Krimhorn Buddel -> Svargrond
+32255,31197,7,32021,31294,7,boat camp
+32020,31294,7,32255,31197,7,boat svargrond
+# 44f Nomad (31940,31305,6) stands one floor up: Levitate (exani hur, premium) facing north from 31940,31307,7 (TibiaWiki Blessings), down facing south
+31940,31307,7,31940,31306,6,31940 31307 7 step w;say exani hur up
+31940,31306,6,31940,31307,7,31940 31306 6 step s;say exani hur down

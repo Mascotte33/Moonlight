@@ -287,6 +287,28 @@ the NPC). Look at `floor_pictures.py` pictures, fix kinds with `set`, run it onc
 then mark it in the Rotation tab's **Works** column: click the mark to go round green tick
 (works), yellow ? (not tested) and red cross (does not work).
 
+#### Blessing tours
+
+```bash
+python tools/make_tour.py data/tours.json                    # BlessingsFACC and BlessingsPACC
+python tools/make_tour.py data/tours.json --only BlessingsFACC
+```
+
+`make_tour.py` makes a one-way route that talks to NPCs in turn: point 0 goes from any city to the
+`start` city's depot, then it walks (boats and links from `data/extra_links.csv` included) to each
+stop, says `hi` and the stop's words, and ends at the `end` city's depot with `script route_done`,
+which holds there. `fixes` in the spec correct the walk map's floor-change guesses (read from the
+server map) so a rebuild keeps them. The two blessing tours start in Carlin and end in Thais:
+
+- **BlessingsFACC** (free account): Humphrey (embrace, twist of fate), Edala (suns), Kawill and
+  Pydar (spark of the phoenix), Norf (spiritual).
+- **BlessingsPACC** (premium): the same plus Eremo (solitude, by the Kazordoon steamship and
+  Pemaret), Kais (blood of the mountain, needs a shovel and a rope) and Nomad (heart of the
+  mountain: Buddel's "camp" needs the Barbarian Test Quest and a Dwarven Ring in the backpack, or
+  he may sail elsewhere; then Levitate, `exani hur up`, and down again).
+
+Carry the gold (every blessing costs more with your level) and the boat fares.
+
 #### Picking a hunt
 
 **Find a hunt** on the Dashboard (and **Find a route** on the Cavebot tab) opens one table of
