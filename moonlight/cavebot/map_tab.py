@@ -1,7 +1,8 @@
 """Map tab: the whole game map with the Cavebot tab's route on it, editable.
 
 Left drag pans, the wheel zooms, ▲/▼ change the floor. A left click on a
-waypoint selects it, a left drag moves it. Right click: on an empty sqm
+waypoint selects it, a left drag moves it to the sqm dropped on (the floor
+shown) and saves the route file. Right click: on an empty sqm
 "Add <kind> here" (after the selected waypoint; a kind with a label takes
 the Cavebot tab's Label box), on a waypoint its kind or Delete. Undo (or
 Ctrl+Z) takes back the last map edit. The list on the right shows every
@@ -18,6 +19,7 @@ every edit at once; the Cavebot tab's Save writes it.
 from __future__ import annotations
 
 import tkinter as tk
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -39,7 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from moonlight.cavebot.tab import CavebotTab
     from moonlight.core.state import WorldState
 
-__all__ = ["MapTab", "UndoStack", "matching_spawns"]
+__all__ = ["MapTab", "UndoStack", "matching_spawns", "move_waypoint_to"]
 
 #: Shown first without a route or a known position (Thais).
 START_SPOT = (32369, 32220, 7)
@@ -77,6 +79,16 @@ def matching_spawns(spawns: dict[Spot, list[str]], typed: str) -> dict[Spot, lis
         return spawns
     return {spot: names for spot, names in spawns.items()
             if any(typed in name.lower() for name in names)}  # fmt: skip
+
+
+def move_waypoint_to(waypoints: list[Waypoint], index: int, sqm: Spot) -> bool:
+    """Put waypoint *index* on *sqm* (x, y, z); False when it has no sqm or is there already."""
+    wp = waypoints[index]
+    if not has_tile(wp) or (wp.x, wp.y, wp.z) == sqm:
+        return False
+    x, y, z = sqm
+    waypoints[index] = replace(wp, x=x, y=y, z=z)
+    return True
 
 
 # doc: docs/prs/route-tools.md#map-editing
@@ -379,6 +391,7 @@ class MapTab(Tab):
     def _undo_edit(self) -> None:
         if not self._editable():
             return
+        saved = not self.editor.unsaved
         if not self._undo.undo(self._waypoints):
             self.lbl_msg.configure(text="Nothing to undo")
             return
@@ -386,7 +399,8 @@ class MapTab(Tab):
         if selected is not None and selected >= len(self._waypoints):
             selected = len(self._waypoints) - 1 if self._waypoints else None
         self.editor.map_edited(selected)
-        self.lbl_msg.configure(text="Undone")
+        # The file had the route as it was (a drop saves): keep it so.
+        self.lbl_msg.configure(text=f"Undone. {self.editor.map_save()}" if saved else "Undone")
         self._draw()
 
     def _pressed(self, event: tk.Event) -> None:
@@ -412,10 +426,7 @@ class MapTab(Tab):
             self.view.pan(event.x - px, event.y - py)
             self.chk_follow.deselect()
         else:
-            x, y, _ = self._sqm(event)
-            wp = self._waypoints[i]
-            if (wp.x, wp.y) != (x, y):
-                self._waypoints[i] = Waypoint(x, y, wp.z, wp.action, wp.label)
+            move_waypoint_to(self._waypoints, i, self._sqm(event))
         self._draw()
 
     def _released(self, _event: tk.Event) -> None:
@@ -428,8 +439,12 @@ class MapTab(Tab):
         if not self._moved:
             self.editor.map_selected(i)
             self._draw()
+        elif self.editor.edit_locked:
+            self._editable()  # it panned instead: say why
         elif self._waypoints != self._before_drag:
             self._edited(self._before_drag, i)  # the drag moved it
+            saved = self.editor.map_save()
+            self.lbl_msg.configure(text=f"Moved waypoint {i + 1}. {saved} (Undo takes back)")
 
     def _add(self, kind: str, sqm: tuple[int, int, int]) -> None:
         """Add a *kind* waypoint on *sqm* after the selected one (else at the end)."""
