@@ -24,6 +24,7 @@ import customtkinter as ctk
 from moonlight.core.config import ConfigError
 from moonlight.core.state import WorldState
 from moonlight.gui import theme
+from moonlight.gui.hunt_picker import HuntPicker, HuntRow, hunt_rows
 from moonlight.gui.loop_factory import (
     CONFIGS_DIR,
     config_names,
@@ -271,6 +272,15 @@ class DashboardTab(Tab):
         )
         self.menu_profile.set(picked_config().stem)
         self.menu_profile.pack(side="left")
+        ctk.CTkButton(
+            row,
+            text="Find a hunt",
+            width=100,
+            command=self._open_hunts,
+            fg_color=theme.MANA,
+            hover_color=theme.MANA_HOVER,
+            text_color=theme.NIGHT,
+        ).pack(side="left", padx=(theme.UNIT, 0))
         for text, command, color, hover in (
             ("New", self._on_new, theme.RAISED, theme.HOVER),
             ("Delete", self._on_delete, theme.BLOOD, theme.BLOOD_HOVER),
@@ -294,6 +304,17 @@ class DashboardTab(Tab):
     def _on_pick(self, name: str) -> None:
         self.ctx.pick_config(name)
         self.lbl_profile.configure(text=f"picked {name}")
+
+    def _open_hunts(self) -> None:
+        """The Hunts window: every profile with its depot city, exp/h and profit/h."""
+        rows = [r for r in hunt_rows(routes_dir=load_real_config().routes_dir) if r.profile]
+        self.hunts = HuntPicker(
+            self.menu_profile, rows, self._on_hunt, picked=picked_config().stem
+        )
+
+    def _on_hunt(self, row: HuntRow) -> None:
+        self.menu_profile.set(row.profile)
+        self._on_pick(row.profile)
 
     def _on_new(self) -> None:
         """Copy the picked profile under a new name and pick the copy."""

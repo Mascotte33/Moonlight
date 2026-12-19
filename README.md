@@ -287,6 +287,16 @@ the NPC). Look at `floor_pictures.py` pictures, fix kinds with `set`, run it onc
 then mark it in the Rotation tab's **Works** column: click the mark to go round green tick
 (works), yellow ? (not tested) and red cross (does not work).
 
+#### Picking a hunt
+
+**Find a hunt** on the Dashboard (and **Find a route** on the Cavebot tab) opens one table of
+every hunt: level range, **depot city** (the town of the route's first `finddepo`, where it
+refills and starts), exp/h, profit/h, free or premium, and the Works mark. Type a hunt or city
+name, pick a city, Free account only or your level; sort by name, most exp, most profit or level
+(or click a column title); click a row to load that hunt. The numbers are knight solo numbers
+from TibiaPal/TibiaRoute in `data/hunt_stats.csv`, one line per hunt keyed by the route name
+without its levels (`YalaharDragons`); add a line for a new hunt, or it shows `—`.
+
 `block travel` prints point 0, the start of a route: `script go_to_city`
 reads where you stand and jumps to `From<City>` of that city's depot
 (Venore, Thais, Carlin, Ab'Dendriel, Kazordoon, ...); each `From` block walks

@@ -47,6 +47,7 @@ from moonlight.cavebot.town import item_names, item_picture
 from moonlight.core.config import ECHO_RAID_CHOICES, BotConfig, ConfigError, file_stamp
 from moonlight.core.state import Position, WorldState
 from moonlight.gui import loop_factory, theme
+from moonlight.gui.hunt_picker import HuntPicker, HuntRow, hunt_rows
 from moonlight.gui.item_list import ItemList
 from moonlight.gui.loop_factory import load_real_config, picked_config
 from moonlight.gui.settings_tab import plain_reason
@@ -381,6 +382,11 @@ class CavebotTab(Tab):
             button.pack(side="right", padx=(theme.UNIT, 0))
             if text == "Save":
                 self.btn_save = button
+        hunts = _button(more, "Find a route", self._open_hunts)
+        hunts.configure(
+            width=120, fg_color=theme.MANA, hover_color=theme.MANA_HOVER, text_color=theme.NIGHT
+        )
+        hunts.pack(side="right")
         self.lbl_pos = Label(
             box,
             text=position_line(Position(0, 0, 0)),
@@ -620,6 +626,23 @@ class CavebotTab(Tab):
             raise RouteError(f"no route {name!r} in {self._routes_dir}")
         self.menu_route.set(name)
         self._pick_route(name)
+
+    def _open_hunts(self) -> None:
+        """The Hunts window: every route with its depot city, exp/h and profit/h."""
+        rows = [r for r in hunt_rows(routes_dir=self._routes_dir) if r.route]
+        routes = set(route_names(self._routes_dir))
+        self.hunts = HuntPicker(
+            self.menu_route,
+            [r for r in rows if r.route in routes],
+            self._on_hunt,
+            picked=next((r.name for r in rows if r.route == self._name), ""),
+            title="Pick a route",
+            what="Click a route to open it in the editor.",
+        )
+
+    def _on_hunt(self, row: HuntRow) -> None:
+        self.menu_route.set(row.route)
+        self._pick_route(row.route)
 
     def _pick_route(self, name: str) -> None:
         """Load route *name* into the editor and make it the cavebot's route."""
