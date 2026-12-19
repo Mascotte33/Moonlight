@@ -616,7 +616,7 @@ class Cavebot:
         self._callback = on_waypoint_reached
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
-        self.refill_now = False
+        self._refill_now = False
         self._scripts = scripts
         self._sends_done = 0  # of the current hand action
         self._hand_done_at: float | None = None
@@ -839,7 +839,7 @@ class Cavebot:
         """
         if not self._fight_tiles:
             return
-        current = self._positional_from(self.route.current)
+        current = self._positional_from(self.route.current, peek=True)
         if current is None:
             return
         wps = self.route.waypoints
@@ -896,7 +896,7 @@ class Cavebot:
         farther to walk than the current one. Never past an action waypoint or
         onto another floor, never backwards."""
         pos = self._read_position()
-        current = self._positional_from(self.route.current)
+        current = self._positional_from(self.route.current, peek=True)
         if pos is None or current is None:
             return
         wps = self.route.waypoints
@@ -1482,11 +1482,13 @@ class Cavebot:
         self.route.current = index
         return True
 
-    def _positional_from(self, index: int) -> int | None:
+    def _positional_from(self, index: int, *, peek: bool = False) -> int | None:
         """The first positional waypoint from *index* on, following labels and gotos.
 
         None at the end of a route with ``loop`` off, or after a goto loop
-        (which halts the route).
+        (which halts the route). *peek* (a lookahead, not the bot moving on):
+        a ``check`` jumps only on a pressed Refill now and leaves it pressed,
+        and no supplies are read (2026-12-19: fights looked ahead every tick).
         """
         wps = self.route.waypoints
         for _ in range(len(wps) + 1):
@@ -1500,10 +1502,10 @@ class Cavebot:
                 return index
             elif wp.action == "label":
                 index += 1
-            elif wp.action == "goto" or (wp.action == "check" and self._refill_due()):
-                if wp.action == "check":
-                    # ponytail: _skip_unreachable's lookahead also lands here and
-                    # can use up refill_now; press Refill now again if it does.
+            elif wp.action == "goto" or (
+                wp.action == "check" and (self.refill_now if peek else self._refill_due())
+            ):
+                if wp.action == "check" and not peek:
                     logger.info("cavebot: refill due, jump to %r", wp.label)
                     self.refill_now = False
                 index = next(
@@ -1515,6 +1517,17 @@ class Cavebot:
                 return index
         self._halt("goto_loop")
         return None
+
+    @property
+    def refill_now(self) -> bool:
+        """Refill now was pressed: the next ``check`` jumps to town."""
+        return self._refill_now
+
+    @refill_now.setter
+    def refill_now(self, on: bool) -> None:
+        if on != self._refill_now:  # logged: a press that went nowhere shows (2026-12-19)
+            logger.info("cavebot: Refill now %s", "pressed" if on else "used")
+        self._refill_now = on
 
     # doc: docs/prs/refill.md#check-waypoint
     def _refill_due(self) -> bool:
@@ -1906,7 +1919,7 @@ class Cavebot:
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
         for _ in range(len(self.route.waypoints)):
-            following = self._positional_from(index + 1)
+            following = self._positional_from(index + 1, peek=True)
             if following is None or following == self.route.current:
                 break
             index = following

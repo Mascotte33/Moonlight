@@ -538,8 +538,9 @@ class GuiApp:
             old_cavebot = (
                 None if self.ctx.controller is None else self.ctx.controller.loop.modules.cavebot
             )
-            if old_cavebot is not None and old_cavebot.refill_now:
+            if self.ctx.refill_pending or (old_cavebot is not None and old_cavebot.refill_now):
                 loop.modules.cavebot.refill_now = True
+            self.ctx.refill_pending = False
         # doc: docs/prs/profiles.md#level-pick
         scripts = loop.modules.scripts
         if scripts is not None:
