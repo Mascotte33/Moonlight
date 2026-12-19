@@ -490,6 +490,10 @@ class ScriptRunner:
                     log.info("script account_rotate: account rotation is off, skipped")
                     return False
                 self._script = self.rotation.run(Bot(self))  # built in, no file
+            elif name == "relogin":
+                if self.rotation is None:
+                    return False
+                self._script = self.rotation.relogin(Bot(self))  # built in, no file
             elif name == "cavebot_rotate":
                 if not self.cavebot_rotate_on:  # switched off (Rotation tab)
                     log.info("script cavebot_rotate: cavebot rotation is off, skipped")
@@ -703,7 +707,16 @@ class ScriptRunner:
     @property
     def switching_account(self) -> bool:
         """The account switch runs (it runs alone: the login screen is not a pause)."""
-        return self.rotation is not None and self.running == "account_rotate"
+        return self.rotation is not None and self.running in ("account_rotate", "relogin")
+
+    # doc: docs/prs/stamina-switch.md#server-save
+    def start_relogin(self) -> bool:
+        """Log back in after the server save; the script running is ended."""
+        if self.rotation is None or self.running == "relogin":
+            return False
+        if self.running is not None:
+            self.stop()
+        return self.start("relogin")
 
     def switch_account(
         self,

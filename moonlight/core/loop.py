@@ -62,6 +62,9 @@ Safety invariants (re-checked on every tick, never just at startup):
   screen, presses nothing and raises no alarm; keys are released once.
   The account switch (``account_rotate``) is no pause: it alone runs on the
   login screen, needing only ``client_focused``.
+  The server save's logout (the game unread for 20 s between 9:58 and
+  10:45 German time, the title logged out) starts ``relogin``, which runs
+  the same way. # doc: docs/prs/stamina-switch.md#server-save
 * **Death stop** -- an empty HP bar on a readable screen for
   ``DEATH_SECONDS`` stops the loop for good: keys released, alert (beep),
   a screenshot. # doc: docs/prs/death-stop.md#death-stop
@@ -593,6 +596,7 @@ class GameLoop:
         if self._switching_account(snap):
             self._record_tick_time(t0)
             return
+        self._relogin_after_save(snap)
 
         # Pause gate: !screen_ok (unfocused / bad frame) pauses, fail-closed.
         if not snap.screen_ok:
@@ -631,6 +635,16 @@ class GameLoop:
             self._fail_stop("the account switch failed")
         self._paused_since = None
         return True
+
+    # doc: docs/prs/stamina-switch.md#server-save
+    def _relogin_after_save(self, snap: WorldState) -> None:
+        """The server save logged the character out: the next ticks log it back in."""
+        scripts = self.modules.scripts
+        rotation = scripts.rotation if scripts is not None else None
+        if scripts is None or rotation is None or not rotation.kicked_by_save(snap.screen_ok):
+            return
+        if scripts.start_relogin():
+            self._release("server save")
 
     # -- pause / release / alert ---------------------------------------------
 

@@ -41,6 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from moonlight.calibration.calibrate import CalibrationProfile
     from moonlight.core.loop import GameLoop
     from moonlight.gui.state_bridge import HardwareController
+    from moonlight.scripts.rotation import RotationConfig
 
 __all__ = [
     "CONFIGS_DIR",
@@ -646,43 +647,64 @@ def _quiet(backend: Any, on: bool) -> None:
         backend = vars(backend).get("backend") or vars(backend).get("inner")
 
 
-def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str], None]) -> None:
-    """Open Tibia and log the first account in when the game does not show yet."""
+def _in_game(capture: Any) -> bool:
+    """The game shows: by the client's title, else by its HP bar on screen."""
+    from moonlight.perception.capture import TIBIA_WINDOW_TITLE
+
+    by_title = WINDOWS.in_game(TIBIA_WINDOW_TITLE)
+    if by_title is not None:
+        return by_title
+    try:
+        return autofind.find_hp_bar(capture.get_frame()[..., ::-1]) is not None
+    except Exception:  # noqa: BLE001 - no window yet / mid-redraw
+        return False
+
+
+def log_in(
+    rotation: RotationConfig,
+    capture: Any,
+    backend: Any,
+    log: Callable[[str], None],
+    account: int | None = None,
+) -> None:
+    """Open Tibia and log an account's first character in (``login_on_start``).
+
+    *account* is a line index of the accounts file from 0; None is the one
+    the rotation left playing. Does nothing while the game shows.
+    """
     import subprocess
 
     from moonlight.perception.capture import TIBIA_WINDOW_TITLE, focus_window
     from moonlight.scripts.rotation import login_on_start
 
-    def window_open() -> bool:
-        return WINDOWS.open(TIBIA_WINDOW_TITLE)
+    login_on_start(
+        rotation,
+        window_open=lambda: WINDOWS.open(TIBIA_WINDOW_TITLE),
+        start_client=lambda exe: subprocess.Popen([str(exe)], cwd=Path(exe).parent),
+        focus_client=lambda: focus_window(TIBIA_WINDOW_TITLE),
+        in_game=lambda: _in_game(capture),
+        press=backend.press_combo,
+        quiet=lambda on: _quiet(backend, on),
+        log_info=log,
+        account=account,
+    )
 
-    def in_game() -> bool:
-        by_title = WINDOWS.in_game(TIBIA_WINDOW_TITLE)
-        if by_title is not None:
-            return by_title
-        try:
-            return autofind.find_hp_bar(capture.get_frame()[..., ::-1]) is not None
-        except Exception:  # noqa: BLE001 - no window yet / mid-redraw
-            return False
+
+def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str], None]) -> None:
+    """Open Tibia and log the first account in when the game does not show yet."""
+    from moonlight.perception.capture import TIBIA_WINDOW_TITLE
 
     global _login_failed
-    if window_open() and in_game():  # logged in (by hand after a failed login, too)
+    if WINDOWS.open(TIBIA_WINDOW_TITLE) and _in_game(
+        capture
+    ):  # logged in (by hand after a failed login, too)
         _login_failed = False
         return
     if _login_failed:
         raise RuntimeError("login failed before: log in by hand, then Start")
     assert cfg.rotation is not None
     _login_failed = True  # a failed login is never retried by itself (a wrong password)
-    login_on_start(
-        cfg.rotation,
-        window_open=window_open,
-        start_client=lambda exe: subprocess.Popen([str(exe)], cwd=Path(exe).parent),
-        focus_client=lambda: focus_window(TIBIA_WINDOW_TITLE),
-        in_game=in_game,
-        press=backend.press_combo,
-        quiet=lambda on: _quiet(backend, on),
-        log_info=log,
-    )
+    log_in(cfg.rotation, capture, backend, log)
     _login_failed = False
 
 

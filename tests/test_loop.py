@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -1633,3 +1634,87 @@ def test_after_a_fight_the_route_walks_at_once_with_no_monster_to_attack() -> No
     gl, _, steps = _route_after_a_fight([Monster(name="Wolf", is_player=True)])
     gl._act_move(gl.state.snapshot())
     assert steps == [1]
+
+
+# doc: docs/prs/stamina-switch.md#server-save
+class TestServerSaveRelogin:
+    def _setup(
+        self, tmp_path: Path, wall: datetime, title: bool | None
+    ) -> tuple[GameLoop, FakeClock, WorldState, FakeInput, ScriptRunner]:
+        clock = FakeClock()
+        accounts = tmp_path / "accounts.txt"
+        accounts.write_text("a p\nb q\n", encoding="utf-8")
+        scripts = ScriptRunner(clock=clock)
+        scripts.rotation = Rotation(
+            RotationConfig(accounts_file=accounts),
+            clock=clock,
+            window_open=lambda: True,
+            focus_client=lambda: True,
+            client_in_front=lambda: True,
+            wall=lambda: wall,
+            title_in_game=lambda: title,
+        )
+        ws = make_state()
+        inp = FakeInput()
+        gl, _ = make_loop(ws, inp, clock=clock, modules=DecisionModules(scripts=scripts))
+        return gl, clock, ws, inp, scripts
+
+    @staticmethod
+    def _run(gl: GameLoop, clock: FakeClock, seconds: float) -> None:
+        for _ in range(int(seconds / 0.2)):
+            gl.tick()
+            clock.advance(0.2)
+
+    def test_logged_out_after_the_save_logs_the_same_account_back_in(self, tmp_path: Path) -> None:
+        gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 10, 20), False)
+        ws.screen_ok = False  # the save kicked the character to the login screen
+        self._run(gl, clock, 19)
+        assert scripts.running is None and keys(inp) == []  # not yet: 20 s first
+        self._run(gl, clock, 10)
+        assert scripts.running == "relogin"
+        assert keys(inp)[:4] == [
+            "K esc",
+            "K ctrl+a",
+            "K a",
+            "K tab",
+        ]  # account 1 ("a p"), the one playing
+        self._run(gl, clock, 10)  # the password and the character
+        assert keys(inp)[-1] == "K enter"
+        ws.screen_ok = True  # in game again
+        self._run(gl, clock, 2)
+        assert scripts.running is None and not gl.stop_requested
+
+    def test_a_window_over_the_client_is_no_logout(self, tmp_path: Path) -> None:
+        gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 10, 20), True)
+        ws.screen_ok = False  # the title still names the character
+        self._run(gl, clock, 60)
+        assert scripts.running is None and keys(inp) == []
+
+    def test_outside_the_save_hours_a_logout_is_only_a_pause(self, tmp_path: Path) -> None:
+        gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 14, 0), False)
+        ws.screen_ok = False
+        self._run(gl, clock, 60)
+        assert scripts.running is None and gl.current_state is BotState.PAUSED
+
+    def test_kicked_during_the_save_waits_for_it_before_typing(self, tmp_path: Path) -> None:
+        gl, clock, ws, inp, scripts = self._setup(tmp_path, datetime(2026, 12, 19, 10, 0), False)
+        ws.screen_ok = False
+        self._run(gl, clock, 60)
+        assert scripts.running == "relogin" and keys(inp) == []  # waiting until 10:15
+
+    def test_a_relogin_that_fails_after_the_save_hours_stops_the_bot(self, tmp_path: Path) -> None:
+        wall = [datetime(2026, 12, 19, 10, 44, 30)]
+        gl, clock, ws, _inp, scripts = self._setup(tmp_path, wall[0], False)
+        assert scripts.rotation is not None
+        scripts.rotation._wall = lambda: wall[0]
+        ws.screen_ok = False
+        self._run(gl, clock, 25)
+        assert scripts.running == "relogin"
+        wall[0] = datetime(2026, 12, 19, 10, 46)  # a wrong password, not the save
+        self._run(gl, clock, 60)
+        assert gl.stop_requested
+
+
+def keys(inp: FakeInput) -> list[str]:
+    """The keys sent (not the releases)."""
+    return [line for line in inp.sent_lines if line.startswith("K ")]
