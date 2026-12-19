@@ -198,6 +198,7 @@ For building routes by hand (or by Claude) from the command line:
 python tools/map.py show MyHunt            # logs/map_MyHunt.png: the area with the route
 python tools/map.py area 32369,32220,7     # any area, spot marked
 python tools/map.py check MyHunt           # bad legs, misplaced floor changes, refill gaps, loop length
+python tools/map.py check --all            # every route; exits 1 while any has a bad leg
 python tools/route.py new MyHunt < wps.txt # new route, lines "x y z [action [label]]" or "action label"
 python tools/map.py stairs 32369,32220,7   # floor changes nearby and where they lead
 python tools/route.py path 32374,32028,12 32374,32054,11   # waypoints from A to B, across floors
@@ -212,6 +213,11 @@ python tools/video_route.py hunt.mp4 > hunt.txt   # route lines from someone's h
 ```
 
 ### Every route has the same five parts
+
+A route is done at **0 bad legs** (`map.py check`): a leg on one floor the walk map has no path
+for. Doors, gates and NPC passes with their script or talk, travel NPCs and teleports, and legs onto
+a wide ramp are not bad legs. `make_hunt.py`, `make_tour.py` and every `route.py` edit print a
+route's bad legs when it has any; floor changes not confirmed in the game are warnings, not bad legs.
 
 1. **Header**: the name `Place MinLvl-MaxLvl` (cavebot rotate reads the range) and the buy list.
 2. **Start (point 0)**: `script targeting_off`, `script ring_off`, `script go_to_city`, then one

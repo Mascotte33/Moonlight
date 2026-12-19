@@ -422,6 +422,7 @@ def main() -> None:
             f" {len(made['guesses'])} floor changes not confirmed in the game",
             flush=True,
         )
+        made["bad_legs"] = route_tool.print_bad_legs(route_name, route)
         results.append({"name": route_name, **{k: v for k, v in made.items() if k != "waypoints"}})
     if args.report:
         args.report.write_text(json.dumps(results, indent=2), encoding="utf-8")

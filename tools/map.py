@@ -59,6 +59,7 @@ from moonlight.gui.loop_factory import load_real_config
 
 _MARGIN = 10
 
+
 def _route(name: str) -> Route:
     return RouteFileLoader.load(load_real_config().routes_dir / f"{name}.json")
 
@@ -68,6 +69,11 @@ def _leg_path() -> LegPath:
     if walkable is None:
         sys.exit(f"no walk map in {MAP_DIR / 'cost'}")
     return leg_path(walkable)
+
+
+def _ramp_path() -> LegPath:
+    """Paths that may cross floor-change tiles (see ``bad_legs``)."""
+    return leg_path(CostMap(MAP_DIR / "cost").walkable)
 
 
 def _save(name: str, x0: int, y0: int, z: int, w: int, h: int, args: argparse.Namespace,
@@ -131,7 +137,7 @@ def _monsters(name: str) -> None:
 def _check(name: str) -> bool:
     """Print the route's bad legs and warnings; True when it has none."""
     route = _route(name)
-    bad = bad_legs(route.waypoints, _leg_path())
+    bad = bad_legs(route.waypoints, _leg_path(), _ramp_path())
     print(f"== {name}")
     for i, j in bad:
         a, b = route.waypoints[i], route.waypoints[j]

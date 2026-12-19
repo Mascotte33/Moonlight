@@ -65,7 +65,9 @@ from moonlight.cavebot.route_plan import (
     nearest_city,
     parse_spot,
 )
-from moonlight.core.wiring import MAP_DIR
+from moonlight.cavebot.pathing import CostMap
+from moonlight.cavebot.route_map import bad_legs, leg_path
+from moonlight.core.wiring import MAP_DIR, walk_map_walkable
 from moonlight.gui.loop_factory import load_real_config
 
 
@@ -121,6 +123,32 @@ def add_extra_links(floors: FloorMap, path: Path = EXTRA_LINKS) -> int:
         floors.links.setdefault(at, []).append(link)
         count += 1
     return count
+
+
+
+def bad_leg_lines(raw: dict[str, Any]) -> list[str]:
+    """``map.py check``'s bad legs of route *raw*, one line each: a leg on one
+    floor the walk map has no path for. Empty without a walk map."""
+    walkable = walk_map_walkable(MAP_DIR)
+    if walkable is None:
+        return []
+    waypoints = RouteFileLoader.parse(raw).waypoints
+    ramp = leg_path(CostMap(MAP_DIR / "cost").walkable)
+    lines = []
+    for i, j in bad_legs(waypoints, leg_path(walkable), ramp):
+        a, b = waypoints[i], waypoints[j]
+        lines.append(f"leg {i} -> {j}: ({a.x}, {a.y}, {a.z}) -> ({b.x}, {b.y}, {b.z}) no path")
+    return lines
+
+
+def print_bad_legs(name: str, raw: dict[str, Any]) -> int:
+    """Print *raw*'s bad legs under *name*, loud; how many. A route is done at 0."""
+    lines = bad_leg_lines(raw)
+    if lines:
+        print(f"{name}: {len(lines)} BAD LEGS (fix before using it; map.py check shows them):")
+        for line in lines:
+            print(f"  {line}")
+    return len(lines)
 
 
 def _range(text: str) -> tuple[int, int]:
@@ -319,6 +347,7 @@ def _save(path: Path, raw: dict[str, Any]) -> None:
     shutil.copy(path, path.with_suffix(".json.bak"))
     path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
     load_real_config()  # raises when the config's start waypoint is now past the end
+    print_bad_legs(path.stem, raw)
 
 
 # doc: docs/prs/make-route.md#buy-command

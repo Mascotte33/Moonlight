@@ -126,6 +126,7 @@ def main() -> None:
         )
         for guess in guesses:
             print(f"  {guess}")
+        route_tool.print_bad_legs(spec["name"], route)
 
 
 if __name__ == "__main__":

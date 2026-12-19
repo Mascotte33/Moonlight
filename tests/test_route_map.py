@@ -47,6 +47,30 @@ def test_legs_skip_a_step_through_a_teleport() -> None:
     assert (3, 4) in legs(route)
 
 
+def test_legs_skip_a_door_gate_or_npc_crossing() -> None:
+    route = [
+        Waypoint(100, 100, 7),
+        Waypoint(0, 0, 0, "script", "door_up"),
+        Waypoint(100, 98, 7),  # through the door: no leg
+        Waypoint(0, 0, 0, "script", "ring_on"),
+        Waypoint(100, 96, 7),  # not a crossing: a leg
+        Waypoint(0, 0, 0, "say", "pass"),
+        Waypoint(100, 92, 7),  # an NPC pass: no leg
+    ]
+    assert legs(route) == [(2, 4), (6, 0)]
+
+
+def test_legs_skip_an_npc_passage() -> None:
+    route = [
+        Waypoint(100, 100, 7),
+        Waypoint(100, 100, 7, "npc", "Iskan: passage, yes"),
+        Waypoint(128, 62, 7),  # 38 sqm off: the NPC took the player there
+        Waypoint(130, 62, 7),
+    ]
+    assert (1, 2) not in legs(route)
+    assert (2, 3) in legs(route)
+
+
 def test_bad_legs_only_same_floor_without_path() -> None:
     wall_x = 108
 
@@ -57,6 +81,23 @@ def test_bad_legs_only_same_floor_without_path() -> None:
     bad = bad_legs(_route(), path)
     assert bad == [(2, 3)]  # 105 -> 110 crosses the wall; floor changes are not checked
     assert path((100, 100, 7), (103, 100, 7)) == [(101, 100), (102, 100), (103, 100)]
+
+
+def test_bad_legs_onto_a_ramp_may_cross_its_yellow_tiles() -> None:
+    ramp = (100, 98)  # yellow on the map, walked on before the floor change
+
+    def walkable(x: int, y: int, z: int) -> bool:  # a corridor, x = 100
+        return x == 100 and (x, y) != ramp
+
+    def with_ramp(x: int, y: int, z: int) -> bool:
+        return x == 100
+
+    route = [Waypoint(100, 99, 7), Waypoint(100, 97, 7, "stairs"), Waypoint(100, 96, 6)]
+    path = leg_path(walkable)
+    assert bad_legs(route, path) == [(0, 1)]
+    assert bad_legs(route, path, leg_path(with_ramp)) == []
+    walk = [Waypoint(100, 99, 7), Waypoint(100, 97, 7)]  # a walk leg: no ramp excuse
+    assert bad_legs(walk, path, leg_path(with_ramp)) == [(0, 1)]
 
 
 def test_waypoint_at_finds_last_positional() -> None:
