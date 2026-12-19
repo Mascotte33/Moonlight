@@ -60,23 +60,36 @@ def find_echo_raids(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[
     crop = frame[gy : gy + gh, gx : gx + gw]
     if crop.size == 0:
         return []
+    crop = np.ascontiguousarray(crop[:, :, :3])
     core = cv2.inRange(crop, _CORE_LOW, _CORE_HIGH)
-    red, green, blue = (crop[..., i].astype(np.int16) for i in range(3))
-    core[red - green < _CORE_RED_OVER_GREEN] = 0
-    core[green - blue < _CORE_GREEN_OVER_BLUE] = 0
     if not cv2.countNonZero(core):
         return []
+    # Few pixels pass the bounds: the colour checks run on those alone.
+    xs, ys = cv2.findNonZero(core).reshape(-1, 2).T
+    red, green, blue = (crop[ys, xs, i].astype(np.int16) for i in range(3))
+    bad = (red - green < _CORE_RED_OVER_GREEN) | (green - blue < _CORE_GREEN_OVER_BLUE)
+    if bad.all():
+        return []
+    core[ys[bad], xs[bad]] = 0
+    # The blobs are looked for only around those pixels (2 px more for the closing).
+    x0, y0 = max(0, int(xs.min()) - 2), max(0, int(ys.min()) - 2)
+    x1, y1 = min(gw, int(xs.max()) + 3), min(gh, int(ys.max()) + 3)
+    crop, core = crop[y0:y1, x0:x1], core[y0:y1, x0:x1]
     mask = cv2.morphologyEx(core, cv2.MORPH_CLOSE, _CLOSE_KERNEL)
     count, labels, stats, centres = cv2.connectedComponentsWithStats(mask)
+    centres = centres + (x0, y0)
     tw, th = gw / _COLS, gh / _ROWS
-    green_over_blue = green - blue
     slots: list[tuple[int, int]] = []
     biggest_first = sorted(range(1, count), key=lambda label: -stats[label, cv2.CC_STAT_AREA])
     for label in biggest_first:  # 0 is the background
         if stats[label, cv2.CC_STAT_AREA] < CORE_SHARE * tw * th:
             break
-        pixels = (labels == label) & (core > 0)
-        if np.median(green_over_blue[pixels]) > _CORE_MEDIAN_GREEN_OVER_BLUE:
+        lx, ly, lw, lh = stats[label, :4]
+        box = (slice(ly, ly + lh), slice(lx, lx + lw))
+        pixels = (labels[box] == label) & (core[box] > 0)
+        patch = crop[box]
+        green_over_blue = patch[..., 1][pixels].astype(np.int16) - patch[..., 2][pixels]
+        if np.median(green_over_blue) > _CORE_MEDIAN_GREEN_OVER_BLUE:
             continue  # orange: fire, not the salmon core
         cx, cy = centres[label]
         col, row = int(cx / tw + _CORE_OFFSET), int(cy / th + _CORE_OFFSET)
