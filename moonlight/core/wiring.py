@@ -25,6 +25,7 @@ import numpy as np
 from moonlight.calibration.calibrate import OPTIONAL_REGIONS, CalibrationProfile
 from moonlight.core.client_hotkeys import OFFICIAL_CLIENT_FILE
 from moonlight.core.config import MODULES, BotConfig, LiveConfig
+from moonlight.core.death_recovery import DeathRecovery
 from moonlight.core.loop import DecisionModules, GameLoop
 from moonlight.core.safety import RateLimitedInput, beep_alert
 from moonlight.core.state import Position, WorldState
@@ -632,12 +633,30 @@ def build_loop(
         alert=alert,
     )
 
+    # doc: docs/prs/death-recovery.md#death-recovery
+    recovery = DeathRecovery(
+        config.death_bless_route,
+        config.routes_dir,
+        clock or time.monotonic,
+        lambda: loop.all_modules.cavebot,
+    )
+    loop.death_recovery = recovery
+
+    def hand_scripts_the_recovery() -> None:
+        for bundle in (loop.modules, loop.all_modules):
+            if bundle.scripts is not None:
+                bundle.scripts.death_recovery = recovery
+
+    hand_scripts_the_recovery()
+
     def reconfigure(new: BotConfig) -> bool:
         nonlocal current
         if needs_restart(current, new):
             return False
         live.current = new
         loop.modules = modules(new, (current, loop.all_modules))
+        recovery.bless_route = new.death_bless_route
+        hand_scripts_the_recovery()
         current = new
         return True
 
