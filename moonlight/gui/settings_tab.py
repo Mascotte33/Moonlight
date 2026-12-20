@@ -95,6 +95,8 @@ ALARMS_OPTIONS = [
 ROTATION_OPTIONS = [
     Option("Account rotation on", "rotation.enabled", "switch"),
     Option("Cavebot rotation on", "cavebot_rotate", "switch"),
+    # doc: docs/prs/death-recovery.md#death-recovery
+    Option("After a death: blessing route (empty: stop)", "death_bless_route", "entry"),
     Option("Logout hotkey", "rotation.logout_hotkey", "hotkey"),
     Option("Accounts file", "rotation.accounts_file", "entry"),
     Option("Tibia program", "rotation.client_exe", "entry"),

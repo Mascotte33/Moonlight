@@ -68,6 +68,10 @@ Safety invariants (re-checked on every tick, never just at startup):
 * **Death stop** -- an empty HP bar on a readable screen for
   ``DEATH_SECONDS`` stops the loop for good: keys released, alert (beep),
   a screenshot. # doc: docs/prs/death-stop.md#death-stop
+  With a blessing route set (``death_recovery``) it is no stop: the loop
+  only clicks the "You are Dead" window's Ok until the character is back,
+  then the cavebot runs the blessing route and after it the hunt again.
+  # doc: docs/prs/death-recovery.md#death-recovery
 * **No input unless focused** -- no action is sent unless the snapshot
   has both ``client_focused`` and ``screen_ok`` True. The one exception is
   ``release_all``: kill, pause, tick exceptions and shutdown call it
@@ -110,6 +114,7 @@ from typing import TYPE_CHECKING, Any
 
 from moonlight.cavebot.route import WALK_KEYS
 from moonlight.core import freeze
+from moonlight.core.death_recovery import DeathRecovery
 from moonlight.core.hand import Claim, Hand, Send
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.safety import F12Monitor, RateLimitedInput
@@ -338,6 +343,8 @@ class GameLoop:
         self._hp_was_read = False
         #: True after a death stop: the GUI restarts the bot on Stop, not hunting.
         self.died = False
+        #: After a death: Ok, the blessing route, the hunt again (set by ``build_loop``).
+        self.death_recovery: DeathRecovery | None = None
         if move_provider is None and move_action is None:
             # Looked up every tick, so a cavebot swapped in by reconfigure is used.
             move_provider = self._cavebot_active
@@ -582,6 +589,11 @@ class GameLoop:
             self._perceive_time = self._clock() - t0
         snap = self.state.snapshot()
 
+        recovery = self.death_recovery
+        if recovery is not None and recovery.active:
+            self._recover(snap, recovery)
+            self._record_tick_time(t0)
+            return
         if snap.screen_ok and self._died(snap):  # stopped too: a death is always reported
             self._death_stop()
             self._record_tick_time(t0)
@@ -732,9 +744,11 @@ class GameLoop:
         return now - self._hp_empty_since >= DEATH_SECONDS
 
     def _death_stop(self) -> None:
-        """Stop for good on a death: release, screenshot, alert."""
-        self.died = True
+        """A death: release, screenshot; recover when set (and not stopped), else stop."""
         self._release("death")
+        cavebot = self.all_modules.cavebot
+        if cavebot is not None:
+            cavebot.release_walk_key()
         if self.screen_grab is not None:
             from moonlight.extras.extras import save_screenshot
 
@@ -742,7 +756,44 @@ class GameLoop:
                 logger.warning("screenshot saved: %s", save_screenshot(self.screen_grab()))
             except Exception:  # noqa: BLE001 - the stop matters more than the picture
                 logger.exception("death screenshot failed")
-        self._fail_stop(f"character died (HP bar empty for {DEATH_SECONDS:g} s)")
+        died = f"character died (HP bar empty for {DEATH_SECONDS:g} s)"
+        recovery = self.death_recovery
+        why_not = "the bot is stopped" if self.stopped else "no blessing route set"
+        if recovery is not None and not self.stopped:
+            why_not = recovery.begin() or ""
+        if not why_not:
+            self._hp_empty_since = None
+            self._alert(f"{died}: Ok, then the blessing route, then the hunt again")
+            return
+        self.died = True
+        self._fail_stop(died if recovery is None else f"{died}, no recovery: {why_not}")
+
+    # doc: docs/prs/death-recovery.md#death-recovery
+    def _recover(self, snap: WorldState, recovery: DeathRecovery) -> None:
+        """Dead: click Ok (Enter without the button) until the HP bar reads again."""
+        self._task = "Dead: back to the temple"
+        self._paused_since = None
+        hp_read = snap.screen_ok and snap.hp_percent > 0.0
+        clicker = self.modules.clicker
+
+        def press_ok() -> None:
+            if not snap.client_focused:
+                return  # keys to another window: wait for the focus
+            if snap.popup_button is not None and clicker is not None and clicker.absolute:
+                logger.info("dead: click Ok at %s", snap.popup_button)
+                clicker.cancel()
+                clicker.request(snap.popup_button, side=ClickSide.LEFT)
+                clicker.step()
+            else:
+                logger.info("dead: Enter (Ok)")
+                self.input.press_combo("enter")
+
+        if clicker is not None and clicker.busy:
+            clicker.step()
+        gave_up = recovery.step(hp_read, press_ok)
+        if gave_up is not None:
+            self.died = True
+            self._fail_stop(gave_up)
 
     def _fail_stop(self, reason: str) -> None:
         self._release("failure stop")

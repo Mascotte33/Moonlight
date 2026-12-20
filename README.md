@@ -228,6 +228,17 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
 
+### After a death: blessings, then the hunt again
+
+With **After a death: blessing route** set in the Rotation tab (e.g. `BlessingsFACC`), a death
+(HP bar empty for 3 s) is no stop. The bot clicks Ok in the "You are Dead" window (Enter when it
+does not find the button) until the character is back in game, at its temple. Then the cavebot
+runs the blessing route: its `go_to_city` sees which city's temple the character stands in and
+jumps to that route's `Temple<City>` block (the walk to the depot, then the usual `From<City>`).
+The route ends in the Thais depot, where `script route_done` starts the route the character died
+on again from point 0. At most 3 deaths in 24 h; the next one stops the bot as before, and so
+does an empty setting, or not being back in game 2 minutes after the death.
+
 ### Making many hunts at once from the spawn data
 
 ```bash

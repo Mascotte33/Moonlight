@@ -215,6 +215,9 @@ class BotConfig:
     walk_keys: bool = field(default=False, metadata=_MACHINE)
     #: The cavebot_rotate waypoint picks the hunt by level (Rotation tab switch).
     cavebot_rotate: bool = field(default=True, metadata=_MACHINE)
+    # doc: docs/prs/death-recovery.md#death-recovery
+    #: After a death: Ok, this route (``BlessingsFACC``), then the hunt again; empty: stop.
+    death_bless_route: str = field(default="", metadata=_MACHINE)
     #: Same as ``perception.capture.TIBIA_WINDOW_TITLE``; not imported, that pulls in mss.
     window_title: str = "Tibia"
     templates_dir: Path = field(default=Path("data/templates"), metadata=_MACHINE)

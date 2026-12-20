@@ -60,6 +60,7 @@ from moonlight.hardware.input import ClickSide, InputBackend
 if TYPE_CHECKING:
     from moonlight.cavebot.cavebot import Cavebot
     from moonlight.core.config import LiveConfig
+    from moonlight.core.death_recovery import DeathRecovery
     from moonlight.core.hand import Hand, Send
     from moonlight.core.loop import DecisionModules
     from moonlight.hardware.clicker import ClickController
@@ -250,6 +251,13 @@ class Bot:
         return [functools.partial(self._runner.goto, label)]
 
     # doc: docs/prs/city-travel.md#depot-floor
+    # doc: docs/prs/death-recovery.md#death-recovery
+    def back_to_hunt(self) -> bool:
+        """The blessing route after a death is done: run the route the character
+        died on again (from point 0). False when no death sent it here."""
+        recovery = self._runner.death_recovery
+        return recovery is not None and recovery.back_to_hunt()
+
     def has_label(self, label: str) -> bool:
         """True when the running route has ``label`` *label* (a script can pick a block)."""
         cavebot = self._runner.cavebot
@@ -434,6 +442,8 @@ class ScriptRunner:
         self.profile_name: Callable[[], str] | None = None
         #: Switch the whole bot to profile *name*; set by the GUI.
         self.switch_profile: Callable[[str], None] | None = None
+        #: After a death: the route to go back to (``bot.back_to_hunt``); set by ``build_loop``.
+        self.death_recovery: DeathRecovery | None = None
         self._stamina_logged_at: float | None = None
         #: The last stamina read (minutes) for the dashboard; None when unread.
         self.last_stamina_minutes: int | None = None

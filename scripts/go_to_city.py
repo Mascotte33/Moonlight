@@ -7,18 +7,27 @@ that walks to the route's depot. Standing in no known depot fails the script
 On another floor of the depot (Thais depot -1 is floor 8) it jumps to
 ``From<City>Floor<z>`` when the route has it: the way to the depot's own
 floor, ending in ``goto From<City>``.
+
+In a city's temple (where a dead character comes back) it jumps to
+``Temple<City>`` when the route has it: the walk from the temple to the
+city's depot, ending in ``goto From<City>`` (or ``goto Depot``).
+# doc: docs/prs/death-recovery.md#temples
 """
 
 from collections.abc import Iterator
 
-from moonlight.cavebot.route_plan import CITY_DEPOTS, nearest_city
+from moonlight.cavebot.route_plan import CITY_DEPOTS, nearest_city, temple_city
 from moonlight.scripts.scripts import Bot
 
 
 def run(bot: Bot) -> Iterator[object]:
+    temple = temple_city(*bot.position)
+    if temple is not None and bot.has_label(f"Temple{temple}"):
+        yield bot.goto(f"Temple{temple}")
+        return
     city = nearest_city(*bot.position)
     if city is None:
-        raise RuntimeError(f"not in a known city depot at {bot.position}")
+        raise RuntimeError(f"not in a known city depot or temple at {bot.position}")
     z = bot.position[2]
     floor_block = f"From{city}Floor{z}"
     if z != CITY_DEPOTS[city][2] and bot.has_label(floor_block):

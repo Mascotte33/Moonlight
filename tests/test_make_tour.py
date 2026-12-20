@@ -80,8 +80,22 @@ def test_route_done_holds_for_ever() -> None:
     class _Bot:
         position = (1, 2, 7)
 
+        def back_to_hunt(self) -> bool:
+            return False
+
     hold = route_done.run(_Bot())
     assert [next(hold) for _ in range(3)] == [60, 60, 60]
+
+
+# doc: docs/prs/death-recovery.md#death-recovery
+def test_route_done_after_a_death_goes_back_to_the_hunt() -> None:
+    class _Bot:
+        position = (1, 2, 7)
+
+        def back_to_hunt(self) -> bool:
+            return True
+
+    assert list(route_done.run(_Bot())) == []
 
 
 def test_fixes_move_a_guessed_floor_change_and_give_a_step_its_key() -> None:

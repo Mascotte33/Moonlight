@@ -101,6 +101,28 @@ CITY_DEPOTS: dict[str, Spot] = {
 }
 #: How far (sqm) from its depot sqm you still count as in that city's depot.
 CITY_DEPOT_SQM = 50
+# doc: docs/prs/death-recovery.md#temples
+#: Each city's temple sqm (the Canary map's towns), where a dead character
+#: comes back; ``go_to_city`` walks from it with the route's ``Temple<City>``.
+CITY_TEMPLES: dict[str, Spot] = {
+    "Venore": (32957, 32076, 7),
+    "Thais": (32369, 32241, 7),
+    "Carlin": (32360, 31782, 7),
+    "AbDendriel": (32732, 31634, 7),
+    "Kazordoon": (32649, 31925, 11),
+    "Yalahar": (32787, 31276, 7),
+    "Edron": (33217, 31814, 8),
+    "Darashia": (33213, 32454, 1),
+    "Ankrahmun": (33194, 32853, 8),
+    "PortHope": (32594, 32745, 7),
+    "LibertyBay": (32317, 32826, 7),
+    "Svargrond": (32212, 31132, 7),
+    "Issavi": (33921, 31477, 5),
+    "Farmine": (33023, 31521, 11),
+    "GrayBeach": (33447, 31323, 9),
+}
+#: How far (sqm, same floor) from its temple sqm you still count as in that temple.
+CITY_TEMPLE_SQM = 8
 
 
 # doc: docs/prs/city-travel.md#point-0
@@ -112,6 +134,14 @@ def nearest_city(x: int, y: int, z: int) -> str | None:
         if abs(depot[2] - z) <= 2 and _sqm(depot, (x, y, z)) <= CITY_DEPOT_SQM
     ]
     return min(near)[1] if near else None
+
+
+def temple_city(x: int, y: int, z: int) -> str | None:
+    """The city whose temple (same floor) is within ``CITY_TEMPLE_SQM`` of (x, y, z)."""
+    for city, temple in CITY_TEMPLES.items():
+        if temple[2] == z and _sqm(temple, (x, y, z)) <= CITY_TEMPLE_SQM:
+            return city
+    return None
 
 
 def _ring(x: int, y: int, radius: int) -> list[tuple[int, int, int]]:
