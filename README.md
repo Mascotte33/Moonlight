@@ -228,6 +228,19 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
 
+### Daily rewards on every account
+
+```bash
+python tools/daily_rewards.py                    # every account of the Rotation tab's accounts file
+python tools/daily_rewards.py --account 2 3      # only its second and third account
+python tools/daily_rewards.py --replace-bonus    # Yes when a reward ends a running bonus
+```
+
+Stop the bot and close Tibia first. For each account it logs in, claims every open day of the
+Anniversary Calendar, saves a screenshot to `logs/rewards/<date>/<account>-<character>.png`, logs
+out and closes Tibia. A reward that would end a running temporary bonus stops it, unless
+`--replace-bonus` is given. An account that cannot log in is tried once, skipped and named at the end. `--accounts FILE` takes another accounts file.
+
 ### After a death: blessings, then the hunt again
 
 With **After a death: blessing route** set in the Rotation tab (e.g. `BlessingsFACC`), a death
