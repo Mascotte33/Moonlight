@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
 import cv2
 import numpy as np
 import pytest
 
+import tools.daily_rewards as daily
 from tools.daily_rewards import TEMPLATES, claim_all, find
 
 
@@ -63,3 +67,40 @@ def test_a_claim_that_does_nothing_stops() -> None:
     image = _screen(CALENDAR, ("claim", 100, 200, 1.0))
     with pytest.raises(RuntimeError, match="did not claim"):
         claim_all(lambda: image, lambda _at: None, replace_bonus=False, sleep=lambda _s: None)
+
+
+def test_a_failed_login_is_tried_once_and_the_next_account_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logins: list[int] = []
+    claimed: list[int] = []
+
+    def log_in(*_a: Any, account: int) -> None:
+        logins.append(account)
+        if account == 0:
+            raise RuntimeError("login: the game did not show")
+
+    def claim(_client: Any, number: int, *_a: Any) -> str:
+        claimed.append(number)
+        return f"{number} ok"
+
+    hardware = SimpleNamespace(disconnect=lambda: None)
+    backend = SimpleNamespace(release_all=lambda: None)
+    rotation = SimpleNamespace(accounts_file="x", logout_hotkey="ctrl+l")
+    monkeypatch.setattr(daily, "load_real_config", lambda: SimpleNamespace(window_title="Tibia"))
+    monkeypatch.setattr(daily, "rotation_for", lambda *_a: rotation)
+    monkeypatch.setattr(daily, "load_accounts", lambda *_a, **_k: [1, 2])
+    monkeypatch.setattr("moonlight.x11.find_window", lambda _t: None)
+    monkeypatch.setattr(daily, "HardwareController", lambda: hardware)
+    monkeypatch.setattr(daily, "make_backend", lambda *_a: backend)
+    monkeypatch.setattr(
+        "moonlight.perception.capture.ScreenCapture",
+        lambda **_k: SimpleNamespace(close=lambda: None),
+    )
+    monkeypatch.setattr(daily, "log_in", log_in)
+    monkeypatch.setattr(daily, "one_account", claim)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    with pytest.raises(SystemExit, match="NOT claimed on account 1"):
+        daily.main([])
+    assert logins == [0, 1] and claimed == [2]
+    assert "2 ok" in capsys.readouterr().out

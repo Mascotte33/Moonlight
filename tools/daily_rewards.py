@@ -15,6 +15,7 @@ close Tibia. Buttons are found by their pictures (``data/templates/rewards``).
 A reward that would end a running temporary bonus asks "Replace Active Bonus?".
 Without ``--replace-bonus`` the tool stops there and leaves the box open. It
 also stops, the client left as it is, when anything else is not as expected.
+An account that cannot log in is tried once, skipped and named at the end.
 """
 
 from __future__ import annotations
@@ -172,32 +173,47 @@ def wait_for(what: Callable[[], bool], limit: float) -> bool:
     return True
 
 
-def one_account(client: Client, number: int, logout: str, out: Path, replace_bonus: bool) -> str:
-    """Claim, screenshot, close, log out and close Tibia; the line to print."""
-    name = client.character() or f"account {number}"
-    if not wait_for(lambda: bool(find(client.look(), "calendar")), CALENDAR_WAIT):
-        raise RuntimeError(f"{name}: the calendar did not show")
+def close_client(client: Client, name: str) -> None:
+    """Close Tibia on its login screen."""
+    if x11.find_window("Tibia") is None:
+        return
+    if client.character() is not None:
+        raise RuntimeError(f"{name}: still in game, Tibia left open")
+    client.press("alt+f4")
+    if not wait_for(lambda: x11.find_window("Tibia") is None, 20.0):
+        raise RuntimeError(f"{name}: Tibia did not close")
+
+
+def claim_and_close(client: Client, number: int, name: str, out: Path, replace_bonus: bool) -> str:
+    """Claim on the open calendar, save the screenshot, close it; what was done."""
     time.sleep(1.0)
     claimed = claim_all(client.look, client.click, replace_bonus=replace_bonus)
-    image = client.look()
+    close = find(client.look(), "close")
     file = out / f"{number}-{re.sub(r'[^A-Za-z0-9]+', '-', name)}.png"
     out.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(file), client.look(TITLE_BAR))
-    close = find(image, "close")
+    if not cv2.imwrite(str(file), client.look(TITLE_BAR)):
+        raise RuntimeError(f"{name}: could not save {file}")
     if not close:
         raise RuntimeError(f"{name}: no Close button")
     client.click(close[0])
     if not wait_for(lambda: not find(client.look(), "calendar"), 5.0):
         raise RuntimeError(f"{name}: the calendar did not close")
+    return f"claimed {claimed}, {file}"
+
+
+def one_account(client: Client, number: int, logout: str, out: Path, replace_bonus: bool) -> str:
+    """Claim, screenshot, close, log out and close Tibia; the line to print."""
+    name = client.character() or f"account {number}"
+    if wait_for(lambda: bool(find(client.look(), "calendar")), CALENDAR_WAIT):
+        what = claim_and_close(client, number, name, out, replace_bonus)
+    else:  # it opens by itself only while a reward is open (2026-12-21)
+        what = "the calendar did not open: no reward to claim"
     client.press(logout)
     if not wait_for(lambda: client.character() is None, 15.0):
         raise RuntimeError(f"{name}: did not log out")
     time.sleep(2.0)
-    client.press("alt+f4")
-    if not wait_for(lambda: x11.find_window("Tibia") is None, 20.0):
-        raise RuntimeError(f"{name}: Tibia did not close")
-    what = f"claimed {claimed}" if claimed else "nothing open to claim"
-    return f"{number} {name}: {what}, {file}"
+    close_client(client, name)
+    return f"{number} {name}: {what}"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -218,6 +234,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from moonlight.perception.capture import ScreenCapture
 
+    failed: list[int] = []
     out = OUT / date.today().isoformat()
     hardware = HardwareController()
     capture = ScreenCapture(window_title=cfg.window_title)
@@ -225,15 +242,16 @@ def main(argv: list[str] | None = None) -> None:
         backend = make_backend(cfg, hardware)
         try:
             for number in numbers:
+                client = Client(backend)
                 try:
                     log_in(rotation, capture, backend, print, account=number - 1)
                 except RuntimeError as exc:
-                    # 2026-12-21: one login left the fields empty, no error shown. Once
-                    # only: more wrong tries could lock the account.
-                    print(f"{exc}; trying once more", flush=True)
-                    time.sleep(5.0)
-                    log_in(rotation, capture, backend, print, account=number - 1)
-                client = Client(backend)
+                    # No second try: it is mostly a wrong password (2026-12-21), and
+                    # wrong tries can lock the account.
+                    print(f"{number}: {exc}; are its email and password right?", flush=True)
+                    failed.append(number)
+                    close_client(client, f"account {number}")
+                    continue
                 line = one_account(client, number, rotation.logout_hotkey, out, args.replace_bonus)
                 print(line, flush=True)
                 time.sleep(3.0)
@@ -244,6 +262,8 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         hardware.disconnect()
         capture.close()
+    if failed:
+        sys.exit(f"daily rewards: NOT claimed on account {', '.join(map(str, failed))}")
     print("daily rewards: done")
 
 

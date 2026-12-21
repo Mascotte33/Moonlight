@@ -239,7 +239,7 @@ python tools/daily_rewards.py --replace-bonus    # Yes when a reward ends a runn
 Stop the bot and close Tibia first. For each account it logs in, claims every open day of the
 Anniversary Calendar, saves a screenshot to `logs/rewards/<date>/<account>-<character>.png`, logs
 out and closes Tibia. A reward that would end a running temporary bonus stops it, unless
-`--replace-bonus` is given. `--accounts FILE` takes another accounts file.
+`--replace-bonus` is given. An account that cannot log in is tried once, skipped and named at the end. `--accounts FILE` takes another accounts file.
 
 ### After a death: blessings, then the hunt again
 
