@@ -694,6 +694,103 @@ def log_in(
     )
 
 
+# doc: docs/prs/daily-rewards.md#reward-run
+def verified_click(
+    backend: Any,
+    cursor: Callable[[], tuple[int, int] | None],
+    screen: tuple[int, int, int, int],
+    sleep: Callable[[float], None] = time.sleep,
+) -> Callable[[int, int], None]:
+    """Click at a screen pixel only once the real cursor stands on it (within
+    2 px): the move is retried, and a cursor that never gets there raises
+    RuntimeError instead of clicking elsewhere (the calendar's Close was
+    missed by 12 px, 2026-12-20)."""
+    from moonlight.hardware.input import ABS_MAX
+
+    left, top, width, height = screen
+
+    def click(x: int, y: int) -> None:
+        ax = ((x - left) * (ABS_MAX + 1) + width // 2) // width
+        ay = ((y - top) * (ABS_MAX + 1) + height // 2) // height
+        at: tuple[int, int] | None = None
+        for _ in range(CLICK_TRIES):
+            backend.mouse_to(ax, ay)
+            sleep(0.2)
+            at = cursor()
+            if at is not None and abs(at[0] - x) <= 2 and abs(at[1] - y) <= 2:
+                backend.click(ClickSide.LEFT)
+                sleep(0.3)
+                return
+        raise RuntimeError(f"the cursor stopped at {at}, not on {x},{y}")
+
+    return click
+
+
+#: Moves before a click gives up on its spot.
+CLICK_TRIES = 6
+
+
+def reward_io(
+    cfg: BotConfig,
+    hardware: HardwareController,
+    log: Callable[[str], None],
+    stop: Callable[[], bool],
+) -> tuple[Any, Callable[[], None]]:
+    """The real :class:`~moonlight.accounts.rewards.RewardIO` (Arduino, screen,
+    Tibia) and the call that releases it. The bot must not hold the Arduino.
+
+    Raises:
+        ValueError: When no accounts file is picked.
+    """
+    import mss
+    import numpy as np
+
+    from moonlight.accounts.recorder import accounts_path
+    from moonlight.accounts.rewards import RewardIO
+    from moonlight.core.wiring import _absolute_screen
+    from moonlight.perception.capture import TIBIA_WINDOW_TITLE, ScreenCapture
+    from moonlight.perception.cursor import screen_cursor
+    from moonlight.perception.stamina import StaminaReader
+    from moonlight.scripts.rotation import RotationConfig
+
+    path = accounts_path(cfg)
+    if path is None:
+        raise ValueError("no accounts file: pick one in the Rotation tab")
+    kept = cfg.rotation if cfg.rotation is not None else cfg.off.get("rotation")
+    rotation = replace(
+        kept if isinstance(kept, RotationConfig) else RotationConfig(), accounts_file=path
+    )
+    screen = _absolute_screen()
+    capture = ScreenCapture(window_title=cfg.window_title)
+    sct = mss.MSS()
+    backend = make_backend(cfg, hardware)
+    region = dict(zip(("left", "top", "width", "height"), screen, strict=True))
+
+    def grab() -> Any:
+        return np.asarray(sct.grab(region))[..., 2::-1].copy()  # BGRA to RGB
+
+    def close() -> None:
+        try:
+            backend.release_all()
+        finally:
+            capture.close()
+            sct.close()
+
+    io = RewardIO(
+        log_in=lambda index: log_in(rotation, capture, backend, log, account=index),
+        grab=grab,
+        click=verified_click(backend, screen_cursor, screen),
+        press=backend.press_combo,
+        in_game=lambda: _in_game(capture),
+        client_open=lambda: WINDOWS.open(TIBIA_WINDOW_TITLE),
+        read_stamina=lambda: StaminaReader(capture.get_frame).minutes(),
+        logout_hotkey=rotation.logout_hotkey,
+        stop=stop,
+        log=log,
+    )
+    return io, close
+
+
 def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str], None]) -> None:
     """Open Tibia and log the first account in when the game does not show yet."""
     from moonlight.perception.capture import TIBIA_WINDOW_TITLE

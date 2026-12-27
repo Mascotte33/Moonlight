@@ -8,7 +8,16 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 COMMANDS = frozenset(
-    {"pause", "resume", "stop", "estop", "reload_config", "get_snapshot", "heartbeat"}
+    {
+        "pause",
+        "resume",
+        "stop",
+        "estop",
+        "reload_config",
+        "get_snapshot",
+        "heartbeat",
+        "claim_rewards",
+    }
 )
 _FIELDS = frozenset({"schema_version", "id", "cmd", "args"})
 

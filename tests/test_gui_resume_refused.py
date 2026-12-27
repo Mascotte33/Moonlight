@@ -33,6 +33,7 @@ def gui(ctrl: SimpleNamespace, calls: list[str], swap_to: SimpleNamespace | None
 
     return SimpleNamespace(
         ctx=ctx,
+        rewards=SimpleNamespace(running=False, stop=lambda: None),
         _held=True,
         apply_config=apply_config,
         start_bot=lambda **_kw: calls.append("start"),

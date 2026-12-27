@@ -469,6 +469,7 @@ def _app_with(
         ),
         log=SimpleNamespace(info=lambda _: None),
         _retry_at=1e18,
+        rewards=SimpleNamespace(running=False, stop=lambda: None),
         _standby=None,
         _held=False,
         _layout_lost=GuiApp._layout_lost,
