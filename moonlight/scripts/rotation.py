@@ -232,9 +232,27 @@ class Rotation:
         self.client_closed = False
         #: No account logged in or the client would not restart: the loop alarms and stops.
         self.failed = False
+        # doc: docs/prs/accounts-list.md#waiting-list
+        #: A full world's queue box shows: the login waits, it has not failed.
+        self.waiting_list: Callable[[], bool] = lambda: False
+        # doc: docs/prs/accounts-list.md#character-list
+        #: Called with the login while its character list shows (read and save it).
+        self.on_character_list: Callable[[str], None] | None = None
         #: The last switch logged another character in (it may stand in any town):
         #: the route starts over at point 0. The script runner reads and clears it.
         self.switched = False
+
+    # doc: docs/prs/accounts-list.md#reorder
+    def reload_accounts(self) -> None:
+        """Read the accounts file again: the Rotation tab may have reordered it
+        (the playing index moved with its account). A bad file keeps the old list."""
+        assert self.config.accounts_file is not None
+        try:
+            accounts = load_accounts(self.config.accounts_file)
+        except ValueError as exc:
+            log.warning("rotation: %s; keeping the accounts read before", exc)
+            return
+        self.accounts, self.index = accounts, load_playing(len(accounts))
 
     def refill_due(self, last_stamina_minutes: int | None) -> bool:
         """True once per account when the last stamina read is low: send the character to town."""
@@ -246,8 +264,12 @@ class Rotation:
 
     def run(self, bot: Bot) -> Generator[object, None, None]:
         """The ``account_rotate`` script: log out, restart Tibia, log the next in."""
-        if not stamina_is_low(bot.stamina()):
+        stamina = bot.stamina()
+        if not stamina_is_low(stamina):
             return
+        if stamina is not None:
+            bot.record_stamina(stamina)  # the offline regeneration counts from here
+        self.reload_accounts()
         yield bot.press(self.config.logout_hotkey)
         if not (yield from self._wait(bot, in_game=False, limit=LOGOUT_WAIT)):
             log.warning("rotation: still in game after logout, staying on this account")
@@ -304,6 +326,7 @@ class Rotation:
         """The ``relogin`` script: log the playing account back in after the server
         save (waits for it to end; retried while it runs long)."""
         self._unread_since = None
+        self.reload_accounts()
         log.warning(
             "rotation: logged out by the server save, account %d logs in again", self.index + 1
         )
@@ -380,6 +403,8 @@ class Rotation:
         yield [*bot.press("ctrl+a"), *bot.type(acc.login, secret=True), *bot.press("tab")]
         yield [*bot.press("ctrl+a"), *bot.type(acc.password, secret=True), *bot.press("enter")]
         yield 3  # the character list opens
+        if self.on_character_list is not None:
+            self.on_character_list(acc.login)
         yield [c for k in ["up"] * LIST_TOP + ["enter"] for c in bot.press(k)]  # the first one
 
     def _wait_for_window(self, *, present: bool, limit: float) -> Generator[object, None, bool]:
@@ -395,6 +420,7 @@ class Rotation:
         """Wait until the game shows (or is gone for :data:`GONE_FOR` s); False after *limit*."""
         end = self._clock() + limit
         since: float | None = None
+        queued = False
         while self._clock() < end:
             if bot.in_game == in_game:
                 if in_game:
@@ -404,6 +430,12 @@ class Rotation:
                     return True
             else:
                 since = None
+                if in_game and self.waiting_list():
+                    # doc: docs/prs/accounts-list.md#waiting-list
+                    if not queued:
+                        log.info("rotation: the world is full, waiting in its queue")
+                        queued = True
+                    end = self._clock() + limit  # a queue is no failure: wait it out
             yield 0.2
         return False
 
@@ -423,6 +455,8 @@ def login_on_start(
     clock: Callable[[], float] = time.monotonic,
     account: int | None = None,
     wall: Callable[[], datetime] | None = None,
+    waiting_list: Callable[[], bool] = lambda: False,
+    on_character_list: Callable[[str], None] | None = None,
 ) -> None:
     """Before Start calibrates: open Tibia and log the playing account in.
 
@@ -434,6 +468,9 @@ def login_on_start(
     picks the account instead (``tools/login.py``). During the server save
     it waits until :data:`SAVE_UNTIL` first, and a login that fails before
     :data:`SAVE_RETRY_UNTIL` is tried again every :data:`SAVE_RETRY_WAIT` s.
+    While *waiting_list* (a full world's queue) shows, the login waits and
+    has not failed; *on_character_list* gets the login while its character
+    list shows.
 
     Raises:
         RuntimeError: When the client does not start or the game does not show.
@@ -488,9 +525,17 @@ def login_on_start(
         finally:
             quiet(False)
         sleep(3.0)  # the character list opens
+        if on_character_list is not None:
+            on_character_list(chosen.login)
         keys(["up"] * LIST_TOP + ["enter"])  # the first character
         end = clock() + LOGIN_WAIT
+        queued = False
         while not in_game() and clock() <= end:
+            if waiting_list():  # doc: docs/prs/accounts-list.md#waiting-list
+                if not queued:
+                    log_info("login: the world is full, waiting in its queue")
+                    queued = True
+                end = clock() + LOGIN_WAIT  # a queue is no failure: wait it out
             sleep(0.5)
         if in_game():
             break

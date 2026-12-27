@@ -857,6 +857,10 @@ def build_modules(
         )
         m.scripts.settings = live
     m.scripts.timers = config.scripts.timers()
+    from moonlight.accounts.recorder import accounts_path, stamina_recorder
+
+    accounts = accounts_path(config)
+    m.scripts.record_stamina = stamina_recorder(lambda: accounts)
     if config.rotation is None:
         m.scripts.rotation = None
     elif m.scripts.rotation is None or not same("rotation"):
@@ -865,6 +869,11 @@ def build_modules(
         m.scripts.rotation = Rotation(
             config.rotation, clock=clock or time.monotonic, window_title=config.window_title
         )
+        if screen_grab is not None:
+            from moonlight.accounts.recorder import login_watchers
+
+            rotation = m.scripts.rotation
+            rotation.waiting_list, rotation.on_character_list = login_watchers(screen_grab)
     from moonlight.extras.extras import Extras, forget_ring, remembered_ring
 
     if prev is not None and prev.extras is not None and same("extras"):

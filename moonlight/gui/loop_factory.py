@@ -674,9 +674,11 @@ def log_in(
     """
     import subprocess
 
+    from moonlight.accounts.recorder import login_watchers
     from moonlight.perception.capture import TIBIA_WINDOW_TITLE, focus_window
     from moonlight.scripts.rotation import login_on_start
 
+    waiting_list, on_character_list = login_watchers(capture.get_frame)
     login_on_start(
         rotation,
         window_open=lambda: WINDOWS.open(TIBIA_WINDOW_TITLE),
@@ -687,6 +689,8 @@ def log_in(
         quiet=lambda on: _quiet(backend, on),
         log_info=log,
         account=account,
+        waiting_list=waiting_list,
+        on_character_list=on_character_list,
     )
 
 

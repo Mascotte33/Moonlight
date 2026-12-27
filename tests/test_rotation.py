@@ -299,3 +299,72 @@ def test_a_server_save_running_long_retries_the_same_account(tmp_path: Path) -> 
     assert not rot.failed and r.running is not None  # never gives up while it may be the save
     assert inp.sent_lines.count("K shift+a") == 0  # account A (Abc1) is never tried
     assert inp.sent_lines.count("K shift+x") >= 2  # B's password typed again
+
+
+# doc: docs/prs/accounts-list.md#stamina-now
+def test_the_stamina_is_saved_before_the_rotation_logs_out(tmp_path: Path) -> None:
+    r, _, clock, client = setup(tmp_path, 100)
+    saved: list[int] = []
+    r.record_stamina = saved.append
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.5, client)
+    assert saved == [100] and inp.sent_lines == ["K ctrl+l"]
+
+
+def test_the_five_minute_stamina_read_is_saved(tmp_path: Path) -> None:
+    r, _, clock, _ = setup(tmp_path, 2400)
+    saved: list[int] = []
+    r.record_stamina = saved.append
+    r.log_stamina()
+    r.log_stamina()  # within 5 min: not read again
+    clock.now += 301
+    r.log_stamina()
+    assert saved == [2400, 2400]
+    r.stamina = lambda: None
+    clock.now += 301
+    r.log_stamina()  # unread: nothing saved
+    assert saved == [2400, 2400]
+
+
+# doc: docs/prs/accounts-list.md#waiting-list
+def test_the_switch_waits_in_a_full_worlds_queue(tmp_path: Path) -> None:
+    r, rot, clock, client = setup(tmp_path, 100)
+    queued = {"on": True}
+    rot.waiting_list = lambda: queued["on"]
+    lists: list[str] = []
+    rot.on_character_list = lists.append
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.5, client)
+    play(r, inp, clock, False, 16, client)  # logged out, the login typed, now queued
+    play(r, inp, clock, False, 120, client)  # 2 min in the queue: far over LOGIN_WAIT
+    assert r.running == "account_rotate" and not rot.failed
+    assert inp.sent_lines.count("K esc") == 1  # no "failed" Esc, no other account tried
+    queued["on"] = False
+    play(r, inp, clock, True, 1, client)
+    assert r.running is None and rot.index == 1 and not rot.failed
+    assert lists == ["d_e-f@x.io"]
+
+
+# doc: docs/prs/accounts-list.md#reorder
+def test_a_reorder_while_hunting_is_taken_at_the_next_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from moonlight.accounts.accounts_file import move_account
+    from moonlight.scripts import rotation as rotation_module
+
+    monkeypatch.setattr(rotation_module, "PLAYING_FILE", tmp_path / "playing.json")
+    r, rot, clock, client = setup(tmp_path, 100)
+    path = tmp_path / "accounts.txt"
+    path.write_text("Abc1 Pw9\nd_e-f@x.io XY\nThird P3\n", encoding="utf-8")
+    rot.reload_accounts()
+    assert rot.index == 0
+    move_account(path, 0, 2)  # the playing Abc1 goes last: d_e-f, Third, Abc1
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.5, client)
+    play(r, inp, clock, False, 16, client)
+    play(r, inp, clock, True, 1, client)
+    assert rot.index == 0 and rot.accounts[0].login == "d_e-f@x.io"  # after Abc1: the first
+    assert "K shift+t" not in inp.sent_lines  # not Third
