@@ -5,6 +5,8 @@ character's level; the Dashboard shows those only for the loaded profile,
 so here every profile gets a row (owner 2026-12-03). A change is saved to
 that profile's file at once; for the loaded profile the bot takes it live.
 The account rotation settings (this PC's) moved here from the Scripts tab.
+Under them, every account of the accounts file: tick, order and what the bot
+knows of it (:mod:`moonlight.gui.accounts_list`).
 """
 
 from __future__ import annotations
@@ -17,9 +19,18 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
+from moonlight.accounts.recorder import accounts_path
 from moonlight.core.config import MACHINE_FILE, BotConfig, ConfigError, file_stamp
+from moonlight.core.state import WorldState
 from moonlight.gui import theme
-from moonlight.gui.loop_factory import CONFIGS_DIR, config_names, config_path, picked_config
+from moonlight.gui.accounts_list import AccountsList
+from moonlight.gui.loop_factory import (
+    CONFIGS_DIR,
+    config_names,
+    config_path,
+    load_real_config,
+    picked_config,
+)
 from moonlight.gui.settings_tab import ROTATION_OPTIONS
 from moonlight.gui.tab_base import Label, Row, Tab, row_button, row_entry, section
 
@@ -148,6 +159,28 @@ class RotationTab(Tab):
                 row, "Browse", partial(self._browse_file, field, title), width=80, pack_left=False
             ).pack(side="right", before=row.pack_slaves()[-1])
 
+        # doc: docs/prs/accounts-list.md#accounts-list
+        accounts = section(parent, "Accounts")
+        accounts.pack(fill="x", padx=10, pady=(4, 4))
+        Label(
+            accounts,
+            text=(
+                "Ticked accounts take part in the daily reward run. Move a row with \u25b2 \u25bc"
+                " or drag its name: the accounts file is reordered, and the rotation takes"
+                " the new order at its next switch. Stamina is the last read plus what"
+                " regenerated offline since."
+            ),
+            anchor="w",
+            justify="left",
+            wraplength=520,
+            text_color=theme.TEXT_DIM,
+        ).pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self._accounts = AccountsList(accounts, lambda: accounts_path(load_real_config()))
+        self._accounts.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
+        self._accounts.message.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
+        self._accounts.refresh(force=True)
+        self.ctx.config_listeners.append(lambda: self._accounts.refresh(force=True))
+
         box = section(parent, "Profiles")
         box.pack(fill="x", padx=10, pady=(4, 10))
         Label(
@@ -172,6 +205,9 @@ class RotationTab(Tab):
         self.lbl_msg.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
         self._fill_profiles()
         self.ctx.config_listeners.append(self._fill_profiles)
+
+    def on_poll(self, snap: WorldState) -> None:
+        self._accounts.refresh(in_game=snap.screen_ok)
 
     def _browse_file(self, field: str, title: str) -> None:
         name = filedialog.askopenfilename(title=title)

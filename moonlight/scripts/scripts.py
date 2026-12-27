@@ -282,6 +282,12 @@ class Bot:
             raise ValueError("run_again_in takes seconds > 0")
         self._runner.run_again_in_seconds = seconds
 
+    def record_stamina(self, minutes: int) -> None:
+        """Save *minutes* as the playing account's stamina now (before a logout)."""
+        record = self._runner.record_stamina
+        if record is not None:
+            record(minutes)
+
     def count(self, potion: str) -> int | None:
         """The action-bar total of ``"health"`` or ``"mana"`` potions; None when unknown."""
         if potion not in ("health", "mana"):
@@ -447,6 +453,9 @@ class ScriptRunner:
         self._stamina_logged_at: float | None = None
         #: The last stamina read (minutes) for the dashboard; None when unread.
         self.last_stamina_minutes: int | None = None
+        # doc: docs/prs/accounts-list.md#stamina-now
+        #: Saves a stamina read for the playing account (the Rotation tab's list).
+        self.record_stamina: Callable[[int], None] | None = None
         #: Ticked scripts: (name, pause in seconds after it ended), in order.
         self.timers = timers or []
         self._clock = clock
@@ -777,6 +786,8 @@ class ScriptRunner:
             return
         self._stamina_logged_at = now
         self.last_stamina_minutes = self.stamina()
+        if self.last_stamina_minutes is not None and self.record_stamina is not None:
+            self.record_stamina(self.last_stamina_minutes)
 
     def step(self, snap: WorldState, input: InputBackend) -> bool:  # noqa: A002
         """One tick of the running script: one command, a wait, or the script's next yield.
