@@ -85,6 +85,9 @@ class RewardIO:
     in_game: Callable[[], bool]
     client_open: Callable[[], bool]
     read_stamina: Callable[[], int | None]
+    #: Bring Tibia to the front; False when it is still not in front. No key
+    #: or click goes out while another window is over the client.
+    front: Callable[[], bool] = lambda: True
     logout_hotkey: str = "ctrl+l"
     stop: Callable[[], bool] = lambda: False
     sleep: Callable[[float], None] = time.sleep
@@ -179,6 +182,7 @@ def _wait(io: RewardIO, done: Callable[[], bool], seconds: float) -> bool:
     end = io.clock() + seconds
     while True:
         _check(io)
+        io.front()  # a window over the client hides what is waited for
         if done():
             return True
         if io.clock() >= end:
@@ -188,7 +192,7 @@ def _wait(io: RewardIO, done: Callable[[], bool], seconds: float) -> bool:
 
 def _one(io: RewardIO, index: int, login: str, info_file: Path) -> int:
     """Claim account *index*'s rewards; the number claimed. Leaves Tibia closed."""
-    _close_client(io)
+    _leave(io)  # a character still in game is logged out before Tibia closes
     io.log(f"rewards: account {index + 1}: logging in")
     try:
         io.log_in(index)
@@ -255,7 +259,13 @@ def _answer_replace(io: RewardIO) -> None:
         raise _Failed("the calendar did not come back after Yes")
 
 
+def _in_front(io: RewardIO) -> None:
+    if not io.front():
+        raise _Failed("Tibia is not in front, another window covers it")
+
+
 def _click(io: RewardIO, x: int, y: int) -> None:
+    _in_front(io)
     try:
         io.click(x, y)
     except RuntimeError as exc:
@@ -266,6 +276,7 @@ def _leave(io: RewardIO) -> None:
     """Log out when in game, then close Tibia and wait until it is gone."""
     try:
         if io.client_open() and io.in_game():
+            _in_front(io)
             io.press("esc")
             io.press(io.logout_hotkey)
             if not _wait_plain(io, lambda: not io.in_game(), LOGOUT_WAIT):
@@ -278,6 +289,8 @@ def _leave(io: RewardIO) -> None:
 def _close_client(io: RewardIO) -> None:
     if not io.client_open():
         return
+    if not io.front():  # Alt+F4 would close whatever window is in front
+        raise _ClientStuck("Tibia is not in front, so it was left open")
     io.press("alt+f4")
     if not _wait_plain(io, lambda: not io.client_open(), CLOSE_WAIT):
         raise _ClientStuck("Tibia did not close")
@@ -298,7 +311,7 @@ def _save_failure(io: RewardIO, folder: Path, index: int) -> None:
     try:
         frame = io.grab()
         folder.mkdir(parents=True, exist_ok=True)
-        name = f"{io.now():%Y-%m-%d_%H%M%S}_account-{index + 1}.png"
+        name = f"{io.now().astimezone():%Y-%m-%d_%H%M%S}_account-{index + 1}.png"
         cv2.imwrite(str(folder / name), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
         io.log(f"rewards: screen saved as {folder / name}")
     except Exception as exc:  # noqa: BLE001 - the failure itself is what matters

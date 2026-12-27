@@ -691,7 +691,27 @@ def log_in(
         account=account,
         waiting_list=waiting_list,
         on_character_list=on_character_list,
+        front=tibia_in_front,
     )
+
+
+def tibia_in_front() -> bool:
+    """The Tibia client is the window in front."""
+    from moonlight.perception.capture import TIBIA_WINDOW_TITLE
+
+    return WINDOWS.focused(TIBIA_WINDOW_TITLE, lambda: WINDOWS.find(TIBIA_WINDOW_TITLE))
+
+
+def bring_tibia_front(sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Focus the Tibia client when another window is in front; True once it is."""
+    from moonlight.perception.capture import TIBIA_WINDOW_TITLE, focus_window
+
+    if tibia_in_front():
+        return True
+    if not focus_window(TIBIA_WINDOW_TITLE):
+        return False
+    sleep(0.5)
+    return tibia_in_front()
 
 
 # doc: docs/prs/daily-rewards.md#reward-run
@@ -783,6 +803,7 @@ def reward_io(
         press=backend.press_combo,
         in_game=lambda: _in_game(capture),
         client_open=lambda: WINDOWS.open(TIBIA_WINDOW_TITLE),
+        front=bring_tibia_front,
         read_stamina=lambda: StaminaReader(capture.get_frame).minutes(),
         logout_hotkey=rotation.logout_hotkey,
         stop=stop,

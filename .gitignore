@@ -57,3 +57,8 @@ data/loot_backpack.png
 data/drop_items/
 scripts/skip_depo_break
 data/assets/
+
+# Daily-reward run: screens of failed accounts, the remote request, thread dumps
+data/reward_failures/
+data/claim_rewards.request
+logs/

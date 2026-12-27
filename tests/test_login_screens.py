@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,7 +89,11 @@ def playing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def run_login(
-    tmp_path: Path, in_game_at: float, queue_until: float
+    tmp_path: Path,
+    in_game_at: float,
+    queue_until: float,
+    front: Callable[[float], bool] = lambda _t: True,
+    pressed: list[str] | None = None,
 ) -> tuple[Clock, list[str], list[str]]:
     path = tmp_path / "accounts.txt"
     path.write_text("first pw1\n", encoding="utf-8")
@@ -101,14 +106,15 @@ def run_login(
         start_client=lambda exe: None,
         focus_client=lambda: True,
         in_game=lambda: clock.now >= in_game_at,
-        press=lambda combo: None,
+        press=(pressed if pressed is not None else []).append,
         quiet=lambda on: None,
         log_info=logs.append,
         sleep=clock.sleep,
         clock=clock,
         wall=lambda: datetime(2026, 12, 27, 12, tzinfo=UTC),
-        waiting_list=lambda: clock.now < queue_until,
+        waiting_list=lambda: clock.now < queue_until and front(clock.now),
         on_character_list=lists.append,
+        front=lambda: front(clock.now),
     )
     return clock, logs, lists
 
@@ -124,3 +130,20 @@ def test_a_login_in_the_queue_waits_until_it_gets_in(tmp_path: Path) -> None:
 def test_without_a_queue_a_login_still_fails_after_its_wait(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="did not show"):
         run_login(tmp_path, in_game_at=10_000, queue_until=0)
+
+
+def test_a_window_over_the_queue_does_not_fail_the_login(tmp_path: Path) -> None:
+    # Another window covers the client from 100 s to 400 s, hiding the queue
+    # box (2026-12-27: the run gave up on a covered queue).
+    def front(now: float) -> bool:
+        return not 100 <= now < 400
+
+    clock, logs, _ = run_login(tmp_path, in_game_at=600, queue_until=599, front=front)
+    assert logs[-1] == "login: in game" and clock.now >= 600
+
+
+def test_no_key_is_typed_while_another_window_is_in_front(tmp_path: Path) -> None:
+    pressed: list[str] = []
+    with pytest.raises(RuntimeError, match="not in front"):
+        run_login(tmp_path, in_game_at=600, queue_until=0, front=lambda _t: False, pressed=pressed)
+    assert pressed == []  # the password never went to the other window

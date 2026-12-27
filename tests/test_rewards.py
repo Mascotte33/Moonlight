@@ -53,6 +53,15 @@ def test_the_progress_is_read() -> None:
 
 
 @needs_tesseract
+@needs_tesseract
+def test_the_light_ring_around_the_progress_is_not_read_as_a_digit() -> None:
+    # 2026-12-28: "20" and "24" read as "203" and "243".
+    frame = calendar()
+    x, y = reward_calendar.calendar_at(frame) or (0, 0)
+    cv2.circle(frame, (x + 275, y + 81), 17, (200, 200, 200), 1)
+    assert reward_calendar.progress(frame) == 18
+
+
 def test_the_replace_question_s_yes_is_found() -> None:
     frame = np.full((600, 800, 3), 60, np.uint8)
     cv2.putText(frame, "Replace Active Bonus?", (260, 260), cv2.FONT_HERSHEY_PLAIN, 1, (200,) * 3)
@@ -200,7 +209,9 @@ def test_a_failed_login_is_unticked_with_a_screen_and_the_run_goes_on(
     assert result.claimed == {2: 1, 3: 1}
     first = load_infos(info)[account_key("a1")]
     assert not first.ticked and first.last_result.startswith("failed: could not log in")
-    assert [p.name for p in (tmp_path / "fail").iterdir()] == ["2026-12-27_200000_account-1.png"]
+    assert [p.name for p in (tmp_path / "fail").iterdir()] == [
+        f"{NOW.astimezone():%Y-%m-%d_%H%M%S}_account-1.png"
+    ]  # local time
     assert not client.running or client.account == 1  # Tibia was closed after the failure
     assert result.playing == 1  # the first ticked account that worked
 
@@ -268,3 +279,32 @@ def test_a_reward_that_stays_open_is_not_clicked_forever(
     io.click = lambda x, y: None  # nothing takes
     result = run_rewards(io, accounts, info, tmp_path / "fail")
     assert result.failed[1] == "a Claim click does not take"
+
+
+def test_a_covered_client_is_brought_to_the_front(
+    monkeypatch: pytest.MonkeyPatch, files: tuple[Path, Path], tmp_path: Path
+) -> None:
+    accounts, info = files
+    client = Client(open_rewards={0: 1, 1: 1, 2: 1})
+    io = world(monkeypatch, client)
+    calls: list[int] = []
+
+    def front() -> bool:
+        calls.append(1)
+        return True
+
+    io.front = front
+    result = run_rewards(io, accounts, info, tmp_path / "fail")
+    assert result.claimed == {1: 1, 2: 1, 3: 1} and calls
+
+
+def test_alt_f4_never_goes_to_another_window(
+    monkeypatch: pytest.MonkeyPatch, files: tuple[Path, Path], tmp_path: Path
+) -> None:
+    accounts, info = files
+    client = Client(open_rewards={0: 1, 1: 1, 2: 1})
+    io = world(monkeypatch, client)
+    io.front = lambda: False
+    result = run_rewards(io, accounts, info, tmp_path / "fail")
+    assert "alt+f4" not in client.pressed and "ctrl+l" not in client.pressed
+    assert client.clicks == [] and result.stopped

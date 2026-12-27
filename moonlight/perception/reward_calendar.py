@@ -52,7 +52,9 @@ _GREY = 60  # ... and its channels within this of each other
 #: x from, x to, y from, y to.
 _BOX = (-400, 520, -10, 560)
 #: The progress number in its circle, from the title's top-left.
-_PROGRESS = (258, 290, 67, 97)
+_PROGRESS = (248, 300, 62, 102)
+#: Below this the progress badge's disc is dark (its digits and ring are light).
+_DISC = 70
 #: Where the "Replace Active Bonus?" box may stand: the middle of the screen.
 _DIALOG = (0.25, 0.75, 0.25, 0.75)
 _SCALE = 4
@@ -133,10 +135,18 @@ def progress(frame: np.ndarray) -> int | None:
     # Its digits are thin: a plain brightness cut keeps them whole (the light-text
     # mask drops their dimmer edge pixels, and "18" read as "16").
     gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-    text = _ocr(
-        ((gray >= _DIGIT) * 255).astype(np.uint8), "--psm 7 -c tessedit_char_whitelist=0123456789"
+    # Only the digits inside the dark disc: the light ring around it read as a
+    # third digit ("20" as "203", 2026-12-28).
+    contours, _ = cv2.findContours(
+        ((gray < _DISC) * 255).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
-    return int(text) if text.isdigit() and int(text) <= 365 else None
+    if not contours:
+        return None
+    disc = np.zeros_like(gray)
+    cv2.drawContours(disc, [max(contours, key=cv2.contourArea)], -1, 255, cv2.FILLED)
+    digits = (gray >= _DIGIT) & (disc > 0)
+    text = _ocr((digits * 255).astype(np.uint8), "--psm 7 -c tessedit_char_whitelist=0123456789")
+    return int(text) if text.isdigit() and len(text) <= 2 else None  # "203": a stray glyph
 
 
 def yes_button(frame: np.ndarray) -> tuple[int, int] | None:
