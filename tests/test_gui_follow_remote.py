@@ -25,6 +25,7 @@ def gui(
     )
     app: Any = SimpleNamespace(
         ctx=ctx,
+        rewards=SimpleNamespace(running=False, stop=lambda: None),
         control=True,
         _held=True,
         _profile_request=None,

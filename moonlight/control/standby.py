@@ -12,6 +12,7 @@ from typing import Any
 
 import zmq
 
+from moonlight.accounts.reward_request import request_rewards
 from moonlight.control.commands import BadCommand, encode_reply, parse
 from moonlight.control.endpoints import Endpoints, private_dir
 from moonlight.control.sd_notify import sd_notify
@@ -94,6 +95,8 @@ class StandbyServer:
                 return f"releasing inputs failed: {exc}"
         elif cmd in ("resume", "reload_config"):
             return CALIBRATING
+        elif cmd == "claim_rewards":
+            request_rewards()  # the GUI starts it when Stop holds the bot
         return None
 
     def step(self) -> dict[str, Any]:

@@ -471,6 +471,7 @@ def login_on_start(
     wall: Callable[[], datetime] | None = None,
     waiting_list: Callable[[], bool] = lambda: False,
     on_character_list: Callable[[str], None] | None = None,
+    front: Callable[[], bool] = lambda: True,
 ) -> None:
     """Before Start calibrates: open Tibia and log the playing account in.
 
@@ -484,7 +485,9 @@ def login_on_start(
     :data:`SAVE_RETRY_UNTIL` is tried again every :data:`SAVE_RETRY_WAIT` s.
     While *waiting_list* (a full world's queue) shows, the login waits and
     has not failed; *on_character_list* gets the login while its character
-    list shows.
+    list shows. *front* tells whether the client is in front: no key goes
+    out while another window covers it (a password typed there would land
+    in that window), and a covered queue box is waited on, not a failure.
 
     Raises:
         RuntimeError: When the client does not start or the game does not show.
@@ -525,6 +528,11 @@ def login_on_start(
     log_info(f"login: logging account {playing + 1} in")
 
     def keys(combos: list[str]) -> None:
+        if not front():
+            focus_client()
+            sleep(1.0)
+            if not front():
+                raise RuntimeError("login: Tibia is not in front, another window covers it")
         for combo in combos:
             press(combo)
             sleep(typing_gap())
@@ -545,7 +553,10 @@ def login_on_start(
         end = clock() + LOGIN_WAIT
         queued = False
         while not in_game() and clock() <= end:
-            if waiting_list():  # doc: docs/prs/accounts-list.md#waiting-list
+            if not front():  # covered: the queue box cannot be seen, refocus
+                if focus_client():
+                    end = clock() + LOGIN_WAIT
+            elif waiting_list():  # doc: docs/prs/accounts-list.md#waiting-list
                 if not queued:
                     log_info("login: the world is full, waiting in its queue")
                     queued = True

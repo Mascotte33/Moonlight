@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import zmq
 
+from moonlight.accounts.reward_request import request_rewards
 from moonlight.control.commands import BadCommand, Command, encode_reply, parse
 from moonlight.control.endpoints import Endpoints, private_dir
 from moonlight.control.sd_notify import sd_notify
@@ -133,6 +134,9 @@ class ControlServer:
             return self.rules.resume(loop)
         elif command.cmd == "reload_config":
             return self._reload()
+        elif command.cmd == "claim_rewards":
+            # doc: docs/prs/daily-rewards.md#ask-claude
+            request_rewards()  # the GUI starts it when Stop holds the bot
         return None
 
     def _reload(self) -> str | None:

@@ -469,6 +469,7 @@ def _app_with(
         ),
         log=SimpleNamespace(info=lambda _: None),
         _retry_at=1e18,
+        rewards=SimpleNamespace(running=False, stop=lambda: None),
         _standby=None,
         _held=False,
         _layout_lost=GuiApp._layout_lost,
@@ -758,7 +759,9 @@ def test_a_bad_accounts_file_is_no_failed_login(
     cfg: Any = SimpleNamespace(rotation=RotationConfig(accounts_file=accounts))
     backend = SimpleNamespace(press_combo=lambda _k: None)
     with pytest.raises(ValueError, match="expected 'login password'"):
-        loop_factory._login_first(cfg, None, backend, lambda _: None)
+        loop_factory._login_first(
+            cfg, SimpleNamespace(get_frame=lambda: None), backend, lambda _: None
+        )
     assert loop_factory._login_failed is False
 
 

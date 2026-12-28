@@ -139,6 +139,19 @@ def _level(text: str) -> int:
     return int(text)
 
 
+#: The reward run's button.
+CLAIM_TEXT = "Claim daily rewards"
+
+
+def claim_button_state(ready: bool, running: bool) -> tuple[str, bool, str]:
+    """The reward button's (text, enabled, note under it)."""
+    if running:
+        return "Claiming\u2026", False, "Stop or F12 ends the run after its current step"
+    if ready:
+        return CLAIM_TEXT, True, ""
+    return CLAIM_TEXT, False, "Stop the bot first: the run needs the Arduino"
+
+
 class RotationTab(Tab):
     """Every profile with its level range and Cavebot Rotate tick; account rotation."""
 
@@ -177,7 +190,21 @@ class RotationTab(Tab):
         ).pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
         self._accounts = AccountsList(accounts, lambda: accounts_path(load_real_config()))
         self._accounts.pack(fill="x", padx=theme.PAD, pady=(theme.UNIT, 0))
-        self._accounts.message.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
+        self._accounts.message.pack(fill="x", padx=theme.PAD, pady=(0, theme.UNIT))
+        # doc: docs/prs/daily-rewards.md#button
+        bar = ctk.CTkFrame(accounts, fg_color="transparent")
+        bar.pack(fill="x", padx=theme.PAD, pady=(0, theme.PAD))
+        self._claim = ctk.CTkButton(
+            bar,
+            text=CLAIM_TEXT,
+            width=180,
+            command=self._claim_rewards,
+            fg_color=theme.RAISED,
+            hover_color=theme.HOVER,
+        )
+        self._claim.pack(side="left")
+        self._claim_note = Label(bar, text="", anchor="w", text_color=theme.TEXT_DIM)
+        self._claim_note.pack(side="left", fill="x", expand=True, padx=(theme.PAD, 0))
         self._accounts.refresh(force=True)
         self.ctx.config_listeners.append(lambda: self._accounts.refresh(force=True))
 
@@ -208,6 +235,19 @@ class RotationTab(Tab):
 
     def on_poll(self, snap: WorldState) -> None:
         self._accounts.refresh(in_game=snap.screen_ok)
+        text, ready, note = claim_button_state(self.ctx.rewards_ready, self.ctx.rewards_running)
+        state = "normal" if ready else "disabled"
+        if self._claim.cget("state") != state or self._claim.cget("text") != text:
+            self._claim.configure(state=state, text=text)
+        if self._claim_note.cget("text") != note:
+            self._claim_note.configure(text=note)
+        if self.ctx.rewards_running:
+            self._accounts.refresh()  # results come in as each account ends
+
+    def _claim_rewards(self) -> None:
+        start = self.ctx.claim_rewards
+        refused = "the app cannot run it" if start is None else start()
+        self._claim_note.configure(text=refused or "")
 
     def _browse_file(self, field: str, title: str) -> None:
         name = filedialog.askopenfilename(title=title)

@@ -475,6 +475,12 @@ class GuiContext:
     #: Refill now pressed while the bot was down (a timed recalibration): the
     #: next start takes it (2026-12-19).
     refill_pending: bool = False
+    # doc: docs/prs/daily-rewards.md#button
+    #: Start the daily reward run (the app sets it): why not, else None.
+    claim_rewards: Callable[[], str | None] | None = None
+    #: The reward run may start now (Stop holds the bot) / is going.
+    rewards_ready: bool = False
+    rewards_running: bool = False
     # doc: docs/prs/scripts-page.md#scripts-tab
     #: Scripts that are broken or failed; the route editor shows their waypoints red.
     broken_scripts: set[str] = field(default_factory=set)

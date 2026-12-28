@@ -32,6 +32,7 @@ import customtkinter as ctk
 from PIL import Image
 
 from moonlight import x11
+from moonlight.accounts.reward_request import take_request
 from moonlight.calibration.tab import CalibrationTab
 from moonlight.cavebot.map_tab import MapTab
 from moonlight.cavebot.tab import CavebotTab
@@ -52,6 +53,7 @@ from moonlight.gui.loop_factory import (
     gui_bot_config,
     picked_config,
 )
+from moonlight.gui.rewards_runner import RewardsRunner
 from moonlight.gui.rotation_tab import RotationTab
 from moonlight.gui.settings_tab import SettingsTab
 from moonlight.gui.state_bridge import (
@@ -289,6 +291,10 @@ class GuiApp:
         self._calibrated_at = time.monotonic()
         self._recalibrate = False
         self._standby = self._serve_standby()
+        # doc: docs/prs/daily-rewards.md#button
+        self.rewards = RewardsRunner(self._reward_work)
+        self.ctx.claim_rewards = self.claim_rewards
+        take_request()  # a request left before the app opened is stale
         f12_pressed()  # drop a press from before the app opened
         self._closing = threading.Event()
         threading.Thread(target=self._watch_position, name="position", daemon=True).start()
@@ -418,6 +424,9 @@ class GuiApp:
 
     def resume_bot(self) -> None:
         """Start button and F12: undo the last Pause or Stop; heals only under ``hp_critical``."""
+        if self.rewards.running:
+            logger.warning("Start refused: the daily reward run is going (Stop ends it)")
+            return
         ctrl = self.ctx.controller
         if ctrl is None or not self.ctx.bot_running():
             self._held = self.ctx.paused = False
@@ -576,6 +585,49 @@ class GuiApp:
             reload=reload,
         )
 
+    # doc: docs/prs/daily-rewards.md#button
+    def claim_rewards(self) -> str | None:
+        """Start the daily reward run; why not, when it cannot start.
+
+        Only while Stop holds the bot: the bot is stopped to free the Arduino
+        and starts again, still stopped, once the run ends.
+        """
+        if self.rewards.running:
+            return "the reward run is going already"
+        if not self._held or self.ctx.paused:
+            return "press Stop first: the bot is hunting"
+        ctrl = self.ctx.controller
+        if ctrl is not None and self.ctx.bot_running():
+            ctrl.stop("daily rewards")
+        self.log.info("rewards: starting the daily reward run")
+        self.rewards.start(self._reward_log)
+        self._update_topbar()
+        return None
+
+    def _reward_log(self, line: str) -> None:
+        logger.info("%s", line)
+        self.log.info(line)
+
+    def _reward_work(self, stop: Callable[[], bool], log_line: Callable[[str], None]) -> None:
+        """The run itself, on the rewards thread; it owns the Arduino meanwhile."""
+        from moonlight.accounts.recorder import accounts_path
+        from moonlight.accounts.rewards import run_rewards
+        from moonlight.gui.loop_factory import load_real_config, reward_io
+
+        cfg = load_real_config()
+        try:
+            io, close = reward_io(cfg, self.hardware, log_line, stop)
+        except (ValueError, RuntimeError) as exc:
+            log_line(f"rewards: could not start: {exc}")
+            return
+        try:
+            path = accounts_path(cfg)
+            assert path is not None  # reward_io checked it
+            run_rewards(io, path)
+        finally:
+            close()
+            self._retry_at = 0.0  # the bot comes back (stopped) at once
+
     def _ask_profile(self, name: str) -> None:
         """From the bot thread: switch to profile *name* on the next poll."""
         self._profile_request = name
@@ -584,7 +636,9 @@ class GuiApp:
         """Stop: nothing is pressed (healing, spells, alarms too) until Start.
 
         The bot keeps reading the screen and the Arduino stays connected.
+        A reward run going is ended (it logs out and closes Tibia first).
         """
+        self.rewards.stop()
         self._held = True
         self.ctx.paused = False
         ctrl = self.ctx.controller
@@ -606,10 +660,13 @@ class GuiApp:
         set_label(self.lbl_mp, mp)
         set_label(self.lbl_state, state)
         set_label(self.lbl_dot, color=STATE_COLORS[state])
+        rewards = self.rewards.running
+        self.ctx.rewards_running = rewards
+        self.ctx.rewards_ready = self._held and not self.ctx.paused and not rewards
         enabled = {
-            self.btn_start: not running or self.ctx.paused,
+            self.btn_start: (not running or self.ctx.paused) and not rewards,
             self.btn_pause: running and not self.ctx.paused,
-            self.btn_stop: running,
+            self.btn_stop: running or rewards,
         }
         for btn, on in enabled.items():
             btn_state = "normal" if on else "disabled"
@@ -624,7 +681,15 @@ class GuiApp:
             self._follow_remote()
             if f12_pressed():
                 logger.info("F12 pressed")
-                self.resume_bot() if self._held or self.ctx.paused else self.pause_bot()
+                if self.rewards.running:
+                    self.rewards.stop()
+                else:
+                    self.resume_bot() if self._held or self.ctx.paused else self.pause_bot()
+            if take_request():
+                # doc: docs/prs/daily-rewards.md#ask-claude
+                refused = self.claim_rewards()
+                if refused is not None:
+                    self.log.warn(f"rewards: not started: {refused}")
             name, self._profile_request = self._profile_request, None
             if name is not None:
                 logger.info("profile: switching to %s", name)
@@ -657,6 +722,8 @@ class GuiApp:
 
         A remote stop or estop sticks: only the owner's Start builds the bot again.
         """
+        if self.rewards.running:
+            return  # it holds the Arduino; the bot starts again after it
         ctrl = self.ctx.controller
         if ctrl is not None and ctrl.server is not None and ctrl.server.stop_commanded:
             self._held = True
@@ -740,6 +807,9 @@ class GuiApp:
     def on_close(self) -> None:
         """Window close: stop the bot and close hardware."""
         self._closing.set()
+        if self.rewards.running:
+            self.rewards.stop()
+            self.rewards.join(timeout=60)  # it logs out and closes Tibia first
         try:
             if self._standby is not None:
                 self._standby.close()
