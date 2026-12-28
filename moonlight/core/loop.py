@@ -1138,7 +1138,11 @@ class GameLoop:
         if self.modules.cavebot is not None and self.modules.cavebot.talking:
             return False  # 2026-12-29: haste in the middle of a shop search emptied it
         key = extras.due(
-            walking=self._state is not BotState.IDLE, only_haste=only_haste, mana=snap.mp_points
+            walking=self._state is not BotState.IDLE,
+            only_haste=only_haste,
+            mana=snap.mp_points,
+            fighting=self._state is BotState.ATTACK,
+            hp=snap.hp_percent,
         )
         if key is None or not self._send(snap, lambda: self.input.press_combo(key)):
             return False

@@ -13,6 +13,9 @@ import pytest
 
 from moonlight.core.state import WorldState
 from moonlight.extras.extras import (
+    BUFF_GONE_SECONDS,
+    BUFF_REST_SECONDS,
+    BUFF_TRIES,
     ICONS,
     NPCS_TAB,
     PM_RGB,
@@ -25,7 +28,7 @@ from moonlight.extras.extras import (
     save_screenshot,
 )
 
-#: Every extra on but the buff potion and spell buff (they press whenever their icon is missing).
+#: Every extra on but the buff potion and spell buff (see their own tests).
 ALL = ExtrasConfig(
     food=True,
     food_hotkey="F1",
@@ -135,9 +138,34 @@ def test_only_haste_skips_the_other_extras() -> None:
 
 def test_buff_when_its_icon_is_missing() -> None:
     clock = Clock()
-    buff = replace(ALL, buff=True)
-    assert extras(buff, clock).due(walking=False) == "F3"
-    assert extras(buff, clock, "buff").due(walking=False) is None
+    buff = replace(ALL, food=False, haste=False, buff=True)
+    ex = extras(buff, clock)
+    assert ex.due(walking=True, only_haste=True, fighting=True) is None  # maybe a misread
+    clock.now += BUFF_GONE_SECONDS
+    assert ex.due(walking=True, only_haste=True, fighting=True) == "F3"
+    assert ex.due(walking=True) is None  # on the road and in town: not a drop
+    assert ex.due(walking=True, only_haste=True, fighting=True, hp=40.0) is None
+    ex.icons = frozenset({"buff"})
+    assert ex.due(walking=True, only_haste=True, fighting=True) is None
+    ex.icons = frozenset({"pz"})
+    clock.now += BUFF_GONE_SECONDS * 2
+    assert ex.due(walking=True, only_haste=True, fighting=True) is None
+
+
+def test_the_buff_potion_rests_when_there_is_none_left() -> None:
+    clock = Clock()
+    ex = extras(replace(ALL, food=False, haste=False, buff=True), clock)
+    presses = 0
+    ex.due(walking=True, only_haste=True, fighting=True)
+    for _ in range(300):  # five minutes of fighting without the icon coming on
+        clock.now += 1.0
+        key = ex.due(walking=True, only_haste=True, fighting=True)
+        if key is not None:
+            ex.pressed(key)
+            presses += 1
+    assert presses == BUFF_TRIES
+    clock.now += BUFF_REST_SECONDS
+    assert ex.due(walking=True, only_haste=True, fighting=True) == "F3"
 
 
 def test_spell_buff_when_its_icon_is_missing() -> None:
