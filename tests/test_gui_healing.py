@@ -57,3 +57,18 @@ def test_a_turned_off_healing_module_stays_off() -> None:
 def test_a_refused_row_raises_config_error(rules: list[RuleRow], cures: list[CureRow]) -> None:
     with pytest.raises(ConfigError):
         apply_healing(BotConfig.default(), rules, cures, 1000, 1000)
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "-inf", "1e309"])
+def test_a_number_that_is_no_number_is_refused(text: str) -> None:
+    # It crashed the save with OverflowError/ValueError, and nothing was saved or said.
+    for row in (RuleRow("spell", "F1", "50", "", text), RuleRow("spell", "F1", text, "")):
+        with pytest.raises(ConfigError, match="is not a number"):
+            apply_healing(BotConfig.default(), [row], CURES, 900, 600)
+
+
+@pytest.mark.parametrize("text", ["1e309", "-1e309", "nan", "abc"])
+def test_a_typed_slider_value_that_is_no_number_keeps_the_slider(text: str) -> None:
+    from moonlight.gui.tab_base import typed_value
+
+    assert typed_value(text, 0, 5000, 900) == 900

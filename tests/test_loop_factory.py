@@ -740,6 +740,28 @@ def test_a_game_logged_in_by_hand_clears_the_failed_login(monkeypatch: pytest.Mo
     assert loop_factory._login_failed is False
 
 
+def test_a_bad_accounts_file_is_no_failed_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A malformed accounts file types nothing: once fixed, Start logs in again."""
+    from types import SimpleNamespace
+
+    from moonlight.gui import loop_factory
+    from moonlight.scripts.rotation import RotationConfig
+
+    monkeypatch.setattr(loop_factory, "_login_failed", False)
+    monkeypatch.setattr(
+        loop_factory, "WINDOWS", SimpleNamespace(open=lambda _: False, in_game=lambda _: None)
+    )
+    accounts = tmp_path / "accounts.txt"
+    accounts.write_text("only-a-login\n", encoding="utf-8")
+    cfg: Any = SimpleNamespace(rotation=RotationConfig(accounts_file=accounts))
+    backend = SimpleNamespace(press_combo=lambda _k: None)
+    with pytest.raises(ValueError, match="expected 'login password'"):
+        loop_factory._login_first(cfg, None, backend, lambda _: None)
+    assert loop_factory._login_failed is False
+
+
 def test_a_covered_client_is_not_calibrated(tmp_path: Path) -> None:
     """2026-11-29: the bot window over the client was calibrated as the client."""
     path = tmp_path / "calibration.json"

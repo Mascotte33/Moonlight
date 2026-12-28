@@ -708,7 +708,11 @@ def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str]
         raise RuntimeError("login failed before: log in by hand, then Start")
     assert cfg.rotation is not None
     _login_failed = True  # a failed login is never retried by itself (a wrong password)
-    log_in(cfg.rotation, capture, backend, log)
+    try:
+        log_in(cfg.rotation, capture, backend, log)
+    except ValueError:  # a bad accounts file: nothing was typed, fixing it is enough
+        _login_failed = False
+        raise
     _login_failed = False
 
 

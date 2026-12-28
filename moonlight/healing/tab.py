@@ -10,6 +10,7 @@ saved. :func:`apply_healing` is the pure row-to-config step.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import asdict
 from functools import partial
@@ -68,9 +69,12 @@ def _percent(text: str, where: str) -> float:
     if text.strip() == "":
         return 0.0
     try:
-        return float(text)
+        value = float(text)
     except ValueError:
-        raise ConfigError(f"{where}: {text!r} is not a number") from None
+        value = math.nan
+    if not math.isfinite(value):  # nan and inf parse, but no rule can use them
+        raise ConfigError(f"{where}: {text!r} is not a number")
+    return value
 
 
 def apply_healing(

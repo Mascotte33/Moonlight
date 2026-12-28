@@ -11,15 +11,16 @@ from moonlight.hardware.input import ABS_MAX, FakeInput
 class AcceleratedPointer(FakeInput):
     """A relative mouse whose big steps land 1.8x as far, like libinput's."""
 
-    def __init__(self) -> None:
+    def __init__(self, gain: float = 1.8) -> None:
         super().__init__()
         self.at = (1679, 1045)
         self.steps = 0
+        self.gain = gain
 
     def mouse_move(self, dx: int, dy: int) -> None:
         super().mouse_move(dx, dy)
         self.steps += 1
-        gain = 1.8 if max(abs(dx), abs(dy)) > 10 else 1.0
+        gain = self.gain if max(abs(dx), abs(dy)) > 10 else 1.0
         self.at = (self.at[0] + round(dx * gain), self.at[1] + round(dy * gain))
 
 
@@ -34,6 +35,17 @@ def test_mouse_to_lands_on_the_spot_despite_acceleration(spot: tuple[int, int]) 
     chase(pointer).mouse_to(x, y)
     assert abs(pointer.at[0] - spot[0]) <= 1 and abs(pointer.at[1] - spot[1]) <= 1
     assert pointer.steps <= TRIES
+
+
+@pytest.mark.parametrize("gain", [1.0, 1.3, 2.0])
+@pytest.mark.parametrize("spot", [(0, 0), (100, 900), (1263, 778)])
+def test_mouse_to_lands_on_far_spots_at_any_gain(gain: float, spot: tuple[int, int]) -> None:
+    # Real steps land 1x..2x; at 1x a cross-screen move halves ~10 times.
+    pointer = AcceleratedPointer(gain)
+    pointer.at = (1679, 1049) if spot[0] < 840 else (0, 0)
+    x, y = (round((v + 0.5) * (ABS_MAX + 1) / n) for v, n in zip(spot, (1680, 1050), strict=True))
+    chase(pointer).mouse_to(x, y)
+    assert abs(pointer.at[0] - spot[0]) <= 1 and abs(pointer.at[1] - spot[1]) <= 1
 
 
 def test_mouse_to_without_a_cursor_fails_loudly() -> None:

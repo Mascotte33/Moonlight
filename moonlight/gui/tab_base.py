@@ -480,7 +480,7 @@ def typed_value(text: str, low: int, high: int, fallback: int) -> int:
     """*text* as a whole number inside low..high, or *fallback* if it isn't one."""
     try:
         value = round(float(text))
-    except ValueError:
+    except (ValueError, OverflowError):  # not a number, nan, inf (1e309)
         return fallback
     return min(max(value, low), high)
 
@@ -526,6 +526,8 @@ class HotkeyBox(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         self._on_submit = on_submit
         self._combo = ""
         self._bind_id: str | None = None
+        #: The window the key binding sits on, kept: a destroyed box has none.
+        self._top: tk.Misc | None = None
         self.btn = ctk.CTkButton(
             self,
             width=96,
@@ -539,6 +541,8 @@ class HotkeyBox(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         )
         self.btn.pack(side="right")
         self.set("")
+        # A row removed while its box listens must take the key binding along.
+        tk.Misc.bind(self, "<Destroy>", lambda _e: self._stop(), add="+")
 
     def get(self) -> str:
         return self._combo
@@ -554,7 +558,8 @@ class HotkeyBox(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         HotkeyBox._listening = self
         self.btn.configure(text="key / Bksp clears", border_color=theme.MANA)
         self.focus_set()  # so no text box also gets the key
-        self._bind_id = self.winfo_toplevel().bind("<KeyPress>", self._on_key, add="+")
+        self._top = self.winfo_toplevel()
+        self._bind_id = self._top.bind("<KeyPress>", self._on_key, add="+")
 
     def _on_key(self, event: Any) -> str:
         if event.keysym == "Escape":
@@ -574,8 +579,11 @@ class HotkeyBox(ctk.CTkFrame):  # type: ignore[misc]  # customtkinter is untyped
         return "break"
 
     def _stop(self) -> None:
-        if self._bind_id is not None:
-            self.winfo_toplevel().unbind("<KeyPress>", self._bind_id)
+        if self._bind_id is not None and self._top is not None:
+            try:
+                self._top.unbind("<KeyPress>", self._bind_id)
+            except tk.TclError:  # the whole window is gone
+                pass
             self._bind_id = None
         if HotkeyBox._listening is self:
             HotkeyBox._listening = None
