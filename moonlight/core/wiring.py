@@ -751,9 +751,24 @@ def build_modules(
             getattr(prev_cfg, n) == getattr(config, n) for n in names
         )
 
+    tier_keys = ("strong_health_hotkey", "strong_mana_hotkey", "strong_potion_level")
+    if prev is not None and same(*tier_keys):
+        m.potion_tier = prev.potion_tier  # keeps the level it read
+    if m.potion_tier is None:
+        from moonlight.core.potion_tier import PotionTier
+        from moonlight.perception.stamina import LevelReader
+
+        m.potion_tier = PotionTier(
+            None if screen_grab is None else LevelReader(screen_grab).level,
+            config.strong_health_hotkey,
+            config.strong_mana_hotkey,
+            config.strong_potion_level,
+            clock=clock or time.monotonic,
+        )
+    tier = m.potion_tier
     if prev is not None:
         for name, keys in (
-            ("healing", ("healing",)),
+            ("healing", ("healing", *tier_keys)),
             ("targeting", ("targeting", "alarms")),
             ("stuck_targeting", ("targeting", "off", "walk_keys", "cavebot", "alarms")),
             ("attack_hotkeys", ("targeting", "off")),
@@ -761,10 +776,11 @@ def build_modules(
         ):
             if same(*keys):
                 setattr(m, name, getattr(prev, name))
-        if same("cavebot", "looting", "refill", "clicker", "templates_dir", "routes_dir"):
+        walk = ("cavebot", "looting", "refill", "clicker", "templates_dir", "routes_dir")
+        if same(*walk, *tier_keys):
             m.cavebot, m.looting, m.drop_items = prev.cavebot, prev.looting, prev.drop_items
     if config.healing is not None and m.healing is None:
-        m.healing = HealingDecision(config.healing, clock=clock)
+        m.healing = HealingDecision(config.healing, clock=clock, potion_key=tier.hotkey)
     walkable = walk_map_walkable(MAP_DIR)
     if config.targeting is not None and m.targeting is None:
         m.targeting = TargetingDecision(
@@ -846,7 +862,7 @@ def build_modules(
             from moonlight.perception.stamina import LevelReader, StaminaReader
 
             readers = ScriptReaders(
-                potion_counts=PotionCounter(screen_grab).counts,
+                potion_counts=PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
                 stamina=StaminaReader(screen_grab).minutes,
                 level=LevelReader(screen_grab).level,
                 free_cap=CapReader(screen_grab).cap,
@@ -931,11 +947,14 @@ def build_modules(
                 screen=screen_grab,
                 clock=clock,
                 scripts=m.scripts,
-                supplies_low=supplies_low(config.refill, screen_grab),
+                supplies_low=supplies_low(config.refill, screen_grab, tier=tier),
                 deposit_pictures=lambda: deposit_pictures(
                     _profile_lists(data_dir() / DROP_ITEMS_DIR)
                 ),
-                potion_counts=None if screen_grab is None else PotionCounter(screen_grab).counts,
+                potion_counts=None
+                if screen_grab is None
+                else PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
+                potion_tier=tier,
                 background=True,
             )
             if prev is None or prev.cavebot is None:

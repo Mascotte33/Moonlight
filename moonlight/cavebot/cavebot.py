@@ -186,6 +186,7 @@ from moonlight.cavebot.town import (
 )
 from moonlight.cavebot.travel import TravelNpc, captain_at
 from moonlight.core.hand import TickInputs
+from moonlight.core.potion_tier import PotionTier
 from moonlight.core.random_delay import random_delay, typing_gap
 from moonlight.core.state import Position, WorldState
 from moonlight.hardware.clicker import ClickController
@@ -360,6 +361,8 @@ _CHAT_CLICK_WAIT = 0.5
 # doc: docs/prs/depot.md#retry-alarm
 #: Seconds an NPC talk keeps failing before its alarm.
 _TALK_ALARM = 180.0
+#: Seconds a trade waits for a searched item to show before it types it again.
+_ROW_WAIT = 6.0
 #: Seconds a trade waits for its window before talking again, lowest and highest.
 _TRADE_WAIT = (1.0, 3.0)
 # doc: docs/prs/depot.md#finddepo-waypoint
@@ -501,6 +504,7 @@ class Cavebot:
         supplies_low: Callable[..., bool] | None = None,
         deposit_pictures: Callable[[], list[Path]] | None = None,
         potion_counts: Callable[[], dict[str, int | None]] | None = None,
+        potion_tier: PotionTier | None = None,
         background: bool = False,
     ) -> None:
         """Create the runner.
@@ -545,6 +549,7 @@ class Cavebot:
                 Refill settings; a ``check`` then jumps too.
             deposit_pictures: The pictures of the items a ``deposit`` puts in the stash.
             potion_counts: The action-bar health / mana totals a ``trade`` checks.
+            potion_tier: A ``trade`` buys the potions of the character's level.
             background: The ``deposit`` look over the item pictures runs on a
                 worker thread, so the loop (healing first) never waits for it.
 
@@ -657,6 +662,11 @@ class Cavebot:
         #: ``trade``: buy rows already bought again (each gets one more try).
         self._rebought_rows: set[int] = set()
         self._potion_counts = potion_counts
+        self._potion_tier = potion_tier
+        #: The buy list of the ``trade`` going on, its potions by level.
+        self._buying: list[tuple[str, int]] = []
+        #: ``trade``: when the search is typed again, its item still not in the list.
+        self._row_wait_until: float | None = None
         #: When the route's own floor change (stairs, ladder, rope, shovel, step) last
         #: moved the player to another floor; None once on the floor the route expects.
         self._floor_changed_at: float | None = None
@@ -775,6 +785,7 @@ class Cavebot:
         self._deposit_stuck = set()
         self._deposit_look = None
         self._trade_at = self._trade_wait_until = None
+        self._row_wait_until = None
         self._rebought_rows = set()
         self._walked, self._floor_exit, self._left_by = (0, set()), None, None
         self._dead_exits = set()
@@ -965,6 +976,11 @@ class Cavebot:
     def is_active(self) -> bool:
         """True while the route is running."""
         return self._active
+
+    @property
+    def talking(self) -> bool:
+        """True during an NPC talk or trade: a key pressed now can spoil the typing."""
+        return self._talk is not None
 
     # doc: docs/prs/drop-items.md#drop-items
     @property
@@ -1663,8 +1679,10 @@ class Cavebot:
     def _talk_step(self, wp: Waypoint, now: float) -> None:
         """One step of an NPC talk (:func:`talk_steps`) per tick, then the route moves on."""
         if self._talk is None:
+            if wp.action == "trade":
+                self._buying = self._buy_list()
             self._talk = (
-                trade_steps(self.route.buy, self._npc_tab_hotkey)
+                trade_steps(self._buying, self._npc_tab_hotkey)
                 if wp.action == "trade"
                 # doc: docs/prs/random-delays.md#one-bank-round
                 else talk_steps(self._npc_tab_hotkey, ("hi", "deposit all", "yes"))
@@ -1715,6 +1733,14 @@ class Cavebot:
                 self._sends_done += 1
                 self._talk_wait = now + typing_gap()  # doc: docs/prs/human-timing.md#typing
 
+    def _buy_list(self) -> list[tuple[str, int]]:
+        """The route's buy list with the potions of the character's level."""
+        tier = self._potion_tier
+        if tier is None:
+            return list(self.route.buy)
+        tier.refresh(forget=True)  # another account may be playing now
+        return [(tier.item(item), percent) for item, percent in self.route.buy]
+
     # doc: docs/prs/depot.md#trade-waypoint
     def _trade_op(self, op: str, a: int, b: int, now: float) -> None:
         """One tuple step of :func:`trade_steps`."""
@@ -1758,8 +1784,17 @@ class Cavebot:
                 )
             else:
                 spot = None if frame is None else find_item_row(frame, self._trade_at, item)
-            if spot is None:
-                return  # the list is still filtering: look again next tick
+            if spot is None:  # the list is still filtering: look again next tick
+                if self._row_wait_until is None:
+                    self._row_wait_until = now + _ROW_WAIT
+                elif now >= self._row_wait_until:
+                    # 2026-12-29: the search box was empty (haste pressed while
+                    # typing) and the trade waited for the row for good
+                    logger.info("cavebot: trade: %r not in the list, typing it again", item)
+                    self._row_wait_until = None
+                    self._sends_done = self._row_start(a)
+                return
+            self._row_wait_until = None
             self._clicker.request(spot)
             self._sends_done += 1
             return
@@ -1784,7 +1819,12 @@ class Cavebot:
         """The item whose search was typed before *step* of the trade."""
         assert self._talk is not None
         rows = [i for i, s in enumerate(self._talk[:step]) if s == ("count", 0, 0)]
-        return self.route.buy[len(rows) - 1][0]
+        return self._buying[len(rows) - 1][0]
+
+    def _row_start(self, step: int) -> int:
+        """The first step of the buy-list row that *step* of the trade belongs to."""
+        assert self._talk is not None
+        return max(i for i, s in enumerate(self._talk[:step]) if s == ("count", 0, 0))
 
     # doc: docs/prs/steps.md#step-waypoint
     def _stepped(self, wp: Waypoint, pos: Position, now: float) -> bool:
@@ -2003,6 +2043,7 @@ class Cavebot:
         self._deposit_look = None
         self._talk, self._sends_done = None, 0
         self._trade_at = self._trade_wait_until = None
+        self._row_wait_until = None
         self._rebought_rows = set()
         self._boat = None
         self._expected_z = None

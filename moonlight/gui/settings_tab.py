@@ -53,6 +53,10 @@ PROFILE_OPTIONS = [
 OPTIONS = [
     Option("Tick rate (Hz)", "loop.tick_rate", "slider", min=1, max=60),
     Option("Cavebot walks with WSAD keys", "walk_keys", "switch"),
+    # Both keys empty: every level uses the potions of the profile's healing rules.
+    Option("Strong potions from level", "strong_potion_level", "entry"),
+    Option("Strong health potion hotkey", "strong_health_hotkey", "entry"),
+    Option("Strong mana potion hotkey", "strong_mana_hotkey", "entry"),
 ]
 #: The only switch for each module (T2.F4.K2); cavebot has its own on its tab.
 MODULE_SWITCHES = [

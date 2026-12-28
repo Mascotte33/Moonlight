@@ -125,6 +125,7 @@ from moonlight.targeting.targeting import PAUSE_SECONDS
 if TYPE_CHECKING:
     from moonlight.alarms.alarms import AlarmDecision
     from moonlight.cavebot.cavebot import Cavebot
+    from moonlight.core.potion_tier import PotionTier
     from moonlight.extras.extras import Extras
     from moonlight.hardware.clicker import ClickController
     from moonlight.healing.healing import HealingDecision
@@ -260,6 +261,8 @@ class DecisionModules:
     clicker: ClickController | None = None
     scripts: ScriptRunner | None = None
     extras: Extras | None = None
+    #: Normal or strong potions by level: healing, trade and refill share it.
+    potion_tier: PotionTier | None = None
 
 
 class GameLoop:
@@ -1132,6 +1135,8 @@ class GameLoop:
         """Extras: press the due hotkey (food, ring, amulet, haste, buff); True when sent."""
         extras = self.modules.extras
         assert extras is not None
+        if self.modules.cavebot is not None and self.modules.cavebot.talking:
+            return False  # 2026-12-29: haste in the middle of a shop search emptied it
         key = extras.due(
             walking=self._state is not BotState.IDLE, only_haste=only_haste, mana=snap.mp_points
         )

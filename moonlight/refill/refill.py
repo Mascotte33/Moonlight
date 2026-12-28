@@ -12,8 +12,12 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from moonlight.core.potion_tier import PotionTier
 
 __all__ = ["LAST_READ", "RefillConfig", "supplies_low"]
 
@@ -45,6 +49,7 @@ def supplies_low(
     config: RefillConfig | None,
     grab: Callable[[], np.ndarray] | None,
     pressed: Callable[[], dict[str, int]] | None = None,
+    tier: PotionTier | None = None,
 ) -> Callable[..., bool] | None:
     """The cavebot's cap and potion refill trigger, or None when all are off.
 
@@ -58,6 +63,8 @@ def supplies_low(
     is the estimate. A count that does not read goes by the estimate; one that
     grew more than ``LOOT_MARGIN`` with no refill between is a misread and the
     estimate stands. With no estimate yet, an unreadable count refills once.
+    *tier* says whether the strong or the normal potions count; its level is
+    read again at each check.
     """
     if config is None or grab is None:
         return None
@@ -91,7 +98,8 @@ def supplies_low(
         return grab() if shot is None else shot
 
     reader = CapReader(frame) if config.cap_below > 0 else None
-    counter = PotionCounter(frame) if len(checks) > (reader is not None) else None
+    strong = None if tier is None else (lambda: tier.strong)
+    counter = PotionCounter(frame, strong=strong) if len(checks) > (reader is not None) else None
 
     def low(shot: np.ndarray | None = None) -> bool:
         with one_at_a_time:
@@ -106,6 +114,8 @@ def supplies_low(
         if reader is not None:
             got["refill.cap_below"] = (reader.cap(), reader.crop)
         if counter is not None:
+            if tier is not None:
+                tier.refresh()
             counts = counter.counts()
             for kind in ("health", "mana"):
                 got[f"refill.{kind}_potions_below"] = (counts[kind], counter.crops.get(kind))

@@ -279,8 +279,12 @@ class PotionCounter:
         self,
         grab: Callable[[], np.ndarray],
         templates_dir: Path = POTION_TEMPLATES_DIR,
+        strong: Callable[[], bool] | None = None,
     ) -> None:
+        """*strong*: True to count the strong potions (``strong_*.png``), False or
+        None the normal ones; spirit potions always count."""
         self._grab = grab
+        self._strong = strong
         #: (type, name, rgb, mask, weight sum)
         self._kinds: list[tuple[str, str, np.ndarray, np.ndarray, float]] = []
         for kind in TYPES:
@@ -306,7 +310,10 @@ class PotionCounter:
         totals: dict[str, int | None] = {"health": None, "mana": None}
         unknown: set[str] = set()
         self.crops = {}
+        strong = self._strong is not None and self._strong()
         for kind, name, rgb, mask, weight in self._kinds:
+            if kind != "spirit" and name.startswith(f"{kind}/strong_") != strong:
+                continue
             h, w = rgb.shape[:2]
             spot = self._find(frame, name, rgb, mask, weight)
             if spot is not None:

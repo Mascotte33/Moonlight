@@ -158,6 +158,11 @@ def _rule_reason(rule: HealingRule, hp: float, mp: float) -> str | None:
     return None
 
 
+def _potion_kind(reason: str) -> str:
+    """What a potion pressed for *reason* (:func:`_rule_reason`) heals."""
+    return "mana" if reason.startswith("mp") else "health"
+
+
 class HealingDecision:
     """Decides the heal keys for a tick and tracks each hotkey's cooldown.
 
@@ -174,14 +179,19 @@ class HealingDecision:
         config: HealingConfig | None = None,
         *,
         clock: Callable[[], float] | None = None,
+        potion_key: Callable[[str, str], str] | None = None,
     ) -> None:
         """Create the healer.
+
+        *potion_key* gives the key to press for a potion rule from its kind
+        (``health`` / ``mana``) and its own key (:meth:`PotionTier.hotkey`).
 
         Raises:
             ValueError: If the config is invalid.
         """
         self.config = (config if config is not None else HealingConfig()).validate()
         self._clock = clock if clock is not None else time.monotonic
+        self._potion_key = potion_key
         #: Hotkey -> when its cooldown (randomly longer, picked at each press) ends.
         self._ready_at: dict[str, float] = {}
         # doc: docs/prs/human-timing.md#heal-reaction
@@ -228,11 +238,14 @@ class HealingDecision:
         for rule in self.config.rules:
             if rule.kind != slot or mana < rule.minimum_mana:
                 continue
-            if ready and self.on_cooldown(rule.hotkey):
-                continue
             reason = _rule_reason(rule, hp, mp)
-            if reason is not None:
-                due.append(HealingAction(slot, rule.hotkey, reason))
+            if reason is None:
+                continue
+            hotkey = rule.hotkey
+            if slot == "potion" and self._potion_key is not None:
+                hotkey = self._potion_key(_potion_kind(reason), hotkey)
+            if not (ready and self.on_cooldown(hotkey)):
+                due.append(HealingAction(slot, hotkey, reason))
         return due
 
     def _due_cures(self, state: WorldState, *, ready: bool = False) -> list[HealingAction]:
@@ -267,5 +280,4 @@ class HealingDecision:
         )
         logger.info("heal sent: %s %s -- %s", action.slot, action.hotkey, action.reason)
         if action.slot == "potion":
-            kind = "mana" if action.reason.startswith("mp") else "health"
-            _POTIONS_PRESSED[kind] += 1
+            _POTIONS_PRESSED[_potion_kind(action.reason)] += 1
