@@ -25,8 +25,10 @@ logger = logging.getLogger(__name__)
 SETTLE = 0.03
 #: Seconds between cursor reads while waiting for a step to show.
 POLL = 0.002
-#: Steps before giving up on a spot.
-TRIES = 8
+#: Steps before giving up on a spot. A step lands 1x..2x of half the way, so
+#: at 1x a move across a 1680 px screen halves ~9 times before the last
+#: full step; 8 stopped ~10 px short and the click after it missed.
+TRIES = 16
 #: px the cursor may stay off the spot.
 TOLERANCE = 1
 #: Below this many px a step goes the whole way (acceleration is ~1x there).
