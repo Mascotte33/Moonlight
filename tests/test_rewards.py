@@ -62,6 +62,7 @@ def test_the_light_ring_around_the_progress_is_not_read_as_a_digit() -> None:
     assert reward_calendar.progress(frame) == 18
 
 
+@needs_tesseract
 def test_the_replace_question_s_yes_is_found() -> None:
     frame = np.full((600, 800, 3), 60, np.uint8)
     cv2.putText(frame, "Replace Active Bonus?", (260, 260), cv2.FONT_HERSHEY_PLAIN, 1, (200,) * 3)
