@@ -1,7 +1,8 @@
 """Saves the chat messages on screen, one JSON line each, in a file per day.
 
-Cast spells are skipped. In town only private messages are saved: the depot's
-spam is not sent to us. Nothing here clicks or types (tabs.py picks the tab).
+Cast spells are skipped, and the character's own lines outside a private tab. In
+town only private messages are saved: the depot's spam is not sent to us.
+Nothing here clicks or types (tabs.py picks the tab).
 """
 
 from __future__ import annotations
@@ -19,8 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
-from moonlight.chat.panel import Message, PanelReader, Tabs, View
-from moonlight.chat.spells import SpellFilter, load_spells
+from moonlight.chat.panel import CHANNELS, Message, PanelReader, Tabs, View
+from moonlight.chat.spells import SpellFilter, load_spells, same_name
 
 __all__ = ["CHAT_DIR", "HOLD_SECONDS", "KEEP_DAYS", "ChatLog"]
 
@@ -110,6 +111,7 @@ class ChatLog:
     def _collect(self, view: View, now: datetime, in_town: bool) -> None:
         shown = self._shown.get(view.tab, {})
         on_screen: Counter[Key] = Counter()
+        private_tab = view.tab not in CHANNELS and any(m.private for m in view.messages)
         self._shown[view.tab] = {}
         for message in view.messages:
             written = shown.get(message.key) or _written(message, now)
@@ -122,9 +124,12 @@ class ChatLog:
             self._seen[key] = on_screen[key]
             if self._spells.is_spell(message.text):
                 continue
+            character = self._character()
+            if not private_tab and (message.own or same_name(message.sender, character)):
+                continue
             record: Record = {
                 "time": when,
-                "character": self._character(),
+                "character": character,
                 "tab": view.tab,
                 "private": message.private,
                 "sender": message.sender,

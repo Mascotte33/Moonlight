@@ -43,7 +43,11 @@ CHANNELS = (
 OUTLINE, MATCH = 16, 0.9
 LINE, SLOTS = 14, 60  # px a line; most lines looked at
 TAB = 96  # px a tab
-#: Tabs' white name (the open one), of which at least this many pixels show.
+#: The panel's light border runs over a tab (px from its name's top) and, but for the
+#: open tab, under it: 116 there, 71 under the open one and 57 over no tab (2026-12-29).
+#: The name's colour does not tell: a closed tab's flashes white at a new message.
+BORDER_OVER, BORDER_UNDER, BORDER = (-3, -1), (13, 15), 93
+#: A name flashing white, and how many pixels of a colour count.
 WHITE, WHITE_PIXELS = 185, 20
 BUTTON = (60, 16)  # px around the chat button's centre searched first
 #: An unread tab's name.
@@ -67,6 +71,7 @@ class Message:
     level: int | None  # None: an NPC, or levels are off in the client
     text: str
     private: bool
+    own: bool  # sent by the character, in the colour of a private tab or an NPC talk
     #: The message's picture: the same for as long as it is on screen.
     key: bytes
 
@@ -86,7 +91,7 @@ class Tab:
 @dataclass(frozen=True)
 class Tabs:
     seen_at: float
-    open: Tab | None
+    open: Tab | None  # None: not known
     unread: tuple[Tab, ...]
     local: Tab | None
     chat_on: bool  # someone types
@@ -127,10 +132,10 @@ class PanelReader:
         if corners is None:
             return None
         (x, y), (right, bottom) = corners
-        tab = next((t.name for t, on, _ in self._cells(frame, x, y, right - 150) if on), None)
-        if tab is None or tab.lower() in SKIPPED:
+        tab = _the_open(self._cells(frame, x, y, right - 150))
+        if tab is None or tab.name.lower() in SKIPPED:
             return None
-        return View(tab, self._messages(frame[: bottom - 12, x - 24 : right + 13], y + 22))
+        return View(tab.name, self._messages(frame[: bottom - 12, x - 24 : right + 13], y + 22))
 
     def tabs(self, frame: np.ndarray, seen_at: float) -> Tabs | None:
         """The open and the unread tabs in *frame* (RGB), or None: no chat."""
@@ -141,7 +146,7 @@ class PanelReader:
         cells = self._cells(frame, x, y, right - 150)
         return Tabs(
             seen_at,
-            next((tab for tab, on, _ in cells if on), None),
+            _the_open(cells),
             tuple(tab for tab, _, unread in cells if unread),
             _tab(LOCAL, x - 12, y),
             self._chat_on,
@@ -168,7 +173,10 @@ class PanelReader:
         """Centre of the chat button, right of and below the tab at *x*, *y*."""
         if self._button_at is not None:
             left, top = self._button_at[0] - BUTTON[0], self._button_at[1] - BUTTON[1]
-            if left >= x and top >= y:
+            inside = (
+                top + 2 * BUTTON[1] <= frame.shape[0] and left + 2 * BUTTON[0] <= frame.shape[1]
+            )
+            if left >= x and top >= y and inside:  # not once the window got smaller
                 near = find_chat(frame[top : top + 2 * BUTTON[1], left : left + 2 * BUTTON[0]])
                 if near is not None:
                     self._chat_on = near[0]
@@ -193,8 +201,15 @@ class PanelReader:
         out = []
         for left in range(x - 12, end - TAB, TAB):
             name = frame[y - 1 : y + 13, left : left + TAB - 6]
-            is_open = int((name.min(axis=2) >= WHITE).sum()) >= WHITE_PIXELS
-            unread = not is_open and _has(name, UNREAD)
+            over, under = (
+                float(frame[y + a : y + b, left + 4 : left + TAB - 8].max(axis=2).mean())
+                for a, b in (BORDER_OVER, BORDER_UNDER)
+            )
+            if over < BORDER:
+                break  # no tab here, nor right of here
+            is_open = under < BORDER
+            white = int((name.min(axis=2) >= WHITE).sum()) >= WHITE_PIXELS
+            unread = not is_open and (white or _has(name, UNREAD))
             if is_open or unread:
                 text = LOCAL if left == x - 12 else self._text(name)
                 if text:
@@ -239,6 +254,12 @@ class PanelReader:
         return tuple(out)
 
 
+def _the_open(cells: list[tuple[Tab, bool, bool]]) -> Tab | None:
+    """The open tab; None when none or several look open: not known."""
+    found = [tab for tab, is_open, _ in cells if is_open]
+    return found[0] if len(found) == 1 else None
+
+
 def _tab(name: str, left: int, y: int) -> Tab:
     return Tab(name, (left + TAB - 10, y + 5))  # right of the name: the pointer covers none of it
 
@@ -253,9 +274,10 @@ def _message(part: list[tuple[str, np.ndarray]]) -> Message | None:
     if int(hour) > 23 or int(minute) > 59 or not sender or not text:
         return None
     first = part[0][1]
-    private = any(_has(first, colour) for colour in (PM_IN, PM_OUT)) and level is not None
+    own = _has(first, PM_OUT)
+    private = (own or _has(first, PM_IN)) and level is not None
     key = b"".join(np.packbits(line.max(axis=2) > INK).tobytes() for _, line in part)
-    return Message(int(hour), int(minute), sender, int(level or 0) or None, text, private, key)
+    return Message(int(hour), int(minute), sender, int(level or 0) or None, text, private, own, key)
 
 
 def _has(line: np.ndarray, rgb: tuple[int, int, int]) -> bool:

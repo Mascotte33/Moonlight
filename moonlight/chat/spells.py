@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-__all__ = ["SPELLS_FILE", "SpellFilter", "load_spells"]
+__all__ = ["SPELLS_FILE", "SpellFilter", "load_spells", "same_name"]
 
 SPELLS_FILE = Path("data/spells.txt")
 #: Letters the reader mixes up in the client's font, folded to one of them.
@@ -59,6 +59,12 @@ class SpellFilter:
             for spell in spells
             if (allowed := (len(spell) >= _SHORT) + (len(spell) >= _LONG))
         )
+
+
+def same_name(a: str, b: str) -> bool:
+    """The same character's name, but for one misread letter."""
+    x, y = _squeeze(a), _squeeze(b)
+    return bool(x and y) and _distance(x, y) <= (min(len(x), len(y)) >= _SHORT)
 
 
 def _squeeze(text: str) -> str:

@@ -111,10 +111,12 @@ class Screen:
     def tabs(self, _frame: np.ndarray, _seen_at: float) -> None:
         return None
 
-    def say(self, text: str, *, sender: str = "Some Player") -> None:
+    def say(self, text: str, *, sender: str = "Some Player", own: bool = False) -> None:
         key = f"{len(self.messages)} {text}".encode()
         t = self.time
-        self.messages.append(Message(t.hour, t.minute, sender, 50, text, self.private_tab, key))
+        self.messages.append(
+            Message(t.hour, t.minute, sender, 50, text, self.private_tab, own, key)
+        )
 
     def wait(self, seconds: float, *, in_town: bool = False) -> None:
         self.time += timedelta(seconds=seconds)
@@ -409,3 +411,84 @@ def test_a_tab_counts_as_read_only_after_its_messages_are_saved(tmp_path: Path) 
     screen.wait(1)
     assert saved == [["hi"]]
     assert screen.log.tabs is not None and screen.log.tabs.open_has_private is True
+
+
+#: The live client panels of 2026-12-29: the NPCs tab is open in all of them, while the
+#: closed Local Chat (and Server Log) flash white in the first two.
+LIVE = ("shop_end.png", "now.png", "shop_after.png", "before.png")
+
+
+@NEEDS_TESSERACT
+@pytest.mark.parametrize("name", LIVE)
+def test_a_name_flashing_white_is_not_the_open_tab(reader: PanelReader, name: str) -> None:
+    frame = picture(name)
+    tabs = reader.tabs(frame, 0.0)
+    assert tabs is not None and tabs.open is not None and tabs.open.name == "NPCs"
+    assert [t.name for t in tabs.unread] == [LOCAL, "Server Log", "Loot"]
+    assert reader.read(frame) is None
+
+
+def flash(frame: np.ndarray, cell: int = 0) -> np.ndarray:
+    """*frame* with the name of tab number *cell* white, as for a moment at a new message."""
+    out = frame.copy()
+    name = out[5:19, 20 + 96 * cell : 110 + 96 * cell]
+    name[name.max(axis=2) > 100] = 247
+    return out
+
+
+@NEEDS_TESSERACT
+def test_a_flash_while_a_private_tab_is_open(reader: PanelReader) -> None:
+    frame = flash(flash(picture("private_tab.png")), 1)
+    tabs, view = reader.tabs(frame, 0.0), reader.read(frame)
+    assert tabs is not None and tabs.open is not None
+    assert (tabs.open.name, tabs.open.centre) == ("Digger", (586, 11))
+    assert [t.name for t in tabs.unread] == [LOCAL, "Server Log"]
+    assert view is not None and view.tab == "Digger"
+    assert [(m.private, m.own) for m in view.messages] == [(True, True), (True, False)]
+
+
+@NEEDS_TESSERACT
+def test_a_closed_private_tab_flashing_is_unread(reader: PanelReader) -> None:
+    tabs = reader.tabs(flash(picture("private_tab.png"), 4), 0.0)
+    assert tabs is not None and tabs.unread[-1].centre == (490, 11)
+
+
+@NEEDS_TESSERACT
+def test_an_open_local_chat_stays_open_while_another_tab_flashes(reader: PanelReader) -> None:
+    tabs = reader.tabs(flash(picture("local_chat.png"), 1), 0.0)
+    assert tabs is not None and tabs.open is not None and tabs.open.name == LOCAL
+
+
+@NEEDS_TESSERACT
+@pytest.mark.parametrize("border", [116, 71])
+def test_no_open_tab_or_several_is_not_known(reader: PanelReader, border: int) -> None:
+    frame = picture("local_chat.png")
+    frame[19:21, 18:210] = border  # under the first two tabs: both closed, or both open
+    tabs = reader.tabs(frame, 0.0)
+    assert tabs is not None and tabs.open is None
+    assert reader.read(frame) is None
+
+
+def test_own_lines_are_saved_in_a_private_tab_only(tmp_path: Path) -> None:
+    local = Screen(tmp_path / "local")
+    local.wait(60)
+    local.say("deposit all", own=True)  # the colour of an NPC talk
+    local.say("hello all", sender="Knight")
+    local.say("hello too", sender="Knlght")  # misread
+    local.say("hi knight")
+    local.wait(1)
+    local.wait(HOLD_SECONDS)
+    assert local.saved() == ["hi knight"]
+    private = Screen(tmp_path / "private", private_tab=True)
+    private.say("hi", sender="Knight", own=True)
+    private.wait(1)
+    assert private.saved() == ["hi"]
+
+
+def test_a_smaller_window_is_searched_anew(reader: PanelReader) -> None:
+    big = np.zeros((900, 1700, 3), np.uint8)
+    big[700:842, 300:1630] = picture("local_chat.png")
+    small = picture("local_chat.png")
+    assert reader._corners(big) is not None
+    corners = reader._corners(small)
+    assert corners is not None and corners[0] == (32, 6)

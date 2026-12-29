@@ -88,7 +88,19 @@ class Bot:
         private: bool | None = None,
         after: float = GAP * 2,
     ) -> list[tuple[int, int]]:
-        """A new look *after* seconds, one tick; the clicks it brought."""
+        """Two looks that agree, the first *after* seconds; the clicks they brought."""
+        first = self.look(open_tab, *unread, chat_on=chat_on, private=private, after=after)
+        return first + self.look(open_tab, *unread, chat_on=chat_on, private=private)
+
+    def look(
+        self,
+        open_tab: Tab | None,
+        *unread: Tab,
+        chat_on: bool = False,
+        private: bool | None = None,
+        after: float = 1.0,
+    ) -> list[tuple[int, int]]:
+        """One new look *after* seconds, one tick; the clicks it brought."""
         self.clock.advance(after)
         self.chat.tabs = Tabs(self.clock(), open_tab, unread, LOCAL_TAB, chat_on, private)
         return self.tick()
@@ -308,3 +320,37 @@ def test_after_the_shop_the_limits_still_hold(chat_on: bool) -> None:
     if not chat_on:
         bot.state.monsters = [Monster(name="Wolf")]
     assert bot.see(NPCS, chat_on=chat_on) == []
+
+
+def test_a_flash_during_the_return_after_a_purchase_does_not_cancel_it() -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    assert bot.look(LOCAL_TAB) == []  # the wrong look of 2026-12-29 13:57
+    assert bot.look(NPCS) == []
+    assert bot.look(LOCAL_TAB) == []
+    assert bot.look(NPCS) == []
+    assert bot.look(NPCS) == [LOCAL_TAB.centre]
+
+
+def test_an_unknown_open_tab_neither_clicks_nor_ends_the_return() -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    for _ in range(5):
+        assert bot.look(None, PM) == []
+    assert bot.see(NPCS) == [LOCAL_TAB.centre]
+
+
+def test_a_flash_does_not_restart_the_wait_on_the_hunt() -> None:
+    bot = Bot()
+    seconds = 0
+    assert bot.see(NPCS) == []
+    while not bot.look(LOCAL_TAB if seconds % 5 == 4 else NPCS) and seconds < 60:
+        seconds += 1
+    assert OTHER_TAB_SECONDS - 5 <= seconds <= OTHER_TAB_SECONDS + 5
+
+
+def test_two_looks_far_apart_do_not_agree() -> None:
+    bot = Bot()
+    assert bot.look(LOCAL_TAB, PM) == []
+    assert bot.look(LOCAL_TAB, PM, after=60) == []
+    assert bot.look(LOCAL_TAB, PM) == [PM.centre]

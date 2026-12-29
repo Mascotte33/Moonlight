@@ -20,6 +20,8 @@ __all__ = ["TabClicks"]
 logger = logging.getLogger(__name__)
 
 FRESH = 3.0  # s: tabs seen longer ago may have moved
+#: Two looks in a row must see the same tab open, at most this far apart (s).
+AGREE_WITHIN = 6.0
 GAP = 2.0  # s between two clicks
 #: Another tab stays open this long on the hunt before Local Chat is opened: the owner may read it.
 OTHER_TAB_SECONDS = 30.0
@@ -43,6 +45,9 @@ class TabClicks:
         self._other_since: float | None = None
         #: The potion purchase after which Local Chat was seen open again.
         self._shop_left: float | None = None
+        #: The last look, and since which look the same tab has been open.
+        self._look: Tabs | None = None
+        self._open_since = float("inf")
         #: Tabs that turned out to hold no private messages (a guild's channel has any name).
         self._no_private = {name.lower() for name in CHANNELS}
 
@@ -54,13 +59,16 @@ class TabClicks:
         now = self._clock()
         if tabs is None or now - tabs.seen_at > FRESH:
             return None
+        self._compare(tabs)
         if self._last is not None and tabs.seen_at <= self._last.at:
             return None  # not looked since the click: is it open, is it read?
+        if tabs.open is None or self._open_since >= tabs.seen_at:
+            return None  # not known, or seen once only: one wrong look must decide nothing
         self._learn(tabs)
-        at_local = tabs.open is not None and tabs.open.name == LOCAL
+        at_local = tabs.open.name == LOCAL
         # Only a look after the purchase tells: Local Chat was open before the talk too.
         shopped = (
-            bought_at is not None and bought_at != self._shop_left and tabs.seen_at > bought_at
+            bought_at is not None and bought_at != self._shop_left and self._open_since > bought_at
         )
         if at_local:
             self._opened, self._other_since = False, None
@@ -77,6 +85,21 @@ class TabClicks:
             return None
         waited = self._other_since is not None and now - self._other_since >= OTHER_TAB_SECONDS
         return tabs.local if self._opened or shopped or (waited and not in_town) else None
+
+    def _compare(self, tabs: Tabs) -> None:
+        """Note since which look the tab open in *tabs* has been the open one."""
+        before = self._look
+        if before is not None and before.seen_at == tabs.seen_at:
+            return
+        self._look = tabs
+        if (
+            before is None
+            or before.open is None
+            or tabs.open is None
+            or before.open.centre != tabs.open.centre
+            or tabs.seen_at - before.seen_at > AGREE_WITHIN
+        ):
+            self._open_since = tabs.seen_at
 
     def clicked(self, tab: Tab) -> None:
         """The click on *tab* went out."""
