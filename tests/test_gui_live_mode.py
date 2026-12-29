@@ -95,6 +95,25 @@ def test_pause_and_stop_turn_live_mode_off_and_release(tmp_path: Path, button: A
     assert (window.loop.live_mode, window.press()) == (True, True)
 
 
+def test_a_reward_run_reports_live_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        Endpoints,
+        "default",
+        lambda: Endpoints("ipc://unused/t", "ipc://unused/c", tmp_path / "state.json"),
+    )
+    window = Window(tmp_path)
+    app = window.app
+    app.control, app.pc_silent_after, app.hp_critical_below = True, None, None
+    server = GuiApp._control(app, window.loop)
+    assert server is not None
+    assert server.snapshot()["bot"]["live_mode"] is False
+    app.rewards.running = True
+    assert server.snapshot()["bot"]["live_mode"] is True
+    assert (window.loop.live_mode, window.press()) == (False, False)
+    app.rewards.running = False
+    assert server.snapshot()["bot"]["live_mode"] is False
+
+
 def test_without_a_control_server_pause_still_heals(tmp_path: Path) -> None:
     window = Window(tmp_path, control=False)
     assert window.press()

@@ -595,6 +595,7 @@ class GuiApp:
             pc_silent_after=self.pc_silent_after,
             hp_critical_below=self.hp_critical_below,
             reload=reload,
+            other_input=lambda: self.rewards.running,
         )
 
     # doc: docs/prs/daily-rewards.md#button
