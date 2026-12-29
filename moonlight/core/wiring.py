@@ -81,6 +81,8 @@ MODULE_REGIONS: dict[str, tuple[str, ...]] = {
 SLOW_READ_EVERY_TICKS = 4
 #: Seconds between two reads of the max mana text (a Tesseract run, about 95 ms).
 MAX_MP_READ_SECONDS = 30.0
+#: Seconds between two looks for an attacking player's yellow square.
+ATTACK_LOOK_SECONDS = 0.25
 
 #: Regions :func:`make_perceive` reads every tick.
 _PERCEIVE_REGIONS = (
@@ -286,6 +288,7 @@ def make_perceive(
     into ``creature_slots``.
     """
     from moonlight.calibration.autofind import ANCHORS_DIR, PLAYERS_HEADER, PlayerListFollower
+    from moonlight.perception.attack_square import attacked_by_player
     from moonlight.perception.battle import BattleReader, entries_to_state
     from moonlight.perception.chase_mode import read_chase_mode
     from moonlight.perception.creatures import CreatureTracker, target_square
@@ -310,6 +313,7 @@ def make_perceive(
         profile.get_region("player_list").to_tuple if "player_list" in profile.regions else None
     )
     player_box: Rect | None = None
+    attacked, attack_looked_at = False, float("-inf")
     last_failure = ""
     popups = (
         PopupFinder(profile.get_region("game_grid").to_tuple)
@@ -360,6 +364,7 @@ def make_perceive(
 
     def perceive() -> None:
         nonlocal player_box, ticks_until_slow_read, names, conditions, last_failure
+        nonlocal attacked, attack_looked_at
         nonlocal max_mp, max_mp_read_at, max_mp_job, popup_shown, popup_button, popup_job
         focused = focus_check() if focus_check is not None else True
         try:
@@ -431,6 +436,9 @@ def make_perceive(
             ticks_until_slow_read -= 1
             bars = creatures.read(frame, creature_grid) if creature_grid else {}
             slots = tuple(sorted(bars))
+            if creature_grid and time.monotonic() - attack_looked_at >= ATTACK_LOOK_SECONDS:
+                attack_looked_at = time.monotonic()
+                attacked = attacked_by_player(frame, creature_grid)
             echo_raids = tuple(find_echo_raids(frame, creature_grid)) if creature_grid else ()
             square = (
                 target_square(frame, creature_grid)
@@ -475,6 +483,7 @@ def make_perceive(
             state.monsters = monsters
             state.selected_target = selected
             state.players_on_screen = players
+            state.attacked_by_player = attacked
             state.players = tuple(entry.name_hash for entry in names)
             state.creature_slots = slots
             state.creature_hp_percents = tuple(bars[slot] for slot in slots)
@@ -933,6 +942,8 @@ def build_modules(
             from moonlight.cavebot.cavebot import Cavebot
             from moonlight.cavebot.pathing import CostMap
             from moonlight.looting.drop_items import DROP_ITEMS_DIR, deposit_pictures
+            from moonlight.perception.cap import CapReader
+            from moonlight.perception.gear import GearReader
             from moonlight.perception.potions import PotionCounter
 
             cb = config.cavebot
@@ -967,6 +978,8 @@ def build_modules(
                     "health": config.refill.health_potions_below,
                     "mana": config.refill.mana_potions_below,
                 },
+                free_cap=None if screen_grab is None else CapReader(screen_grab).cap,
+                empty_slots=None if screen_grab is None else GearReader(screen_grab).empty,
                 potion_tier=tier,
                 background=True,
             )

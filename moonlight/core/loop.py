@@ -197,6 +197,9 @@ DEATH_JUMP_SECONDS = 60.0
 LOGOUT_KEY_SECONDS = 4.0
 LOGOUT_SHOWS_SECONDS = 2.0
 LEAVE_SECONDS = 30.0
+#: After a player's attack: s without fighting monsters, s unseen until it is a new attack.
+FLEE_SECONDS = 15.0
+ATTACK_OVER_SECONDS = 60.0
 
 
 def _tile(snap: WorldState) -> tuple[int, int, int]:
@@ -394,6 +397,7 @@ class GameLoop:
         self._popup_clicking = False
         #: Where the character stood, and when, as a popup was closed at low HP.
         self._popup_closed: tuple[tuple[int, int, int], float] | None = None
+        self._attack_seen_at = float("-inf")
         #: Leaving the game (why, since when, the last logout key).
         self._leaving: tuple[str, float, float] | None = None
         self._game_gone_since: float | None = None
@@ -916,6 +920,7 @@ class GameLoop:
         self._report_alarm(snap)
         self._report_module_alarm()
         self._pause_when_stuck(snap)
+        self._flee_from_player(snap)
         if m.scripts is not None:
             m.scripts.log_stamina()
         selected = snap.selected_target
@@ -978,6 +983,27 @@ class GameLoop:
         scripts = m.scripts
         if scripts is not None and scripts.refill_due():
             self.hand.request_refill()  # the stamina is low: to the depot's rotate
+
+    def _flee_from_player(self, snap: WorldState) -> None:
+        """A player attacks: alert, stop fighting monsters and walk on to the depot."""
+        alarms = self.modules.alarms
+        if not snap.attacked_by_player or alarms is None or not alarms.config.player_attack_alarm:
+            return
+        now = self._clock()
+        new = now - self._attack_seen_at >= ATTACK_OVER_SECONDS
+        self._attack_seen_at = now
+        cavebot = self.modules.cavebot
+        walks = cavebot is not None and cavebot.is_active()
+        if walks:
+            until = max(self._targeting_paused_until, now + FLEE_SECONDS)
+            self._targeting_paused_until = until
+        if not new:
+            return
+        self._alert("ALARM: a player attacks you" + (", going to the depot" if walks else ""))
+        if self.modules.extras is not None:
+            self.modules.extras.screenshot()
+        if walks and cavebot is not None and cavebot.check_ahead():
+            self.hand.request_refill()
 
     def _pause_when_stuck(self, snap: WorldState) -> None:
         """Five minutes in one place with the route on: Pause (healing goes on)."""
@@ -1084,6 +1110,10 @@ class GameLoop:
         if alarm is not None and alarm != self._reported_module_alarm:
             self._alert(alarm)
         self._reported_module_alarm = alarm
+        cavebot = self.modules.cavebot
+        if cavebot is not None and isinstance(notice := getattr(cavebot, "notice", None), str):
+            cavebot.notice = None
+            self._alert(notice)
 
     def _report_alarm(self, snap: WorldState) -> None:
         """Alert once per new alarm (HP, player, PM) and save a screenshot.

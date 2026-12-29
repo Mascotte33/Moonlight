@@ -528,6 +528,31 @@ class TestGameLoopStates:
         gl.tick()
         assert gl.died is dies
 
+    def test_a_player_attack_alerts_once_and_walks_on_to_the_depot(self) -> None:
+        ws, clock = make_state(hp=100.0), FakeClock()
+        cavebot = MagicMock(leave_game=None, notice=None, alarm=None, refill_now=False)
+        cavebot.is_active.return_value = cavebot.check_ahead.return_value = True
+        alarms = AlarmDecision(clock=clock)
+        modules = DecisionModules(alarms=alarms, cavebot=cavebot)
+        gl, _ = make_loop(ws, FakeInput(), clock=clock, modules=modules)
+        alerts: list[str] = []
+        gl._alert_sink = alerts.append
+        gl.tick()
+        assert not alerts and not cavebot.refill_now
+        ws.attacked_by_player = True
+        for _ in range(3):
+            gl.tick()
+            clock.advance(1.0)
+        assert alerts == ["ALARM: a player attacks you, going to the depot"]
+        assert cavebot.refill_now and gl._targeting_paused(clock())
+        cavebot.refill_now, ws.attacked_by_player = False, False
+        clock.advance(61.0)
+        gl.tick()
+        assert not gl._targeting_paused(clock())
+        ws.attacked_by_player = True  # a new attack
+        gl.tick()
+        assert len(alerts) == 2 and cavebot.refill_now
+
     def _no_potions(self) -> tuple[GameLoop, FakeClock, WorldState, FakeInput]:
         ws, clock, inp = make_state(hp=100.0), FakeClock(), FakeInput()
         cavebot = MagicMock(leave_game="too few potions", alarm=None)

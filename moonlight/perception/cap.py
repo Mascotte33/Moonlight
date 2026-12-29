@@ -268,6 +268,10 @@ class CapReader:
         self.crop = frame[y + top : y + bottom, max(0, x + left) : x + right].copy()
         return read_number(self.crop)
 
+    def spot(self) -> tuple[int, int] | None:
+        """The label's top-left in a new grab, or None when it is not on screen."""
+        return self._find(self._grab())
+
     def _find(self, frame: np.ndarray) -> tuple[int, int] | None:
         h, w = self._label.shape[:2]
         pixels = float(h * w)

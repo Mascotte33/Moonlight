@@ -2272,6 +2272,61 @@ def test_no_potions_to_be_had_leaves_the_game(monkeypatch: pytest.MonkeyPatch) -
     assert _typed(sim).count("mana") == 6  # three trades, each tries its row twice
 
 
+def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slider(sim: Sim) -> int:
+        moves = [line for line in sim.fake.sent_lines if line[0] == "A"]
+        return int(moves[1].split()[1]) - int(moves[0].split()[1])
+
+    full = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
+    run_until(full, 30)
+    roomy = _shop(
+        monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60}, free_cap=lambda: 200
+    )
+    run_until(roomy, 30)
+    assert slider(roomy) == pytest.approx(slider(full) / 2, abs=slider(full) * 0.03)
+    # too few potions: they go before the loot
+    few = _shop(
+        monkeypatch, lambda buys: 40 + 100 * buys, potions_needed={"mana": 60}, free_cap=lambda: 200
+    )
+    run_until(few, 30)
+    assert slider(few) == slider(full)
+
+
+@pytest.mark.parametrize(
+    ("empty", "goes", "says"),
+    [((), True, None), (None, True, None), (("boots",), True, "boots"), (("weapon",), False, None)],
+)
+def test_the_gear_is_looked_at_before_the_hunt(
+    monkeypatch: pytest.MonkeyPatch, empty: tuple[str, ...] | None, goes: bool, says: str | None
+) -> None:
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: empty)
+    run_until(sim, 40)
+    assert (sim.route.current == 1) == goes
+    assert (sim.bot.leave_game is None) == goes
+    assert sim.bot.notice == (says and f"hunting with no {says} on")
+
+
+def test_a_slot_covered_for_a_moment_is_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    looks = iter([("weapon",), ("weapon",)])
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: next(looks, ()))
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+
+
+def test_check_ahead_only_while_hunting() -> None:
+    wps = [
+        Waypoint(100, 100, 7, "trade"), walk(101, 100), Waypoint(0, 0, 0, "label", "Hunt"),
+        walk(102, 100), Waypoint(0, 0, 0, "check", "Town"), Waypoint(0, 0, 0, "goto", "Hunt"),
+        Waypoint(0, 0, 0, "label", "Town"), walk(103, 100), Waypoint(104, 100, 7, "bank"),
+    ]  # fmt: skip
+    sim = Sim(wps, Position(100, 100, 7), clicker=SteppedClicker())
+    ahead = []
+    for index in range(len(wps)):
+        sim.route.current = index
+        ahead.append(sim.bot.check_ahead())
+    assert ahead == [False, True, True, True, True, True, False, False, False]
+
+
 def test_an_unread_count_after_the_trade_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = _shop(monkeypatch, lambda buys: None, potions_needed={"mana": 60})
     run_until(sim, 40)

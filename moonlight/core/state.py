@@ -113,6 +113,8 @@ class WorldState:
     monsters: list[Monster] = field(default_factory=list)
     selected_target: Monster | None = None
     players_on_screen: int = 0
+    #: A player who attacked the character is on screen (the client's yellow square).
+    attacked_by_player: bool = False
     #: Name hashes in the Players window (a second battle list, found by its title).
     players: tuple[str, ...] = ()
     #: Game-grid slots ``(col, row)`` of the creatures on screen (health-bar scan).
