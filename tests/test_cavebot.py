@@ -2962,6 +2962,62 @@ def test_a_blocked_way_far_from_the_script_stand_does_not_run_it_again() -> None
     assert not sim.bot._redo_script(far)
 
 
+def _gate() -> Sim:
+    """Tony's gate: a stand, the talk, then the way on behind the gate."""
+    route = [
+        Waypoint(100, 100, 7, "stand"),
+        *(Waypoint(0, 0, 0, "say", label=word) for word in ("hi", "pass", "arena")),
+        walk(100, 95),
+        walk(93, 94),
+        walk(85, 94),
+    ]
+    sim = Sim(route, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    return sim
+
+
+def _typed(sim: Sim) -> str:
+    keys = [line.split(" ", 1)[1] for line in sim.fake.sent_lines if line.startswith("K ")]
+    return "".join(k if len(k) == 1 else " " for k in keys)
+
+
+def test_a_guard_that_does_not_let_the_bot_past_is_asked_again() -> None:
+    """2026-12-29: asked once, then 48 minutes at the gate."""
+    sim = _gate()
+    run_until(sim, 90.0)  # nothing ever moves: refused every time
+    assert _typed(sim).count("arena") >= 3
+    assert sim.route.current <= 4  # never on to the waypoints behind the gate
+
+
+def test_let_past_the_guard_the_route_goes_on() -> None:
+    sim = _gate()
+    while _typed(sim).count("arena") < 2:
+        sim.step()
+        assert sim.now < 90.0
+    sim.pos = Position(100, 95, 7)  # the second time they let the character past
+    run_until(sim, sim.now + 2.5)
+    assert sim.route.current == 5
+    assert sim.bot._talk_stand is None
+
+
+def test_a_gate_blocked_after_a_skip_still_goes_back_to_the_talk() -> None:
+    sim = _gate()
+    sim.route.current = 4
+    here = Position(100, 100, 7)
+    assert sim.bot._redo_talk(here, lambda x, y, z: True)
+    sim.route.current = 6  # a fight skipped waypoints meanwhile
+    sim.now += 21.0
+    assert sim.bot._redo_talk(here, lambda x, y, z: True)
+    assert sim.route.current == 0
+
+
+def test_no_talk_again_when_the_stand_is_out_of_reach() -> None:
+    sim = _gate()
+    sim.route.current = 4
+    assert not sim.bot._redo_talk(Position(100, 95, 7), lambda x, y, z: False)
+    assert not sim.bot._redo_talk(Position(100, 60, 7), lambda x, y, z: True)
+
+
 def _two_floor_corridor(tmp_path: Path) -> CostMap:
     """The corridor x 4..6 on floors 6 and 7, stairs between them at 5,10."""
     (tmp_path / "cost").mkdir()

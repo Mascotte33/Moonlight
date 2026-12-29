@@ -15,7 +15,7 @@ def gui(
     *, stopped: bool, stop_commanded: bool = False, running: bool = True, standby: Any = None
 ) -> Any:
     calls: list[str] = []
-    loop = SimpleNamespace(stopped=stopped, kill_switch_active=False, died=False)
+    loop = SimpleNamespace(stopped=stopped, paused=False, kill_switch_active=False, died=False)
     server = SimpleNamespace(stop_commanded=stop_commanded)
     ctx = SimpleNamespace(
         controller=SimpleNamespace(loop=loop, server=server),
@@ -99,3 +99,11 @@ def test_without_a_remote_stop_calibration_is_retried(monkeypatch: pytest.Monkey
     app.ctx.controller = None
     GuiApp._poll(app)
     assert app.calls == ["start"]
+
+
+def test_the_gui_shows_pause_when_the_stuck_bot_paused_itself() -> None:
+    app = gui(stopped=False)
+    app.ctx.controller.loop.paused = True
+    app.ctx.paused = False
+    app._keep_running()
+    assert app.ctx.paused

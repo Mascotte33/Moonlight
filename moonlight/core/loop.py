@@ -119,6 +119,7 @@ from moonlight.core.hand import Claim, Hand, Send
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.safety import F12Monitor, RateLimitedInput
 from moonlight.core.state import Monster, WorldState
+from moonlight.core.stuck_watch import STUCK_SECONDS, StuckWatch
 from moonlight.hardware.input import ClickSide, InputBackend
 from moonlight.targeting.targeting import PAUSE_SECONDS
 
@@ -187,6 +188,15 @@ STOPPED_READ_EVERY_TICKS = 4
 #: Seconds the HP bar must read empty before the bot calls it a death
 #: (a living character at 0 pixels of HP is healed back within this time).
 DEATH_SECONDS = 3.0
+#: A popup clicked away with HP this low, then the character this many tiles
+#: off within so many seconds: that popup was "You are dead".
+DEATH_POPUP_HP = 50.0
+DEATH_JUMP_TILES = 10
+DEATH_JUMP_SECONDS = 60.0
+
+
+def _tile(snap: WorldState) -> tuple[int, int, int]:
+    return snap.position.x, snap.position.y, snap.position.z
 
 
 #: The tiles the loot hotkey loots, at any time: the 3x3 around and under the
@@ -378,6 +388,10 @@ class GameLoop:
         self._covered_since: float | None = None
         #: A popup-button click is in flight on the clicker.
         self._popup_clicking = False
+        #: Where the character stood, and when, as a popup was closed at low HP.
+        self._popup_closed: tuple[tuple[int, int, int], float] | None = None
+        #: Seconds in one place; the GUI hands it on to the next loop.
+        self.stuck_watch = StuckWatch()
         self._pause_alerted = False
         # doc: docs/prs/pause-stop.md#stop-reads-only
         #: The GUI's Stop: read the screen, press nothing, no alarms.
@@ -597,7 +611,8 @@ class GameLoop:
             self._recover(snap, recovery)
             self._record_tick_time(t0)
             return
-        if snap.screen_ok and self._died(snap):  # stopped too: a death is always reported
+        # Stopped too: a death is always reported.
+        if (snap.screen_ok or snap.popup_button is not None) and self._died(snap):
             self._death_stop()
             self._record_tick_time(t0)
             return
@@ -712,6 +727,8 @@ class GameLoop:
             self._covered_since = now
         elif now - self._covered_since >= POPUP_ESC_SECONDS:
             covered_for, self._covered_since = now - self._covered_since, now
+            if snap.hp_percent <= DEATH_POPUP_HP:
+                self._popup_closed = (_tile(snap), now)
             if snap.popup_button is not None and clicker is not None and clicker.absolute:
                 logger.info("popup open: click its button at %s", snap.popup_button)
                 clicker.cancel()
@@ -734,13 +751,28 @@ class GameLoop:
         """True once the HP bar has read empty for ``DEATH_SECONDS`` in a row.
 
         Only after HP has read above 0 once: an uncalibrated bar reads 0 forever.
+        At once when a popup is open too: that is "You are dead", and its Ok
+        clicked away hid the death (2026-12-29). The same when the character is
+        somewhere else after a popup was closed at low HP.
         """
+        if self._popup_closed is not None and snap.screen_ok:
+            (x, y, z), closed_at = self._popup_closed
+            here = _tile(snap)
+            if self._clock() - closed_at > DEATH_JUMP_SECONDS:
+                self._popup_closed = None
+            elif (0, 0, 0) not in (here, (x, y, z)) and (
+                max(abs(here[0] - x), abs(here[1] - y)) > DEATH_JUMP_TILES
+            ):
+                self._popup_closed = None
+                return True
         if snap.hp_percent > 0.0:
             self._hp_was_read = True
             self._hp_empty_since = None
             return False
         if not self._hp_was_read:
             return False
+        if snap.popup_button is not None:
+            return True
         now = self._clock()
         if self._hp_empty_since is None:
             self._hp_empty_since = now
@@ -759,7 +791,7 @@ class GameLoop:
                 logger.warning("screenshot saved: %s", save_screenshot(self.screen_grab()))
             except Exception:  # noqa: BLE001 - the stop matters more than the picture
                 logger.exception("death screenshot failed")
-        died = f"character died (HP bar empty for {DEATH_SECONDS:g} s)"
+        died = "character died"
         recovery = self.death_recovery
         why_not = "the bot is stopped" if self.stopped else "no blessing route set"
         if recovery is not None and not self.stopped:
@@ -826,6 +858,7 @@ class GameLoop:
         m = self.modules
         self._report_alarm(snap)
         self._report_module_alarm()
+        self._pause_when_stuck(snap)
         if m.scripts is not None:
             m.scripts.log_stamina()
         selected = snap.selected_target
@@ -888,6 +921,28 @@ class GameLoop:
         scripts = m.scripts
         if scripts is not None and scripts.refill_due():
             self.hand.request_refill()  # the stamina is low: to the depot's rotate
+
+    def _pause_when_stuck(self, snap: WorldState) -> None:
+        """Five minutes in one place with the route on: Pause (healing goes on)."""
+        cavebot = self.modules.cavebot
+        if cavebot is None or not cavebot.is_active():
+            self.stuck_watch.reset()
+            return
+        scripts = self.modules.scripts
+        waiting = cavebot.standing_is_meant() or (
+            scripts is not None and scripts.running is not None
+        )
+        if self.stuck_watch.stuck(self._clock(), _tile(snap), waiting=waiting):
+            self.stuck_watch.reset()
+            self.paused = True  # the GUI follows
+            cavebot.release_walk_key()
+            self._release("stuck")
+            self._alert(
+                f"stuck in one place for {STUCK_SECONDS / 60:g} minutes "
+                f"({cavebot.describe()}): paused, only healing goes on. Start hunts again"
+            )
+            if self.all_modules.extras is not None:
+                self.all_modules.extras.screenshot()
 
     def _targeting_paused(self, now: float) -> bool:
         return now < self._targeting_paused_until

@@ -25,7 +25,7 @@ from moonlight.alarms.alarms import AlarmDecision
 from moonlight.cavebot.cavebot import Cavebot
 from moonlight.core.loop import IDLE_LOG_SECONDS, BotState, DecisionModules, GameLoop, LoopConfig
 from moonlight.core.safety import VK_F12, F12Monitor, RateLimiter
-from moonlight.core.state import Monster, WorldState
+from moonlight.core.state import Monster, Position, WorldState
 from moonlight.extras.extras import Extras, ExtrasConfig
 from moonlight.hardware.clicker import ClickController
 from moonlight.hardware.input import ClickSide, FakeInput, InputBackend
@@ -396,6 +396,7 @@ class TestGameLoopStates:
         cavebot = SimpleNamespace(
             note_fight_tile=lambda: None,
             is_active=lambda: True,
+            standing_is_meant=lambda: False,
             step=lambda: steps.append(1),
             resume=lambda after_fight=False: None,
             holds_attacks=lambda: False,
@@ -469,7 +470,7 @@ class TestGameLoopStates:
         with patch("moonlight.extras.extras.save_screenshot") as save:
             gl.tick()
         assert gl.stop_requested and gl.died and save.called
-        assert alerts == ["loop stopping: character died (HP bar empty for 3 s)"]
+        assert alerts == ["loop stopping: character died"]
 
     def test_a_death_is_reported_while_stopped(self) -> None:
         ws = make_state(hp=50.0)
@@ -481,6 +482,78 @@ class TestGameLoopStates:
                 gl.tick()
             clock.advance(1.5)
         assert gl.stop_requested
+
+    def test_the_dead_window_stops_the_bot_and_is_not_clicked_away(self) -> None:
+        """2026-12-29: Ok was clicked after 2 s, the bot went on from the temple."""
+        ws = make_state(hp=14.0)
+        inp = FakeInput()
+        gl, clock = make_targeting_loop(ws, inp)
+        gl.tick()
+        inp.sent_lines.clear()
+        with ws.lock():
+            ws.screen_ok, ws.hp_percent = False, 0.0
+            ws.popup_open, ws.popup_button = True, (929, 619)
+        gl.tick()
+        assert gl.stop_requested and gl.died
+        clock.advance(2.0)
+        assert not [line for line in inp.sent_lines if line.startswith(("A", "C"))]
+
+    def test_a_popup_with_health_left_is_no_death(self) -> None:
+        ws = make_state(hp=14.0)
+        gl, _ = make_loop(ws, FakeInput())
+        gl.tick()
+        with ws.lock():
+            ws.screen_ok, ws.popup_open, ws.popup_button = False, True, (929, 619)
+        gl.tick()
+        assert not gl.stop_requested
+
+    @pytest.mark.parametrize(
+        ("hp", "x", "dies"), [(14.0, 32369, True), (14.0, 32696, False), (90.0, 32369, False)]
+    )
+    def test_somewhere_else_after_a_popup_at_low_hp_is_a_death(
+        self, hp: float, x: int, dies: bool
+    ) -> None:
+        ws = make_state(hp=hp)
+        ws.position = Position(32695, 31259, 7)
+        gl, clock = make_targeting_loop(ws, FakeInput())
+        gl.tick()
+        with ws.lock():
+            ws.screen_ok, ws.popup_open, ws.popup_button = False, True, (929, 619)
+        gl.tick()
+        clock.advance(2.0)
+        gl.tick()  # clicks Ok
+        with ws.lock():
+            ws.screen_ok, ws.popup_open, ws.popup_button = True, False, None
+            ws.hp_percent, ws.position = 100.0, Position(x, 31259, 7)
+        gl.tick()
+        assert gl.died is dies
+
+    def test_five_minutes_stuck_pauses_and_goes_on_healing(self) -> None:
+        ws = make_state(hp=100.0)
+        ws.position = Position(32695, 31259, 7)
+        clock = FakeClock()
+        cavebot = MagicMock()
+        cavebot.is_active.return_value = True
+        cavebot.standing_is_meant.return_value = False
+        cavebot.describe.return_value = "waypoint 634"
+        cavebot.alarm = None
+        alerts: list[str] = []
+        inp = FakeInput()
+        modules = DecisionModules(healing=HealingDecision(clock=clock), cavebot=cavebot)
+        gl, _ = make_loop(ws, inp, clock=clock, modules=modules, alert=alerts.append)
+        for _ in range(300):
+            gl.tick()
+            clock.advance(1.0)
+        assert not gl.paused
+        gl.tick()
+        assert gl.paused and not gl.stop_requested and len(alerts) == 1
+        inp.sent_lines.clear()
+        ws.hp_percent = 30.0
+        gl.tick()
+        assert inp.sent_lines  # still heals
+        gl.paused = False  # Start: a fresh five minutes
+        gl.tick()
+        assert not gl.paused
 
     def test_hp_never_read_is_no_death(self) -> None:
         ws = make_state(hp=0.0)
@@ -941,6 +1014,7 @@ class TestSelectClick:
         cavebot = SimpleNamespace(
             note_fight_tile=lambda: None,
             is_active=lambda: False,
+            standing_is_meant=lambda: False,
             holds_attacks=lambda: False,
             route=SimpleNamespace(current=0),
             release_walk_key=lambda: None,
@@ -964,6 +1038,7 @@ class TestSelectClick:
         cavebot = SimpleNamespace(
             note_fight_tile=lambda: None,
             is_active=lambda: True,
+            standing_is_meant=lambda: False,
             step=lambda: None,
             holds_attacks=lambda: False,
             route=SimpleNamespace(current=0),
@@ -1082,6 +1157,7 @@ class TestAttackHotkeys:
         cavebot = SimpleNamespace(
             note_fight_tile=lambda: None,
             is_active=lambda: False,
+            standing_is_meant=lambda: False,
             holds_attacks=lambda: True,
             route=SimpleNamespace(current=0),
             release_walk_key=lambda: None,
@@ -1096,6 +1172,7 @@ class TestAttackHotkeys:
         cavebot = SimpleNamespace(
             note_fight_tile=lambda: None,
             is_active=lambda: False,
+            standing_is_meant=lambda: False,
             holds_attacks=lambda: False,
             route=SimpleNamespace(current=0),
             release_walk_key=lambda: None,
@@ -1273,6 +1350,7 @@ IDLE_CAVEBOT = SimpleNamespace(
     route=SimpleNamespace(current=0),
     release_walk_key=lambda: None,
     is_active=lambda: False,
+    standing_is_meant=lambda: False,
     holds_attacks=lambda: False,
     stuck_on_creatures=False,
     on_target_killed=lambda: None,
@@ -1315,6 +1393,7 @@ class TestCurrentTask:
             route=SimpleNamespace(current=2),
             release_walk_key=lambda: None,
             is_active=lambda: True,
+            standing_is_meant=lambda: False,
             holds_attacks=lambda: False,
             step=lambda: None,
             resume=lambda after_fight=False: None,
@@ -1490,9 +1569,11 @@ class TestExtras:
     def test_a_player_alarms_only_after_staying_and_sends_to_refill(self) -> None:
         clock = FakeClock()
         config = ExtrasConfig(player_minutes=1.0, player_alarm=True, player_refill=True)
-        cavebot = SimpleNamespace(talking=False,
+        cavebot = SimpleNamespace(
+            talking=False,
             note_fight_tile=lambda: None,
             is_active=lambda: False,
+            standing_is_meant=lambda: False,
             holds_attacks=lambda: False,
             resume=lambda after_fight=False: None,
             release_walk_key=lambda: None,

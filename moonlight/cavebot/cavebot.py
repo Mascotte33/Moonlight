@@ -340,6 +340,10 @@ _KEY_RETRY = 0.7
 _BLOCK_TTL = 12.0
 #: Times a script is run again in a minute when the way past it is blocked.
 _SCRIPT_REDOS = 3
+#: Seconds between two talks to an NPC (a guard) that did not let the character past.
+_TALK_REDO = 20.0
+#: Tiles from the talk's stand within which a blocked way is the NPC's doing.
+_TALK_NEAR = 15
 #: With no way past the blocked tiles (a player on the only path), they are
 #: tried again this often.
 _BLOCKED_RETRY = 2.0
@@ -677,6 +681,10 @@ class Cavebot:
         self._resume_pending = False
         #: When an unreachable loop last searched the whole map for the position.
         self._relocated_at = float("-inf")
+        #: The stand of the ``say`` talk no waypoint has been reached since, and
+        #: when it was last held again.
+        self._talk_stand: int | None = None
+        self._talk_redone_at = float("-inf")
         #: ``boat``: the trip under way; how names are read (tests swap it).
         self._boat: BoatTrip | None = None
 
@@ -972,6 +980,12 @@ class Cavebot:
         pos = self._read_position()
         here = "position unknown" if pos is None else f"standing at {pos.x},{pos.y},{pos.z}"
         return f"cavebot on waypoint {i} ({target}), {here}"
+
+    def standing_is_meant(self) -> bool:
+        """The current waypoint waits on purpose (a wait, a script, a free depot locker)."""
+        at = self.route.current
+        wps = self.route.waypoints
+        return 0 <= at < len(wps) and wps[at].action in ("wait", "script", "finddepo")
 
     def is_active(self) -> bool:
         """True while the route is running."""
@@ -1380,6 +1394,7 @@ class Cavebot:
         self._sends_done, self._hand_done_at = 0, None
         self._talk = None
         self._blocked_wait = False
+        self._talk_stand = None
         self._boat = None
         self._resyncs.clear()
 
@@ -1944,6 +1959,47 @@ class Cavebot:
             return True
         return False
 
+    def _stand_of_talk(self) -> int | None:
+        """The tile waypoint before the ``say`` waypoints just passed, else None."""
+        wps = self.route.waypoints
+        index = self.route.current - 1
+        while index > 0 and wps[index].action == "say" and not has_tile(wps[index]):
+            index -= 1
+        said = index < self.route.current - 1
+        return index if said and index >= 0 and has_tile(wps[index]) else None
+
+    def _redo_talk(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> bool:
+        """Talk to the guard again when the way past them stays blocked.
+
+        A guard that does not let the character past (Tony at the Yalahar arena,
+        2026-12-29) was only asked once: the route tried every later waypoint
+        behind the gate for 48 minutes. Every ``_TALK_REDO`` seconds the route
+        goes back to the talk's stand; in between it waits, and skips nothing.
+        """
+        stand = self._stand_of_talk()
+        if stand is None:
+            stand = self._talk_stand
+        if stand is None or stand >= len(self.route.waypoints):
+            return False
+        wp = self.route.waypoints[stand]
+        start, goal = (pos.x, pos.y, pos.z), (wp.x, wp.y, wp.z)
+        if wp.z != pos.z or max(abs(wp.x - pos.x), abs(wp.y - pos.y)) > _TALK_NEAR:
+            return False
+        if start != goal and next_step(start, goal, walkable) is None:
+            return False
+        self._talk_stand = stand
+        now = self._clock()
+        if now - self._talk_redone_at < _TALK_REDO:
+            retry = now + random_delay(_BLOCKED_RETRY)
+            self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
+            return True
+        self._talk_redone_at = now
+        logger.info("cavebot: [stuck: no-way-past] not let past after the talk, talking again")
+        self.route.current = stand
+        self._blocked.clear()
+        self._target = self._retried_target = None
+        return True
+
     def _skip_unreachable(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> None:
         """Move on to the next waypoint with a path over *walkable*.
 
@@ -1954,7 +2010,7 @@ class Cavebot:
 
         # doc: docs/prs/client-hotkeys.md#next-waypoint-when-stuck
         """
-        if self._redo_script(pos):
+        if self._redo_script(pos) or self._redo_talk(pos, walkable):
             return
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
@@ -2027,6 +2083,8 @@ class Cavebot:
         if wp.action == "check" and self._check_pending():
             return  # waits on the waypoint for its refill check
         self.on_waypoint_reached(self.route.current)
+        if has_tile(wp) and self.route.current != self._talk_stand:
+            self._talk_stand = None  # got past
         if wp.action == "goto" or (wp.action == "check" and self._refill_due()):
             if wp.action == "check":
                 logger.info("cavebot: refill due, jump to %r", wp.label)

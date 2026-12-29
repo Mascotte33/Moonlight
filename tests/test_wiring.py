@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -244,6 +245,21 @@ def test_a_covered_hp_bar_is_no_popup_while_another_window_is_in_front() -> None
 
         wiring.make_perceive(state, profile, lambda: frame, client_is_foreground=foreground)()
         assert state.popup_open is in_front
+
+
+def test_the_health_is_read_under_an_open_popup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-29: "You are dead" kept the last health (14%), so no death was seen."""
+    monkeypatch.setattr(
+        "moonlight.perception.popup.PopupFinder.find", lambda _self, _frame: (50, 60)
+    )
+    state = WorldState()
+    perceive = wiring.make_perceive(state, make_profile(), blank_screen)  # an empty bar
+    deadline = time.monotonic() + 5.0
+    while state.popup_button is None and time.monotonic() < deadline:
+        state.hp_percent = 14.0
+        perceive()
+    assert state.popup_button == (50, 60) and not state.screen_ok
+    assert state.hp_percent == 0.0
 
 
 def test_perceive_fails_closed_on_a_covered_hp_bar(caplog: pytest.LogCaptureFixture) -> None:

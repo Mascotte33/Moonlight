@@ -535,6 +535,8 @@ class GuiApp:
         if scripts is not None:
             scripts.profile_name = lambda: picked_config().stem
             scripts.switch_profile = self._ask_profile
+        if self.ctx.controller is not None:  # a restart keeps the time stood in one place
+            loop.stuck_watch = self.ctx.controller.loop.stuck_watch
         loop.paused = self.ctx.paused  # a restart keeps a Pause
         loop.stopped = self._held  # and a Stop
         old = self.ctx.controller
@@ -733,6 +735,8 @@ class GuiApp:
             return
         if ctrl is not None and (ctrl.loop.kill_switch_active or ctrl.loop.died):
             self._held = True  # restart reading only; Start hunts again
+        if ctrl is not None and self.ctx.bot_running() and ctrl.loop.paused:
+            self.ctx.paused = True  # stuck: the loop paused itself
         if ctrl is not None and self.ctx.bot_running() and self._layout_lost(ctrl.loop):
             # A start calibrates again when the client no longer fits the saved one.
             self.log.info("layout changed, calibrating again")

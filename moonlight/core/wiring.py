@@ -458,6 +458,9 @@ def make_perceive(
                 in_front = client_is_foreground is None or client_is_foreground()
                 state.popup_open = focused and popup and in_front
                 state.popup_button = error.button if isinstance(error, PopupOpenError) else None
+                if isinstance(error, PopupOpenError) and hp is not None:
+                    # Read before the popup was looked at: "You are dead" shows an empty bar.
+                    state.hp_percent = float(hp)
             return
         last_failure = ""
         with state.lock():
