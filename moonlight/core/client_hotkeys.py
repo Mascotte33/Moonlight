@@ -147,7 +147,9 @@ def bot_keys(cfg: BotConfig) -> list[BotKey]:
     for name, purpose, item_use in (
         ("food", "Food", "Use"),
         ("haste", "Haste", "UseOnYourself"),
-        ("buff", "Buff potion", "UseOnYourself"),
+        # Berserk, bullseye and mastermind potions are plain "use" items: "use on
+        # yourself" drank none of them (2026-12-29).
+        ("buff", "Buff potion", "Use"),
         ("spell_buff", "Spell buff", "UseOnYourself"),
         ("ring", "Ring", "Equip"),
         ("amulet", "Amulet", "Equip"),
