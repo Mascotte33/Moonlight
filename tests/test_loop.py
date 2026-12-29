@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -1632,6 +1632,24 @@ class TestExtras:
         clock.advance(0.1)
         gl.tick()
         assert inp.sent_lines == ["K F2", "K F1", "K F3", "K F8"]
+
+    @pytest.mark.parametrize(
+        ("icons", "town_part", "in_town"),
+        [((), False, False), (("pz",), False, True), ((), True, True)],
+    )
+    def test_the_chat_log_knows_the_town_by_the_zone_and_the_route(
+        self, icons: tuple[str, ...], town_part: bool, in_town: bool
+    ) -> None:
+        clock = FakeClock()
+        extras = self.extras(clock, ExtrasConfig(), *icons)
+        chat = SimpleNamespace(in_town=not in_town)
+        cavebot = MagicMock(talking=False, alarm=None)
+        cavebot.is_active.return_value = False
+        cavebot.in_town_part.return_value = town_part
+        modules = DecisionModules(extras=extras, cavebot=cavebot, chat=cast(Any, chat))
+        gl, _ = make_loop(make_state(), FakeInput(), clock=clock, modules=modules)
+        gl.tick()
+        assert chat.in_town is in_town
 
     def test_a_player_alarms_only_after_staying_and_sends_to_refill(self) -> None:
         clock = FakeClock()

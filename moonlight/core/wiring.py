@@ -676,6 +676,11 @@ def build_loop(
         current = new
         return True
 
+    def close_chat() -> None:
+        if loop.all_modules.chat is not None:
+            loop.all_modules.chat.close()
+
+    loop.on_shutdown.append(close_chat)
     loop.reconfigure = reconfigure
     loop.screen_grab = screen_grab
     if client_is_foreground is not None and loop.all_modules.scripts is not None:
@@ -729,6 +734,31 @@ def walk_map_wall(map_dir: Path) -> Callable[[int, int, int], bool] | None:
     if cost_map.empty:
         return None
     return cost_map.known_wall
+
+
+def _wire_chat(m: DecisionModules, prev: DecisionModules | None, on: bool) -> None:
+    """The chat log, kept over a settings change, fed by the extras' frames."""
+    from moonlight.chat.log import ChatLog
+
+    m.chat = prev.chat if prev is not None else None
+    if not on and m.chat is not None:
+        m.chat.close()
+        m.chat = None
+    if on and m.chat is None:
+        try:
+            m.chat = ChatLog(character=_character)
+        except OSError as exc:
+            logger.warning("chat log off: %s", exc)  # no picture cut for this OS
+    if m.extras is not None:
+        m.extras.on_frame = m.chat.look if m.chat is not None else None
+
+
+def _character() -> str:
+    """The character in game, from the client's window title ("" when it has none)."""
+    from moonlight.window import WINDOWS
+
+    title = next((t for t in WINDOWS.titles() if t.startswith("Tibia - ")), "")
+    return title.removeprefix("Tibia - ")
 
 
 def build_modules(
@@ -933,6 +963,8 @@ def build_modules(
             # Switched off in Extras: take the worn ring off, as ring_off does
             # (owner 2026-11-28: off, but the ring stayed on).
             m.extras.take_ring_off(was.config.ring_hotkey)
+    if screen_grab is not None:
+        _wire_chat(m, prev, config.extras.chat_log)
     walkers = config.cavebot is not None or config.looting is not None
     if walkers and m.cavebot is None and m.looting is None:
         assert m.clicker is not None

@@ -126,6 +126,7 @@ from moonlight.targeting.targeting import PAUSE_SECONDS
 if TYPE_CHECKING:
     from moonlight.alarms.alarms import AlarmDecision
     from moonlight.cavebot.cavebot import Cavebot
+    from moonlight.chat.log import ChatLog
     from moonlight.core.potion_tier import PotionTier
     from moonlight.extras.extras import Extras
     from moonlight.hardware.clicker import ClickController
@@ -278,6 +279,7 @@ class DecisionModules:
     clicker: ClickController | None = None
     scripts: ScriptRunner | None = None
     extras: Extras | None = None
+    chat: ChatLog | None = None
     #: Normal or strong potions by level: healing, trade and refill share it.
     potion_tier: PotionTier | None = None
 
@@ -977,6 +979,11 @@ class GameLoop:
                 m.attack_hotkeys.new_target()  # the client may select the next at once
         self._last_names = names
         if m.extras is not None:
+            if m.chat is not None:
+                cavebot = self.all_modules.cavebot
+                m.chat.in_town = "pz" in m.extras.icons or (
+                    cavebot is not None and cavebot.in_town_part()
+                )
             m.extras.observe(snap)
             if m.extras.refill_due:
                 self.hand.request_refill()  # a player stays: the next check goes to refill

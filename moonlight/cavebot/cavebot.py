@@ -1585,6 +1585,11 @@ class Cavebot:
         self._halt("goto_loop")
         return None
 
+    def in_town_part(self) -> bool:
+        """The route runs its town part: a depot or shop comes before the next ``check``."""
+        checks = any(wp.action == "check" for wp in self.route.waypoints)
+        return self._active and checks and not self.check_ahead()
+
     def check_ahead(self) -> bool:
         """The route comes to a refill ``check`` before any depot or shop: it is hunting."""
         wps, index = self.route.waypoints, self.route.current

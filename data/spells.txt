@@ -1,0 +1,200 @@
+# Spell words the chat log skips, one a line. A " marks a spell with a parameter.
+# From tibia.com's spell library (api.tibiadata.com/v4/spells, 2026-12-29) plus the house spells.
+adana ani
+adana mort
+adana pox
+adeta sio
+adevo grav flam
+adevo grav pox
+adevo grav tera
+adevo grav vis
+adevo grav vita
+adevo ina
+adevo mas flam
+adevo mas grav flam
+adevo mas grav pox
+adevo mas grav vis
+adevo mas hur
+adevo mas pox
+adevo mas vis
+adevo res flam
+adito grav
+adito tera
+adori flam
+adori frigo
+adori gran mort
+adori mas flam
+adori mas frigo
+adori mas tera
+adori mas vis
+adori min vis
+adori san
+adori tera
+adori vis
+adura gran
+adura vita
+alana sio "name"
+aleta grav
+aleta sio
+aleta som
+exana amp res
+exana flam
+exana ina
+exana kor
+exana mort
+exana pox
+exana vis
+exana vita
+exani hur down
+exani hur up
+exani tera
+exeta amp res
+exeta con
+exeta res
+exevo con
+exevo con flam
+exevo flam hur
+exevo frigo hur
+exevo fur frigo
+exevo fur tera
+exevo gran flam hur
+exevo gran frigo hur
+exevo gran mas flam
+exevo gran mas frigo
+exevo gran mas tera
+exevo gran mas vis
+exevo gran mort
+exevo gran vis lux
+exevo infir con
+exevo infir flam hur
+exevo infir frigo hur
+exevo mas san
+exevo max mort
+exevo mort ora
+exevo pan
+exevo tempo mas san
+exevo tera hur
+exevo ulus frigo
+exevo ulus tera
+exevo vis hur
+exevo vis lux
+exiva "name"
+exiva moe res
+exori
+exori amp kor
+exori amp pug
+exori amp vis
+exori con
+exori dir moe
+exori dir san
+exori flam
+exori frigo
+exori gran
+exori gran con
+exori gran flam
+exori gran frigo
+exori gran ico
+exori gran mas nia
+exori gran mas pug
+exori gran nia
+exori gran pug
+exori gran tera
+exori gran vis
+exori hur
+exori ico
+exori ico scu
+exori infir amp pug
+exori infir con
+exori infir min
+exori infir nia
+exori infir pug
+exori infir tera
+exori infir vis
+exori kor tempo
+exori mas
+exori mas amp pug
+exori mas nia
+exori mas pug
+exori mas res
+exori max flam
+exori max frigo
+exori max tera
+exori max vis
+exori med pug
+exori min
+exori min flam
+exori moe ico
+exori moe tempo
+exori mort
+exori nia
+exori pug
+exori san
+exori scu
+exori tera
+exori vis
+exura
+exura gran
+exura gran ico
+exura gran mas res
+exura gran san
+exura gran sio "name"
+exura gran tio
+exura ico
+exura infir
+exura infir ico
+exura mas nia
+exura max vita
+exura med ico
+exura san
+exura sio "name"
+exura tio sio "name"
+exura vita
+utamo mas sio
+utamo tempo
+utamo tempo san
+utamo tio
+utamo vita
+utana vid
+utani gran hur
+utani hur
+utani tempo hur
+uteta flam
+uteta mort
+uteta res dru
+uteta res eq
+uteta res sac
+uteta res tio
+uteta res ven
+uteta vis
+utevo gran lux
+utevo gran res dru
+utevo gran res eq
+utevo gran res sac
+utevo gran res tio
+utevo gran res ven
+utevo grav san
+utevo lux
+utevo mas sio
+utevo nia
+utevo res "creature"
+utevo res ina "creature"
+utevo vis lux
+utito dru
+utito mas sio
+utito tempo
+utito virtu
+utori con
+utori flam
+utori hur
+utori kor
+utori mas sio
+utori mort
+utori pox
+utori san
+utori virtu
+utori vis
+utura
+utura gran
+utura mas sio
+utura sio
+utura tio

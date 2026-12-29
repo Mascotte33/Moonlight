@@ -140,6 +140,8 @@ class ExtrasConfig:
     player_alarm: bool = False
     #: A private message sounds the alarm and saves a screenshot.
     pm_alarm: bool = False
+    #: Chat messages are saved to ``logs/chat`` (moonlight/chat/log.py).
+    chat_log: bool = True
 
     def validate(self) -> ExtrasConfig:
         for name in ("food", "haste", "buff", "spell_buff", "ring", "amulet"):
@@ -255,6 +257,8 @@ class Extras:
         self._spots: dict[str, tuple[int, int]] = {}
         self._search_turn = 0
         self._pool = ThreadPoolExecutor(1, "extras-scan") if background else None
+        #: Also given each scan's frame: the chat log needs no grab of its own.
+        self.on_frame: Callable[[np.ndarray], None] | None = None
         self._scan_job: Future[frozenset[str]] | None = None
         #: Key -> when it may be pressed again (``PRESS_GAP`` with a random spread).
         self._next_press_at: dict[str, float] = {}
@@ -287,7 +291,7 @@ class Extras:
     def observe(self, snap: WorldState) -> None:
         """Scan the pictures (once a second) and time the players."""
         now = self._clock()
-        scan = self._pictures or self.config.pm_alarm
+        scan = self._pictures or self.config.pm_alarm or self.on_frame is not None
         job = self._scan_job
         if job is not None and job.done():
             self._scan_job = None
@@ -311,7 +315,10 @@ class Extras:
 
     def _grab_frame(self) -> np.ndarray:
         assert self._grab is not None
-        return self._grab()
+        frame = self._grab()
+        if self.on_frame is not None:
+            self.on_frame(frame)
+        return frame
 
     def _take_scan(self, scan: Callable[[], frozenset[str]]) -> None:
         """Take the icons *scan* returns as the ones shown now."""

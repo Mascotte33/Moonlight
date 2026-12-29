@@ -3296,3 +3296,24 @@ def test_a_restart_after_a_finished_depot_script_goes_on_after_it() -> None:
     sim.route.name = "test"
     sim.bot.start(nearest=True)
     assert sim.route.current == 4
+
+
+def test_in_town_part_from_the_checks_jump_to_the_last_shop() -> None:
+    wps = [
+        Waypoint(100, 100, 7, "trade"), walk(101, 100), Waypoint(0, 0, 0, "label", "Hunt"),
+        walk(102, 100), Waypoint(0, 0, 0, "check", "Town"), Waypoint(0, 0, 0, "goto", "Hunt"),
+        Waypoint(0, 0, 0, "label", "Town"), walk(103, 100), Waypoint(104, 100, 7, "bank"),
+    ]  # fmt: skip
+    sim = Sim(wps, Position(100, 100, 7), clicker=SteppedClicker())
+    sim.bot.start()
+    town = []
+    for index in range(len(wps)):
+        sim.route.current = index
+        town.append(sim.bot.in_town_part())
+    assert town == [True, False, False, False, False, False, True, True, True]
+
+
+def test_a_route_without_a_check_has_no_town_part() -> None:
+    sim = Sim([walk(100, 100), walk(101, 100)], Position(100, 100, 7), clicker=SteppedClicker())
+    sim.bot.start()
+    assert not sim.bot.in_town_part()
