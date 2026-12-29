@@ -2228,6 +2228,133 @@ def test_trade_buys_a_potion_at_most_twice_when_its_total_never_goes_up(
     assert keys.count("mana") == 2 and keys.count("health") == 2
 
 
+def _shop(monkeypatch: pytest.MonkeyPatch, mana: Callable[[int], int | None], **kw: Any) -> Sim:
+    """A trade of mana potions; *mana* gives the total after so many Buy clicks."""
+    import moonlight.cavebot.cavebot as cb
+
+    clicker = SteppedClicker()
+    monkeypatch.setattr(cb, "find_chat", lambda frame: (
+        [c[0] for c in clicker.clicks].count((500, 600)) % 2 == 0, (500, 600)))  # fmt: skip
+    monkeypatch.setattr(cb, "find_picture", lambda frame, path: (700, 400))
+    monkeypatch.setattr(cb, "find_item_row", lambda frame, at, item: (at[0] + 53, at[1] + 44))
+
+    def counts() -> dict[str, int | None]:
+        return {"health": 5, "mana": mana([c[0] for c in clicker.clicks].count((816, 725)))}
+
+    sim = Sim([Waypoint(100, 100, 7, "trade"), walk(110, 100)], Position(100, 100, 7),
+              frames=lambda: np.zeros((10, 10, 3), np.uint8), clicker=clicker,
+              potion_counts=counts, **kw)  # fmt: skip
+    sim.route.buy = [("mana potion", 80)]
+    sim.bot.start()
+    return sim
+
+
+def test_enough_potions_after_the_trade_go_hunting(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 40 + 100 * buys, potions_needed={"health": 0, "mana": 60})
+    run_until(sim, 30)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+    assert _typed(sim).count("mana") == 1
+
+
+def test_too_few_potions_after_the_trade_are_bought_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 10 more a time: 50, then 60 (still the trigger), then 70
+    sim = _shop(monkeypatch, lambda buys: 40 + 10 * buys, potions_needed={"mana": 60})
+    run_until(sim, 60)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+    assert _typed(sim).count("mana") == 3
+
+
+def test_no_potions_to_be_had_leaves_the_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 12, potions_needed={"mana": 60})
+    run_until(sim, 120)
+    assert sim.route.current == 0 and not sim.bot.is_active()
+    assert sim.bot.leave_game is not None and "mana 12" in sim.bot.leave_game
+    assert _typed(sim).count("mana") == 6  # three trades, each tries its row twice
+
+
+def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slider(sim: Sim) -> int:
+        moves = [line for line in sim.fake.sent_lines if line[0] == "A"]
+        return int(moves[1].split()[1]) - int(moves[0].split()[1])
+
+    full = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
+    run_until(full, 30)
+    roomy = _shop(
+        monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60}, free_cap=lambda: 200
+    )
+    run_until(roomy, 30)
+    assert slider(roomy) == pytest.approx(slider(full) / 2, abs=slider(full) * 0.03)
+    # too few potions: they go before the loot
+    few = _shop(
+        monkeypatch, lambda buys: 40 + 100 * buys, potions_needed={"mana": 60}, free_cap=lambda: 200
+    )
+    run_until(few, 30)
+    assert slider(few) == slider(full)
+
+
+@pytest.mark.parametrize(
+    ("empty", "goes", "says"),
+    [((), True, None), (None, True, None), (("boots",), True, "boots"), (("weapon",), False, None)],
+)
+def test_the_gear_is_looked_at_before_the_hunt(
+    monkeypatch: pytest.MonkeyPatch, empty: tuple[str, ...] | None, goes: bool, says: str | None
+) -> None:
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: empty)
+    run_until(sim, 40)
+    assert (sim.route.current == 1) == goes
+    assert (sim.bot.leave_game is None) == goes
+    assert sim.bot.notice == (says and f"hunting with no {says} on")
+
+
+def test_a_slot_covered_for_a_moment_is_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    looks = iter([("weapon",), ("weapon",)])
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: next(looks, ()))
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+
+
+@pytest.mark.parametrize(
+    ("gold", "says"),
+    [
+        ([744_000, 731_600], None),
+        ([72_000, 60_000], None),
+        ([60_000, 48_000], "only 48,000 gold left, enough for about 4 more shopping trips"),
+        ([None, 9_000], "only 9,000 gold left, enough for about 1 more shopping trips"),
+        ([60_000, None], None),
+    ],
+)
+def test_little_gold_after_the_trade_warns(
+    monkeypatch: pytest.MonkeyPatch, gold: list[int | None], says: str | None
+) -> None:
+    import moonlight.cavebot.cavebot as cb
+
+    looks = iter(gold)
+    monkeypatch.setattr(cb, "read_gold", lambda frame, at: next(looks))
+    sim = _shop(monkeypatch, lambda buys: 100 + buys)
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.notice == says
+
+
+def test_check_ahead_only_while_hunting() -> None:
+    wps = [
+        Waypoint(100, 100, 7, "trade"), walk(101, 100), Waypoint(0, 0, 0, "label", "Hunt"),
+        walk(102, 100), Waypoint(0, 0, 0, "check", "Town"), Waypoint(0, 0, 0, "goto", "Hunt"),
+        Waypoint(0, 0, 0, "label", "Town"), walk(103, 100), Waypoint(104, 100, 7, "bank"),
+    ]  # fmt: skip
+    sim = Sim(wps, Position(100, 100, 7), clicker=SteppedClicker())
+    ahead = []
+    for index in range(len(wps)):
+        sim.route.current = index
+        ahead.append(sim.bot.check_ahead())
+    assert ahead == [False, True, True, True, True, True, False, False, False]
+
+
+def test_an_unread_count_after_the_trade_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: None, potions_needed={"mana": 60})
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+
+
 def test_bank_alarms_after_3_min_of_a_chat_that_will_not_turn_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2962,6 +3089,62 @@ def test_a_blocked_way_far_from_the_script_stand_does_not_run_it_again() -> None
     assert not sim.bot._redo_script(far)
 
 
+def _gate() -> Sim:
+    """Tony's gate: a stand, the talk, then the way on behind the gate."""
+    route = [
+        Waypoint(100, 100, 7, "stand"),
+        *(Waypoint(0, 0, 0, "say", label=word) for word in ("hi", "pass", "arena")),
+        walk(100, 95),
+        walk(93, 94),
+        walk(85, 94),
+    ]
+    sim = Sim(route, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    return sim
+
+
+def _typed(sim: Sim) -> str:
+    keys = [line.split(" ", 1)[1] for line in sim.fake.sent_lines if line.startswith("K ")]
+    return "".join(k if len(k) == 1 else " " for k in keys)
+
+
+def test_a_guard_that_does_not_let_the_bot_past_is_asked_again() -> None:
+    """2026-12-29: asked once, then 48 minutes at the gate."""
+    sim = _gate()
+    run_until(sim, 90.0)  # nothing ever moves: refused every time
+    assert _typed(sim).count("arena") >= 3
+    assert sim.route.current <= 4  # never on to the waypoints behind the gate
+
+
+def test_let_past_the_guard_the_route_goes_on() -> None:
+    sim = _gate()
+    while _typed(sim).count("arena") < 2:
+        sim.step()
+        assert sim.now < 90.0
+    sim.pos = Position(100, 95, 7)  # the second time they let the character past
+    run_until(sim, sim.now + 2.5)
+    assert sim.route.current == 5
+    assert sim.bot._talk_stand is None
+
+
+def test_a_gate_blocked_after_a_skip_still_goes_back_to_the_talk() -> None:
+    sim = _gate()
+    sim.route.current = 4
+    here = Position(100, 100, 7)
+    assert sim.bot._redo_talk(here, lambda x, y, z: True)
+    sim.route.current = 6  # a fight skipped waypoints meanwhile
+    sim.now += 21.0
+    assert sim.bot._redo_talk(here, lambda x, y, z: True)
+    assert sim.route.current == 0
+
+
+def test_no_talk_again_when_the_stand_is_out_of_reach() -> None:
+    sim = _gate()
+    sim.route.current = 4
+    assert not sim.bot._redo_talk(Position(100, 95, 7), lambda x, y, z: False)
+    assert not sim.bot._redo_talk(Position(100, 60, 7), lambda x, y, z: True)
+
+
 def _two_floor_corridor(tmp_path: Path) -> CostMap:
     """The corridor x 4..6 on floors 6 and 7, stairs between them at 5,10."""
     (tmp_path / "cost").mkdir()
@@ -3113,3 +3296,138 @@ def test_a_restart_after_a_finished_depot_script_goes_on_after_it() -> None:
     sim.route.name = "test"
     sim.bot.start(nearest=True)
     assert sim.route.current == 4
+
+
+def test_in_town_part_from_the_checks_jump_to_the_last_shop() -> None:
+    wps = [
+        Waypoint(100, 100, 7, "trade"), walk(101, 100), Waypoint(0, 0, 0, "label", "Hunt"),
+        walk(102, 100), Waypoint(0, 0, 0, "check", "Town"), Waypoint(0, 0, 0, "goto", "Hunt"),
+        Waypoint(0, 0, 0, "label", "Town"), walk(103, 100), Waypoint(104, 100, 7, "bank"),
+    ]  # fmt: skip
+    sim = Sim(wps, Position(100, 100, 7), clicker=SteppedClicker())
+    sim.bot.start()
+    town = []
+    for index in range(len(wps)):
+        sim.route.current = index
+        town.append(sim.bot.in_town_part())
+    assert town == [True, False, False, False, False, False, True, True, True]
+
+
+def test_a_route_without_a_check_has_no_town_part() -> None:
+    sim = Sim([walk(100, 100), walk(101, 100)], Position(100, 100, 7), clicker=SteppedClicker())
+    sim.bot.start()
+    assert not sim.bot.in_town_part()
+
+
+def test_potions_bought_only_once_the_trade_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 40 + 100 * buys, potions_needed={"mana": 60})
+    during = []
+    while sim.route.current == 0 and sim.now < 30:
+        during.append(sim.bot.potions_bought_at)
+        sim.step()
+    assert len(during) > 10 and set(during) == {None}
+    assert sim.bot.potions_bought_at is not None
+
+
+@pytest.mark.parametrize("mana", [70, None])
+def test_potions_not_seen_to_arrive_are_no_purchase(
+    monkeypatch: pytest.MonkeyPatch, mana: int | None
+) -> None:
+    sim = _shop(monkeypatch, lambda buys: mana, potions_needed={"mana": 60})
+    run_until(sim, 90)
+    assert sim.route.current == 1  # enough left, or not read: the hunt goes on
+    assert sim.bot.potions_bought_at is None
+
+
+def test_a_purchase_that_arrives_at_the_second_try_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 40 if buys < 2 else 140, potions_needed={"mana": 60})
+    run_until(sim, 60)
+    assert sim.route.current == 1 and sim.bot.potions_bought_at is not None
+
+
+@pytest.mark.parametrize(
+    ("following", "needed"),
+    [
+        ([Waypoint(100, 100, 7, "bank")], True),
+        ([walk(102, 100), Waypoint(103, 100, 7, "trade")], True),
+        ([Waypoint(0, 0, 0, "goto", "Bank"), Waypoint(100, 101, 7, "script", "x"),
+          Waypoint(0, 0, 0, "label", "Bank"), Waypoint(100, 102, 7, "bank")], True),
+        ([walk(120, 100), Waypoint(121, 100, 7, "bank")], False),
+        ([Waypoint(100, 100, 6, "bank")], False),
+        ([walk(102, 100)], False),
+    ],
+)  # fmt: skip
+def test_an_npc_next_at_the_same_shop_keeps_the_tab(
+    following: list[Waypoint], needed: bool
+) -> None:
+    shop = Waypoint(100, 100, 7, "trade")
+    sim = Sim([shop, *following], Position(100, 100, 7), clicker=SteppedClicker(),
+              frames=lambda: np.zeros((10, 10, 3), np.uint8))  # fmt: skip
+    sim.bot._bought = 5.0, shop
+    sim.route.current = 1
+    assert sim.bot.potions_bought_at == (None if needed else 5.0)
+
+
+def _watch_shop(sim: Sim, events: list[str]) -> None:
+    """Runs the shop visit; adds "free" whenever a chat tab could be clicked before its end."""
+    began = False
+    while sim.route.current == 0 and sim.now < 60:
+        sim.step()
+        began = began or sim.bot.talking
+        if began and sim.route.current == 0:
+            if not sim.bot.shopping or sim.bot.potions_bought_at is not None:
+                events.append("free")
+    if sim.bot.potions_bought_at is not None:
+        events.append("bought")
+
+
+def test_the_npcs_tab_stays_until_the_last_gold_is_read_and_the_trade_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import moonlight.cavebot.cavebot as cb
+
+    events: list[str] = []
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
+
+    def gold(_frame: np.ndarray, _at: tuple[int, int]) -> int:
+        assert sim.bot.shopping and sim.bot.potions_bought_at is None
+        events.append("gold")
+        return 700_000
+
+    press = sim.fake.press_combo
+
+    def press_combo(combo: str) -> None:
+        if combo == "esc":
+            assert sim.bot.shopping and sim.bot.potions_bought_at is None
+            events.append("esc")
+        press(combo)
+
+    monkeypatch.setattr(cb, "read_gold", gold)
+    monkeypatch.setattr(sim.fake, "press_combo", press_combo)
+    _watch_shop(sim, events)
+    assert events == ["gold", "gold", "esc", "bought"]
+
+
+def test_the_npcs_tab_stays_while_it_buys_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    # 10 more a time: 50, then 60 (still the trigger), then 70
+    sim = _shop(monkeypatch, lambda buys: 40 + 10 * buys, potions_needed={"mana": 60})
+    _watch_shop(sim, events)
+    assert _typed(sim).count("mana") == 3 and events == ["bought"]
+    assert not sim.bot.shopping
+
+
+def test_the_npcs_tab_stays_while_the_gear_is_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    looks = iter([("weapon",), ("weapon",)])
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: next(looks, ()))
+    _watch_shop(sim, events)
+    assert next(looks, None) is None and events == ["bought"]
+
+
+def test_no_purchase_when_the_gear_keeps_the_bot_from_hunting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: ("weapon",))
+    run_until(sim, 40)
+    assert sim.bot.leave_game is not None and sim.bot.potions_bought_at is None

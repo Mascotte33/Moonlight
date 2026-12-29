@@ -32,6 +32,7 @@ from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import InputBackend
 from moonlight.perception.status_icons import CONDITION_TEMPLATES_DIR
 from moonlight.refill.refill import supplies_low
+from moonlight.window import WINDOWS
 
 if TYPE_CHECKING:
     from moonlight.hardware.clicker import ClickController
@@ -80,6 +81,8 @@ MODULE_REGIONS: dict[str, tuple[str, ...]] = {
 SLOW_READ_EVERY_TICKS = 4
 #: Seconds between two reads of the max mana text (a Tesseract run, about 95 ms).
 MAX_MP_READ_SECONDS = 30.0
+#: Seconds between two looks for an attacking player's yellow square.
+ATTACK_LOOK_SECONDS = 0.25
 
 #: Regions :func:`make_perceive` reads every tick.
 _PERCEIVE_REGIONS = (
@@ -285,6 +288,7 @@ def make_perceive(
     into ``creature_slots``.
     """
     from moonlight.calibration.autofind import ANCHORS_DIR, PLAYERS_HEADER, PlayerListFollower
+    from moonlight.perception.attack_square import attacked_by_player
     from moonlight.perception.battle import BattleReader, entries_to_state
     from moonlight.perception.chase_mode import read_chase_mode
     from moonlight.perception.creatures import CreatureTracker, target_square
@@ -309,6 +313,7 @@ def make_perceive(
         profile.get_region("player_list").to_tuple if "player_list" in profile.regions else None
     )
     player_box: Rect | None = None
+    attacked, attack_looked_at = False, float("-inf")
     last_failure = ""
     popups = (
         PopupFinder(profile.get_region("game_grid").to_tuple)
@@ -359,6 +364,7 @@ def make_perceive(
 
     def perceive() -> None:
         nonlocal player_box, ticks_until_slow_read, names, conditions, last_failure
+        nonlocal attacked, attack_looked_at
         nonlocal max_mp, max_mp_read_at, max_mp_job, popup_shown, popup_button, popup_job
         focused = focus_check() if focus_check is not None else True
         try:
@@ -430,6 +436,9 @@ def make_perceive(
             ticks_until_slow_read -= 1
             bars = creatures.read(frame, creature_grid) if creature_grid else {}
             slots = tuple(sorted(bars))
+            if creature_grid and time.monotonic() - attack_looked_at >= ATTACK_LOOK_SECONDS:
+                attack_looked_at = time.monotonic()
+                attacked = attacked_by_player(frame, creature_grid)
             echo_raids = tuple(find_echo_raids(frame, creature_grid)) if creature_grid else ()
             square = (
                 target_square(frame, creature_grid)
@@ -458,6 +467,9 @@ def make_perceive(
                 in_front = client_is_foreground is None or client_is_foreground()
                 state.popup_open = focused and popup and in_front
                 state.popup_button = error.button if isinstance(error, PopupOpenError) else None
+                if isinstance(error, PopupOpenError) and hp is not None:
+                    # Read before the popup was looked at: "You are dead" shows an empty bar.
+                    state.hp_percent = float(hp)
             return
         last_failure = ""
         with state.lock():
@@ -471,6 +483,7 @@ def make_perceive(
             state.monsters = monsters
             state.selected_target = selected
             state.players_on_screen = players
+            state.attacked_by_player = attacked
             state.players = tuple(entry.name_hash for entry in names)
             state.creature_slots = slots
             state.creature_hp_percents = tuple(bars[slot] for slot in slots)
@@ -641,6 +654,9 @@ def build_loop(
         lambda: loop.all_modules.cavebot,
     )
     loop.death_recovery = recovery
+    loop.title_in_game = lambda: WINDOWS.in_game(config.window_title)
+    if config.rotation is not None:
+        loop.logout_hotkey = config.rotation.logout_hotkey
 
     def hand_scripts_the_recovery() -> None:
         for bundle in (loop.modules, loop.all_modules):
@@ -660,6 +676,11 @@ def build_loop(
         current = new
         return True
 
+    def close_chat() -> None:
+        if loop.all_modules.chat is not None:
+            loop.all_modules.chat.close()
+
+    loop.on_shutdown.append(close_chat)
     loop.reconfigure = reconfigure
     loop.screen_grab = screen_grab
     if client_is_foreground is not None and loop.all_modules.scripts is not None:
@@ -713,6 +734,31 @@ def walk_map_wall(map_dir: Path) -> Callable[[int, int, int], bool] | None:
     if cost_map.empty:
         return None
     return cost_map.known_wall
+
+
+def _wire_chat(m: DecisionModules, prev: DecisionModules | None, on: bool) -> None:
+    """The chat log, kept over a settings change, fed by the extras' frames."""
+    from moonlight.chat.log import ChatLog
+
+    m.chat = prev.chat if prev is not None else None
+    if not on and m.chat is not None:
+        m.chat.close()
+        m.chat = None
+    if on and m.chat is None:
+        try:
+            m.chat = ChatLog(character=_character)
+        except OSError as exc:
+            logger.warning("chat log off: %s", exc)  # no picture cut for this OS
+    if m.extras is not None:
+        m.extras.on_frame = m.chat.look if m.chat is not None else None
+
+
+def _character() -> str:
+    """The character in game, from the client's window title ("" when it has none)."""
+    from moonlight.window import WINDOWS
+
+    title = next((t for t in WINDOWS.titles() if t.startswith("Tibia - ")), "")
+    return title.removeprefix("Tibia - ")
 
 
 def build_modules(
@@ -917,6 +963,8 @@ def build_modules(
             # Switched off in Extras: take the worn ring off, as ring_off does
             # (owner 2026-11-28: off, but the ring stayed on).
             m.extras.take_ring_off(was.config.ring_hotkey)
+    if screen_grab is not None:
+        _wire_chat(m, prev, config.extras.chat_log)
     walkers = config.cavebot is not None or config.looting is not None
     if walkers and m.cavebot is None and m.looting is None:
         assert m.clicker is not None
@@ -926,6 +974,8 @@ def build_modules(
             from moonlight.cavebot.cavebot import Cavebot
             from moonlight.cavebot.pathing import CostMap
             from moonlight.looting.drop_items import DROP_ITEMS_DIR, deposit_pictures
+            from moonlight.perception.cap import CapReader
+            from moonlight.perception.gear import GearReader
             from moonlight.perception.potions import PotionCounter
 
             cb = config.cavebot
@@ -954,6 +1004,14 @@ def build_modules(
                 potion_counts=None
                 if screen_grab is None
                 else PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
+                potions_needed=None
+                if config.refill is None
+                else {
+                    "health": config.refill.health_potions_below,
+                    "mana": config.refill.mana_potions_below,
+                },
+                free_cap=None if screen_grab is None else CapReader(screen_grab).cap,
+                empty_slots=None if screen_grab is None else GearReader(screen_grab).empty,
                 potion_tier=tier,
                 background=True,
             )

@@ -887,7 +887,8 @@ class CavebotTab(Tab):
         self.lbl_msg.configure(text=skip_depo_break())
 
     def _refill_now(self) -> None:
-        cavebot = self.ctx.live_cavebot()
+        # A Pause hides the cavebot: a press then waited for the next restart (2026-12-29).
+        cavebot = self.ctx.paused_or_live_cavebot()
         if cavebot is None and self.ctx.controller is not None:
             # Mid restart (a timed recalibration): the next start takes it.
             self.ctx.refill_pending = True

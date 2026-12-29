@@ -54,6 +54,9 @@ class AlarmConfig:
     fast_hp_drop_window: float = 1.0
     """Time window (seconds) for the fast-HP-drop comparison."""
 
+    player_attack_alarm: bool = True
+    """Alarm when a player attacks, and go to the depot (the loop does both)."""
+
     hp_history_size: int = 10
     """How many recent HP readings to keep for drop detection."""
 

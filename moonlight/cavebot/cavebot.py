@@ -173,7 +173,7 @@ from moonlight.cavebot.route import (
     npc_talk,
     walked_tiles,
 )
-from moonlight.cavebot.route_plan import FloorMap
+from moonlight.cavebot.route_plan import TOWN_ACTIONS, FloorMap
 from moonlight.cavebot.town import (
     STASH,
     TRADE,
@@ -192,6 +192,8 @@ from moonlight.core.state import Position, WorldState
 from moonlight.hardware.clicker import ClickController
 from moonlight.hardware.input import ClickSide, InputBackend
 from moonlight.perception.creatures import PLAYER_SLOT, find_creatures
+from moonlight.perception.gear import MUST_WEAR
+from moonlight.perception.gold import read_gold
 from moonlight.perception.minimap import Rect
 
 if TYPE_CHECKING:
@@ -340,6 +342,21 @@ _KEY_RETRY = 0.7
 _BLOCK_TTL = 12.0
 #: Times a script is run again in a minute when the way past it is blocked.
 _SCRIPT_REDOS = 3
+#: Times a ``trade`` is done again when the potions are still at the refill trigger.
+_SHOP_REDOS = 2
+#: Reads of the potion counts after a ``trade`` (one a second) before it goes on unread.
+_COUNT_READS = 3
+#: Free capacity (oz) a ``trade`` keeps for the loot.
+LOOT_ROOM = 100
+#: Shopping trips the gold must last for, else a warning; the least a trip counts as.
+LOW_GOLD_TRIPS = 5
+MIN_TRIP_COST = 5000
+#: Looks (one a second) at an equipment slot that seems empty before it counts.
+_GEAR_LOOKS = 3
+#: Seconds between two talks to an NPC (a guard) that did not let the character past.
+_TALK_REDO = 20.0
+#: Tiles from the talk's stand within which a blocked way is the NPC's doing.
+_TALK_NEAR = 15
 #: With no way past the blocked tiles (a player on the only path), they are
 #: tried again this often.
 _BLOCKED_RETRY = 2.0
@@ -401,6 +418,9 @@ def say_keys(text: str) -> list[str]:
 
 #: An NPC talk step (:func:`talk_steps`, :func:`trade_steps`).
 TalkStep = str | bool | float | tuple[str, int, int]
+#: Waypoints that may talk to an NPC, and how near (tiles) one is still at the same shop.
+_NPC_ACTIONS = ("bank", "trade", "npc", "boat", "say", "script")
+_SAME_SHOP = 5
 # Trade window spots from the centre of ``npc_trade.png`` (2026-10-30 grab).
 _BUY_SWITCH = (117, -5)
 _SEARCH, _SEARCH_CLEAR = (38, 264), (129, 265)
@@ -427,26 +447,27 @@ def trade_steps(buy: list[tuple[str, int]], npc_tab_hotkey: str) -> list[TalkSte
     """The ``trade`` talk, then the buy list in the trade window. Tuples are
     ``(op, a, b)``: ``win`` waits for the window, ``click`` / ``to`` click /
     move the mouse at (a, b) from the window's ``npc_trade.png``, ``down`` /
-    ``up`` the left button, ``row`` clicks the item's row (found by its
+    ``up`` the left button, ``slide`` moves to the row's percent (given by its
+    ``count``, less when the loot needs the room), ``row`` clicks the item's row (found by its
     icon: the search also lists stronger potions), ``count`` reads the
     potions, ``health`` / ``mana``
-    goes back to step a once when that total did not go up. Esc closes the
+    goes back to step a once when that total did not go up, ``gold`` reads the
+    gold (a: 0 before, 1 after buying). Esc closes the
     window at the end so the walk goes on."""
     steps: list[TalkStep] = [*talk_steps(npc_tab_hotkey, ("hi", "trade"))]
-    steps += [("win", 0, 0), ("click", *_BUY_SWITCH)]
+    steps += [("win", 0, 0), ("click", *_BUY_SWITCH), 0.3, ("gold", 0, 0)]
     for item, percent in buy:
         row = len(steps)
-        steps += [("count", 0, 0), ("click", *_SEARCH_CLEAR), 0.3, ("click", *_SEARCH), 0.3]
+        steps += [("count", percent, 0), ("click", *_SEARCH_CLEAR), 0.3, ("click", *_SEARCH), 0.3]
         steps += ["ctrl+a", "backspace"]  # the X alone left the last name in (Linux client)
         steps += say_keys(item)[1:-1]  # the search box has the keys: no Enter
         steps += [0.8, ("row", len(steps), 0), 0.3]
         if percent:
             x, y = _SLIDER_MIN
-            right = x + round(percent * _SLIDER_SPAN / 100)
-            steps += [("to", x, y), ("down", 0, 0), ("to", right, y), ("up", 0, 0), 0.3]
+            steps += [("to", x, y), ("down", 0, 0), ("slide", 0, 0), ("up", 0, 0), 0.3]
         steps += [("click", *_BUY), 1.0]
         steps += [(kind, row, 0) for kind in ("health", "mana") if kind in item.lower()]
-    return [*steps, False, "esc"]
+    return [*steps, ("gold", 1, 0), False, "esc"]
 
 
 def _check_route_can_run(
@@ -504,6 +525,9 @@ class Cavebot:
         supplies_low: Callable[..., bool] | None = None,
         deposit_pictures: Callable[[], list[Path]] | None = None,
         potion_counts: Callable[[], dict[str, int | None]] | None = None,
+        potions_needed: dict[str, int] | None = None,
+        free_cap: Callable[[], int | None] | None = None,
+        empty_slots: Callable[[], tuple[str, ...] | None] | None = None,
         potion_tier: PotionTier | None = None,
         background: bool = False,
     ) -> None:
@@ -549,6 +573,10 @@ class Cavebot:
                 Refill settings; a ``check`` then jumps too.
             deposit_pictures: The pictures of the items a ``deposit`` puts in the stash.
             potion_counts: The action-bar health / mana totals a ``trade`` checks.
+            potions_needed: The refill triggers of ``health`` / ``mana``: after a
+                ``trade`` the hunt only goes on with more than these.
+            free_cap: The free capacity: a ``trade`` keeps ``LOOT_ROOM`` of it.
+            empty_slots: The empty equipment slots, looked at after a ``trade``.
             potion_tier: A ``trade`` buys the potions of the character's level.
             background: The ``deposit`` look over the item pictures runs on a
                 worker thread, so the loop (healing first) never waits for it.
@@ -662,9 +690,27 @@ class Cavebot:
         #: ``trade``: buy rows already bought again (each gets one more try).
         self._rebought_rows: set[int] = set()
         self._potion_counts = potion_counts
+        self._potions_needed = {k: n for k, n in (potions_needed or {}).items() if n > 0}
+        #: ``trade``: how often it was done again, and the unread counts after it.
+        self._shop_redos = self._count_reads = 0
+        #: Why the character must not hunt (no potions to be had): the loop logs it out.
+        self.leave_game: str | None = None
+        #: A message for the operator, taken by the loop.
+        self.notice: str | None = None
+        self._free_cap, self._empty_slots = free_cap, empty_slots
+        self._row_percent = 0.0
+        #: The gold before and after the ``trade``.
+        self._gold: list[int | None] = [None, None]
+        #: After a ``trade``: the potions are enough; looks at a slot that seems empty.
+        self._stocked, self._gear_looks = False, 0
         self._potion_tier = potion_tier
         #: The buy list of the ``trade`` going on, its potions by level.
         self._buying: list[tuple[str, int]] = []
+        #: The ``trade`` going on: the potion rows whose total was read to go up.
+        self._rows_bought: set[int] = set()
+        #: When and where the last ``trade`` ended with every potion row bought;
+        #: None since a trade began, or when one was not seen to arrive.
+        self._bought: tuple[float, Waypoint] | None = None
         #: ``trade``: when the search is typed again, its item still not in the list.
         self._row_wait_until: float | None = None
         #: When the route's own floor change (stairs, ladder, rope, shovel, step) last
@@ -677,6 +723,10 @@ class Cavebot:
         self._resume_pending = False
         #: When an unreachable loop last searched the whole map for the position.
         self._relocated_at = float("-inf")
+        #: The stand of the ``say`` talk no waypoint has been reached since, and
+        #: when it was last held again.
+        self._talk_stand: int | None = None
+        self._talk_redone_at = float("-inf")
         #: ``boat``: the trip under way; how names are read (tests swap it).
         self._boat: BoatTrip | None = None
 
@@ -787,6 +837,8 @@ class Cavebot:
         self._trade_at = self._trade_wait_until = None
         self._row_wait_until = None
         self._rebought_rows = set()
+        self._stocked, self._gear_looks = False, 0
+        self._gold = [None, None]
         self._walked, self._floor_exit, self._left_by = (0, set()), None, None
         self._dead_exits = set()
         self.start()
@@ -972,6 +1024,12 @@ class Cavebot:
         pos = self._read_position()
         here = "position unknown" if pos is None else f"standing at {pos.x},{pos.y},{pos.z}"
         return f"cavebot on waypoint {i} ({target}), {here}"
+
+    def standing_is_meant(self) -> bool:
+        """The current waypoint waits on purpose (a wait, a script, a free depot locker)."""
+        at = self.route.current
+        wps = self.route.waypoints
+        return 0 <= at < len(wps) and wps[at].action in ("wait", "script", "finddepo")
 
     def is_active(self) -> bool:
         """True while the route is running."""
@@ -1380,6 +1438,7 @@ class Cavebot:
         self._sends_done, self._hand_done_at = 0, None
         self._talk = None
         self._blocked_wait = False
+        self._talk_stand = None
         self._boat = None
         self._resyncs.clear()
 
@@ -1534,6 +1593,31 @@ class Cavebot:
         self._halt("goto_loop")
         return None
 
+    def in_town_part(self) -> bool:
+        """The route runs its town part: a depot or shop comes before the next ``check``."""
+        checks = any(wp.action == "check" for wp in self.route.waypoints)
+        return self._active and checks and not self.check_ahead()
+
+    def check_ahead(self) -> bool:
+        """The route comes to a refill ``check`` before any depot or shop: it is hunting."""
+        wps, index = self.route.waypoints, self.route.current
+        for _ in range(len(wps)):
+            if index >= len(wps):
+                if not self.route.loop:
+                    return False
+                index = 0
+            wp = wps[index]
+            if wp.action == "check":
+                return True
+            if wp.action in TOWN_ACTIONS:
+                return False
+            if wp.action == "goto":
+                index = next(
+                    i for i, w in enumerate(wps) if w.action == "label" and w.label == wp.label
+                )
+            index += 1
+        return False
+
     @property
     def refill_now(self) -> bool:
         """Refill now was pressed: the next ``check`` jumps to town."""
@@ -1681,6 +1765,7 @@ class Cavebot:
         if self._talk is None:
             if wp.action == "trade":
                 self._buying = self._buy_list()
+                self._rows_bought, self._bought = set(), None
             self._talk = (
                 trade_steps(self._buying, self._npc_tab_hotkey)
                 if wp.action == "trade"
@@ -1703,6 +1788,14 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
+            if wp.action == "trade":
+                if not self._ready_to_hunt(now):
+                    return
+                rows = {
+                    s[1] for s in self._talk if isinstance(s, tuple) and s[0] in ("health", "mana")
+                }
+                if rows and rows <= self._rows_bought:
+                    self._bought = now, wp
             if wp.action == "npc":
                 logger.info(
                     "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
@@ -1733,6 +1826,140 @@ class Cavebot:
                 self._sends_done += 1
                 self._talk_wait = now + typing_gap()  # doc: docs/prs/human-timing.md#typing
 
+    @property
+    def shopping(self) -> bool:
+        """A ``trade`` goes on, also for the moment between two when it buys again."""
+        at, wps = self.route.current, self.route.waypoints
+        on_trade = 0 <= at < len(wps) and wps[at].action == "trade"
+        return on_trade and (self._talk is not None or self._shop_redos > 0)
+
+    @property
+    def potions_bought_at(self) -> float | None:
+        """When the last ``trade`` got its potions, None while the shop is not done with:
+        the purchase failed or goes on, or an NPC talk comes next at the same shop."""
+        if self._bought is None or self._talk is not None:
+            return None
+        at, shop = self._bought
+        wps, index = self.route.waypoints, self.route.current
+        for _ in range(len(wps)):
+            if index >= len(wps):
+                break
+            wp = wps[index]
+            if wp.action == "goto":
+                index = next(
+                    i for i, w in enumerate(wps) if w.action == "label" and w.label == wp.label
+                )
+            elif has_tile(wp) and (
+                wp.z != shop.z or max(abs(wp.x - shop.x), abs(wp.y - shop.y)) > _SAME_SHOP
+            ):
+                break  # the route has left the shop
+            elif wp.action in _NPC_ACTIONS:
+                return None
+            index += 1
+        return at
+
+    def _ready_to_hunt(self, now: float) -> bool:
+        """After a ``trade``: enough potions, then the gear."""
+        if not self._stocked:
+            self._stocked = self._stocked_up(now)
+        if not self._stocked or not self._geared_up(now):
+            return False
+        self._stocked = False
+        self._check_gold()
+        return True
+
+    def _check_gold(self) -> None:
+        """Warn when the gold left is under ``LOW_GOLD_TRIPS`` such shopping trips."""
+        (before, after), self._gold = self._gold, [None, None]
+        if after is None:
+            logger.info("cavebot: gold after shopping: does not read")
+            return
+        spent = max(0, before - after) if before is not None else 0
+        logger.info("cavebot: gold after shopping: %d (%d spent)", after, spent)
+        trips = after // max(spent, MIN_TRIP_COST)
+        if trips < LOW_GOLD_TRIPS:
+            text = f"only {after:,} gold left, enough for about {trips} more shopping trips"
+            self.notice = f"{self.notice}; {text}" if self.notice else text
+
+    def _stocked_up(self, now: float) -> bool:
+        """After a ``trade``: more potions than the refill trigger, or the count does not read.
+
+        Too few: the trade is done again, ``_SHOP_REDOS`` times, then the
+        character leaves the game: with so few the hunt would turn back at its
+        first check, or worse.
+        """
+        if not self._potions_needed or self._potion_counts is None:
+            return True
+        counts = self._potion_counts()
+        got = {kind: counts.get(kind) for kind in self._potions_needed}
+        text = ", ".join(
+            f"{kind} {'?' if n is None else n} (refill under {self._potions_needed[kind]})"
+            for kind, n in got.items()
+        )
+        few = [k for k, n in got.items() if n is not None and n <= self._potions_needed[k]]
+        if few:
+            self._count_reads = 0
+            if self._shop_redos < _SHOP_REDOS:
+                self._shop_redos += 1
+                logger.warning("cavebot: too few potions to hunt: %s: buying again", text)
+                self._talk, self._sends_done = None, 0
+                self._rebought_rows = set()
+                return False
+            self._shop_redos = 0
+            self.leave_game = f"too few potions to hunt after shopping: {text}"
+            self._halt("no potions")
+            return False
+        if None in got.values() and self._count_reads < _COUNT_READS:
+            self._count_reads += 1
+            self._talk_wait = now + 1.0
+            return False
+        self._shop_redos = self._count_reads = 0
+        logger.info("cavebot: potions before the hunt: %s: go", text)
+        return True
+
+    def _with_loot_room(self, percent: int, counts: dict[str, int | None]) -> float:
+        """*percent* of the free capacity above ``LOOT_ROOM``, as a percent of all of it.
+
+        Buying 80 % and then 50 % of the rest left 30 oz: the bot turned back
+        after one round (Forest Fury 2026-12-29 11:32). With too few potions
+        to hunt the row's own percent stands.
+        """
+        few = any(
+            (n := counts.get(kind)) is None or n <= need
+            for kind, need in self._potions_needed.items()
+        )
+        cap = self._free_cap() if percent and self._free_cap is not None and not few else None
+        if not cap:
+            return percent
+        room = percent * max(0, cap - LOOT_ROOM) / cap
+        if round(room) < percent:
+            logger.info(
+                "cavebot: trade: %d oz free, %d kept for loot: %d%% instead of %d%%",
+                cap, LOOT_ROOM, round(room), percent,
+            )  # fmt: skip
+        return room
+
+    def _geared_up(self, now: float) -> bool:
+        """Before the hunt: weapon, armor and backpack are worn (or the slots do not read)."""
+        empty = self._empty_slots() if self._empty_slots is not None else None
+        if empty and self._gear_looks < _GEAR_LOOKS:
+            self._gear_looks += 1  # a tooltip or a drag may cover a slot: look again
+            self._talk_wait = now + 1.0
+            return False
+        self._gear_looks = 0
+        if empty is not None:
+            logger.info(
+                "cavebot: gear before the hunt: %s", f"no {', '.join(empty)}" if empty else "ok"
+            )
+        if not empty:
+            return True
+        if any(slot in MUST_WEAR for slot in empty):
+            self.leave_game = f"no {', '.join(empty)} on"
+            self._halt("no gear")
+            return False
+        self.notice = f"hunting with no {', '.join(empty)} on"
+        return True
+
     def _buy_list(self) -> list[tuple[str, int]]:
         """The route's buy list with the potions of the character's level."""
         tier = self._potion_tier
@@ -1757,10 +1984,21 @@ class Cavebot:
                 logger.info("cavebot: trade: no trade window, talking again")
                 self._trade_wait_until, self._sends_done = None, 0
             return
+        if op == "gold":
+            frame = self._screen()
+            gold = None if frame is None or not self._trade_at else read_gold(frame, self._trade_at)
+            if a or self._gold[0] is None:  # bought again: the first look stands
+                self._gold[a] = gold
+            self._sends_done += 1
+            return
+        if op == "slide":
+            x, y = _SLIDER_MIN
+            op, a, b = "to", x + round(self._row_percent * _SLIDER_SPAN / 100), y
         if op in ("count", "health", "mana"):
             counts = self._potion_counts() if self._potion_counts is not None else {}
             if op == "count":
                 self._potions_before = counts
+                self._row_percent = self._with_loot_room(a, counts)
             else:
                 before, after = self._potions_before.get(op), counts.get(op)
                 if before is not None and after is not None and after <= before:
@@ -1771,6 +2009,8 @@ class Cavebot:
                         self._rebought_rows.add(a)
                         self._sends_done = a
                         return
+                elif before is not None and after is not None:
+                    self._rows_bought.add(a)
             self._sends_done += 1
             return
         if op == "row":
@@ -1818,13 +2058,17 @@ class Cavebot:
     def _trade_item(self, step: int) -> str:
         """The item whose search was typed before *step* of the trade."""
         assert self._talk is not None
-        rows = [i for i, s in enumerate(self._talk[:step]) if s == ("count", 0, 0)]
+        rows = [
+            i for i, s in enumerate(self._talk[:step]) if isinstance(s, tuple) and s[0] == "count"
+        ]
         return self._buying[len(rows) - 1][0]
 
     def _row_start(self, step: int) -> int:
         """The first step of the buy-list row that *step* of the trade belongs to."""
         assert self._talk is not None
-        return max(i for i, s in enumerate(self._talk[:step]) if s == ("count", 0, 0))
+        return max(
+            i for i, s in enumerate(self._talk[:step]) if isinstance(s, tuple) and s[0] == "count"
+        )
 
     # doc: docs/prs/steps.md#step-waypoint
     def _stepped(self, wp: Waypoint, pos: Position, now: float) -> bool:
@@ -1944,6 +2188,47 @@ class Cavebot:
             return True
         return False
 
+    def _stand_of_talk(self) -> int | None:
+        """The tile waypoint before the ``say`` waypoints just passed, else None."""
+        wps = self.route.waypoints
+        index = self.route.current - 1
+        while index > 0 and wps[index].action == "say" and not has_tile(wps[index]):
+            index -= 1
+        said = index < self.route.current - 1
+        return index if said and index >= 0 and has_tile(wps[index]) else None
+
+    def _redo_talk(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> bool:
+        """Talk to the guard again when the way past them stays blocked.
+
+        A guard that does not let the character past (Tony at the Yalahar arena,
+        2026-12-29) was only asked once: the route tried every later waypoint
+        behind the gate for 48 minutes. Every ``_TALK_REDO`` seconds the route
+        goes back to the talk's stand; in between it waits, and skips nothing.
+        """
+        stand = self._stand_of_talk()
+        if stand is None:
+            stand = self._talk_stand
+        if stand is None or stand >= len(self.route.waypoints):
+            return False
+        wp = self.route.waypoints[stand]
+        start, goal = (pos.x, pos.y, pos.z), (wp.x, wp.y, wp.z)
+        if wp.z != pos.z or max(abs(wp.x - pos.x), abs(wp.y - pos.y)) > _TALK_NEAR:
+            return False
+        if start != goal and next_step(start, goal, walkable) is None:
+            return False
+        self._talk_stand = stand
+        now = self._clock()
+        if now - self._talk_redone_at < _TALK_REDO:
+            retry = now + random_delay(_BLOCKED_RETRY)
+            self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
+            return True
+        self._talk_redone_at = now
+        logger.info("cavebot: [stuck: no-way-past] not let past after the talk, talking again")
+        self.route.current = stand
+        self._blocked.clear()
+        self._target = self._retried_target = None
+        return True
+
     def _skip_unreachable(self, pos: Position, walkable: Callable[[int, int, int], bool]) -> None:
         """Move on to the next waypoint with a path over *walkable*.
 
@@ -1954,7 +2239,7 @@ class Cavebot:
 
         # doc: docs/prs/client-hotkeys.md#next-waypoint-when-stuck
         """
-        if self._redo_script(pos):
+        if self._redo_script(pos) or self._redo_talk(pos, walkable):
             return
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
@@ -2027,6 +2312,8 @@ class Cavebot:
         if wp.action == "check" and self._check_pending():
             return  # waits on the waypoint for its refill check
         self.on_waypoint_reached(self.route.current)
+        if has_tile(wp) and self.route.current != self._talk_stand:
+            self._talk_stand = None  # got past
         if wp.action == "goto" or (wp.action == "check" and self._refill_due()):
             if wp.action == "check":
                 logger.info("cavebot: refill due, jump to %r", wp.label)

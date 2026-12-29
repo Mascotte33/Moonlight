@@ -113,18 +113,21 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from moonlight.cavebot.route import WALK_KEYS
+from moonlight.chat.tabs import TabClicks
 from moonlight.core import freeze
 from moonlight.core.death_recovery import DeathRecovery
 from moonlight.core.hand import Claim, Hand, Send
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.safety import F12Monitor, RateLimitedInput
 from moonlight.core.state import Monster, WorldState
+from moonlight.core.stuck_watch import STUCK_SECONDS, StuckWatch
 from moonlight.hardware.input import ClickSide, InputBackend
 from moonlight.targeting.targeting import PAUSE_SECONDS
 
 if TYPE_CHECKING:
     from moonlight.alarms.alarms import AlarmDecision
     from moonlight.cavebot.cavebot import Cavebot
+    from moonlight.chat.log import ChatLog
     from moonlight.core.potion_tier import PotionTier
     from moonlight.extras.extras import Extras
     from moonlight.hardware.clicker import ClickController
@@ -187,6 +190,22 @@ STOPPED_READ_EVERY_TICKS = 4
 #: Seconds the HP bar must read empty before the bot calls it a death
 #: (a living character at 0 pixels of HP is healed back within this time).
 DEATH_SECONDS = 3.0
+#: A popup clicked away with HP this low, then the character this many tiles
+#: off within so many seconds: that popup was "You are dead".
+DEATH_POPUP_HP = 50.0
+DEATH_JUMP_TILES = 10
+DEATH_JUMP_SECONDS = 60.0
+#: Leaving the game: s between two logout keys, s the game must be gone, s to give up.
+LOGOUT_KEY_SECONDS = 4.0
+LOGOUT_SHOWS_SECONDS = 2.0
+LEAVE_SECONDS = 30.0
+#: After a player's attack: s without fighting monsters, s unseen until it is a new attack.
+FLEE_SECONDS = 15.0
+ATTACK_OVER_SECONDS = 60.0
+
+
+def _tile(snap: WorldState) -> tuple[int, int, int]:
+    return snap.position.x, snap.position.y, snap.position.z
 
 
 #: The tiles the loot hotkey loots, at any time: the 3x3 around and under the
@@ -261,6 +280,7 @@ class DecisionModules:
     clicker: ClickController | None = None
     scripts: ScriptRunner | None = None
     extras: Extras | None = None
+    chat: ChatLog | None = None
     #: Normal or strong potions by level: healing, trade and refill share it.
     potion_tier: PotionTier | None = None
 
@@ -361,6 +381,7 @@ class GameLoop:
         self._last_names: Counter[str] = Counter()
         self._had_selection = False
         self._fight_ended_at = float("-inf")
+        self.tab_clicks = TabClicks(self._clock)
         # The select click: (battle-list row, when to click again if no outline
         # shows; None while in flight).
         self._select_click: tuple[int, float | None] | None = None
@@ -378,6 +399,17 @@ class GameLoop:
         self._covered_since: float | None = None
         #: A popup-button click is in flight on the clicker.
         self._popup_clicking = False
+        #: Where the character stood, and when, as a popup was closed at low HP.
+        self._popup_closed: tuple[tuple[int, int, int], float] | None = None
+        self._attack_seen_at = float("-inf")
+        #: Leaving the game (why, since when, the last logout key).
+        self._leaving: tuple[str, float, float] | None = None
+        self._game_gone_since: float | None = None
+        self.logout_hotkey = "ctrl+l"
+        #: The client's window title says in game (None: it does not tell).
+        self.title_in_game: Callable[[], bool | None] = lambda: None
+        #: Seconds in one place; the GUI hands it on to the next loop.
+        self.stuck_watch = StuckWatch()
         self._pause_alerted = False
         # doc: docs/prs/pause-stop.md#stop-reads-only
         #: The GUI's Stop: read the screen, press nothing, no alarms.
@@ -597,7 +629,8 @@ class GameLoop:
             self._recover(snap, recovery)
             self._record_tick_time(t0)
             return
-        if snap.screen_ok and self._died(snap):  # stopped too: a death is always reported
+        # Stopped too: a death is always reported.
+        if (snap.screen_ok or snap.popup_button is not None) and self._died(snap):
             self._death_stop()
             self._record_tick_time(t0)
             return
@@ -608,6 +641,9 @@ class GameLoop:
             return
         self._stop_released = False
 
+        if self._leave_game(snap):
+            self._record_tick_time(t0)
+            return
         if self._switching_account(snap):
             self._record_tick_time(t0)
             return
@@ -630,6 +666,45 @@ class GameLoop:
         self._consecutive_errors = 0
         self._record_tick_time(t0)
 
+    def _leave_game(self, snap: WorldState) -> bool:
+        """The cavebot asked to leave (no potions): log out, then stop; True meanwhile.
+
+        Logged out, not stopped where it stands: outside a depot a stopped
+        character is not healed. Still in game after ``LEAVE_SECONDS`` (a fight
+        blocks the logout), it pauses instead: healing goes on.
+        """
+        now = self._clock()
+        if self._leaving is None:
+            cavebot = self.modules.cavebot
+            reason = getattr(cavebot, "leave_game", None)
+            if cavebot is None or not isinstance(reason, str):
+                return False
+            cavebot.leave_game = None
+            self._release("leaving the game")
+            self._alert(f"{reason}: logging out")
+            self._leaving, self._game_gone_since = (reason, now, float("-inf")), None
+        reason, since, pressed = self._leaving
+        # Not by the focus: the Linux client's login window takes none.
+        if snap.screen_ok or pressed < since or self.title_in_game():
+            self._game_gone_since = None
+        else:
+            if self._game_gone_since is None:
+                self._game_gone_since = now
+            if now - self._game_gone_since >= LOGOUT_SHOWS_SECONDS:
+                self._leaving = None
+                self.died = True  # on Stop: a restart would log it in again
+                self._fail_stop(f"{reason}: logged out")
+            return True
+        if now - since >= LEAVE_SECONDS:
+            self._leaving = None
+            self.paused = True
+            self._alert(f"{reason}: could not log out, paused, only healing goes on")
+            return False
+        if snap.screen_ok and now - pressed >= LOGOUT_KEY_SECONDS:
+            self._leaving = (reason, since, now)
+            self.input.press_combo(self.logout_hotkey)
+        return False  # healing goes on until it is out
+
     # doc: docs/prs/stamina-switch.md#stamina-switch
     def _switching_account(self, snap: WorldState) -> bool:
         """The account switch, alone: True while it runs (the login screen is not a pause)."""
@@ -647,7 +722,12 @@ class GameLoop:
             self.input,
             in_front=in_front,
         ):
-            self._fail_stop("the account switch failed")
+            if rotation is not None and rotation.all_low:
+                rotation.all_low = False
+                self.died = True  # on Stop: a restart would log the tired one in again
+                self._fail_stop("every account is low on stamina: logged out")
+            else:
+                self._fail_stop("the account switch failed")
         self._paused_since = None
         return True
 
@@ -712,6 +792,8 @@ class GameLoop:
             self._covered_since = now
         elif now - self._covered_since >= POPUP_ESC_SECONDS:
             covered_for, self._covered_since = now - self._covered_since, now
+            if snap.hp_percent <= DEATH_POPUP_HP:
+                self._popup_closed = (_tile(snap), now)
             if snap.popup_button is not None and clicker is not None and clicker.absolute:
                 logger.info("popup open: click its button at %s", snap.popup_button)
                 clicker.cancel()
@@ -734,13 +816,28 @@ class GameLoop:
         """True once the HP bar has read empty for ``DEATH_SECONDS`` in a row.
 
         Only after HP has read above 0 once: an uncalibrated bar reads 0 forever.
+        At once when a popup is open too: that is "You are dead", and its Ok
+        clicked away hid the death (2026-12-29). The same when the character is
+        somewhere else after a popup was closed at low HP.
         """
+        if self._popup_closed is not None and snap.screen_ok:
+            (x, y, z), closed_at = self._popup_closed
+            here = _tile(snap)
+            if self._clock() - closed_at > DEATH_JUMP_SECONDS:
+                self._popup_closed = None
+            elif (0, 0, 0) not in (here, (x, y, z)) and (
+                max(abs(here[0] - x), abs(here[1] - y)) > DEATH_JUMP_TILES
+            ):
+                self._popup_closed = None
+                return True
         if snap.hp_percent > 0.0:
             self._hp_was_read = True
             self._hp_empty_since = None
             return False
         if not self._hp_was_read:
             return False
+        if snap.popup_button is not None:
+            return True
         now = self._clock()
         if self._hp_empty_since is None:
             self._hp_empty_since = now
@@ -759,7 +856,7 @@ class GameLoop:
                 logger.warning("screenshot saved: %s", save_screenshot(self.screen_grab()))
             except Exception:  # noqa: BLE001 - the stop matters more than the picture
                 logger.exception("death screenshot failed")
-        died = f"character died (HP bar empty for {DEATH_SECONDS:g} s)"
+        died = "character died"
         recovery = self.death_recovery
         why_not = "the bot is stopped" if self.stopped else "no blessing route set"
         if recovery is not None and not self.stopped:
@@ -826,6 +923,8 @@ class GameLoop:
         m = self.modules
         self._report_alarm(snap)
         self._report_module_alarm()
+        self._pause_when_stuck(snap)
+        self._flee_from_player(snap)
         if m.scripts is not None:
             m.scripts.log_stamina()
         selected = snap.selected_target
@@ -882,12 +981,60 @@ class GameLoop:
                 m.attack_hotkeys.new_target()  # the client may select the next at once
         self._last_names = names
         if m.extras is not None:
+            if m.chat is not None:
+                cavebot = self.all_modules.cavebot
+                m.chat.in_town = "pz" in m.extras.icons or (
+                    cavebot is not None and cavebot.in_town_part()
+                )
             m.extras.observe(snap)
             if m.extras.refill_due:
                 self.hand.request_refill()  # a player stays: the next check goes to refill
         scripts = m.scripts
         if scripts is not None and scripts.refill_due():
             self.hand.request_refill()  # the stamina is low: to the depot's rotate
+
+    def _flee_from_player(self, snap: WorldState) -> None:
+        """A player attacks: alert, stop fighting monsters and walk on to the depot."""
+        alarms = self.modules.alarms
+        if not snap.attacked_by_player or alarms is None or not alarms.config.player_attack_alarm:
+            return
+        now = self._clock()
+        new = now - self._attack_seen_at >= ATTACK_OVER_SECONDS
+        self._attack_seen_at = now
+        cavebot = self.modules.cavebot
+        walks = cavebot is not None and cavebot.is_active()
+        if walks:
+            until = max(self._targeting_paused_until, now + FLEE_SECONDS)
+            self._targeting_paused_until = until
+        if not new:
+            return
+        self._alert("ALARM: a player attacks you" + (", going to the depot" if walks else ""))
+        if self.modules.extras is not None:
+            self.modules.extras.screenshot()
+        if walks and cavebot is not None and cavebot.check_ahead():
+            self.hand.request_refill()
+
+    def _pause_when_stuck(self, snap: WorldState) -> None:
+        """Five minutes in one place with the route on: Pause (healing goes on)."""
+        cavebot = self.modules.cavebot
+        if cavebot is None or not cavebot.is_active():
+            self.stuck_watch.reset()
+            return
+        scripts = self.modules.scripts
+        waiting = cavebot.standing_is_meant() or (
+            scripts is not None and scripts.running is not None
+        )
+        if self.stuck_watch.stuck(self._clock(), _tile(snap), waiting=waiting):
+            self.stuck_watch.reset()
+            self.paused = True  # the GUI follows
+            cavebot.release_walk_key()
+            self._release("stuck")
+            self._alert(
+                f"stuck in one place for {STUCK_SECONDS / 60:g} minutes "
+                f"({cavebot.describe()}): paused, only healing goes on. Start hunts again"
+            )
+            if self.all_modules.extras is not None:
+                self.all_modules.extras.screenshot()
 
     def _targeting_paused(self, now: float) -> bool:
         return now < self._targeting_paused_until
@@ -921,6 +1068,8 @@ class GameLoop:
             claims.append(Claim("drop", m.drop_items.wants, self._drop))
         if m.extras is not None:
             claims.append(Claim("extras", lambda _snap: True, self._extras))
+        if m.chat is not None:
+            claims.append(Claim("chat tab", self._chat_tab_free, self._chat_tab))
         claims.append(Claim("move", lambda _snap: self._state is BotState.MOVE, self._move))
         return claims
 
@@ -972,6 +1121,10 @@ class GameLoop:
         if alarm is not None and alarm != self._reported_module_alarm:
             self._alert(alarm)
         self._reported_module_alarm = alarm
+        cavebot = self.modules.cavebot
+        if cavebot is not None and isinstance(notice := getattr(cavebot, "notice", None), str):
+            cavebot.notice = None
+            self._alert(notice)
 
     def _report_alarm(self, snap: WorldState) -> None:
         """Alert once per new alarm (HP, player, PM) and save a screenshot.
@@ -1417,6 +1570,47 @@ class GameLoop:
 
     def _extras(self, snap: WorldState, _send: Send) -> bool:
         return self._extra(snap)
+
+    def _chat_tab_free(self, snap: WorldState) -> bool:
+        """The mouse may click a chat tab: the route runs, no fight, talk, drag or loot."""
+        m, hand = self.modules, self.hand
+        return (
+            m.extras is not None
+            and m.extras.config.chat_tabs
+            and m.clicker is not None
+            and m.clicker.absolute  # one tick a click: none is left to go out in a fight
+            and m.cavebot is not None
+            and m.cavebot.is_active()
+            and not m.cavebot.shopping
+            and snap.selected_target is None
+            and not snap.attacked_by_player
+            and hand.inputs.fight_in_range is False
+            and self._clock() - self._fight_ended_at >= AFTER_FIGHT_HOLD_SECONDS
+            and not hand.holds_attacks()  # walking past monsters
+            and not hand.busy
+            and not hand.near_floor_change
+            and not hand.loot_pending(snap)
+        )
+
+    def _chat_tab(self, snap: WorldState, send: Send) -> bool:
+        """Click the unread private message's tab, or Local Chat again; False: nothing to do."""
+        chat, clicker, cavebot = self.modules.chat, self.modules.clicker, self.modules.cavebot
+        assert chat is not None and clicker is not None and cavebot is not None
+        tab = self.tab_clicks.wanted(chat.tabs, chat.in_town, cavebot.potions_bought_at)
+        if tab is None:
+            return False
+
+        def click() -> bool:
+            clicker.request(tab.centre)
+            done = clicker.step() is True
+            if not done:
+                clicker.cancel()  # never left waiting: a fight may start
+            return done
+
+        if not send(click):
+            return False
+        self.tab_clicks.clicked(tab)
+        return True
 
     def _move(self, snap: WorldState, _send: Send) -> None:
         self._act_move(snap)
