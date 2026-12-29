@@ -33,7 +33,7 @@ from moonlight.cavebot.route import Route, RouteError, RouteFileLoader, Waypoint
 
 __all__ = [
     "CITY_DEPOTS", "FLOOR_KINDS", "PICTURES_DIR", "SPAWNS_FILE", "SPAWNS_URL", "FloorChange",
-    "FloorMap", "Link", "nearest_city",
+    "FloorMap", "Link", "nearest_city", "nearest_island",
     "MonsterSpot", "download_pictures", "download_spawns", "find_path", "known_floor_kinds",
     "picture_files", "spawn_points",
     "load_floor_map", "loop_sqm", "monster_spots", "parse_spot", "read_markers", "route_links",
@@ -123,6 +123,19 @@ CITY_TEMPLES: dict[str, Spot] = {
 }
 #: How far (sqm, same floor) from its temple sqm you still count as in that temple.
 CITY_TEMPLE_SQM = 8
+
+
+#: Depots of islands new characters start on: hunts refill there, and a route can
+#: hold a ``From<Island>`` block that leaves it, but no saved route travels to one.
+ISLAND_DEPOTS: dict[str, Spot] = {"Targuna": (31946, 31902, 7)}
+
+
+def nearest_island(x: int, y: int, z: int) -> str | None:
+    """The island of ``ISLAND_DEPOTS`` whose depot is within ``CITY_DEPOT_SQM`` of (x, y, z)."""
+    for name, depot in ISLAND_DEPOTS.items():
+        if abs(depot[2] - z) <= 2 and _sqm(depot, (x, y, z)) <= CITY_DEPOT_SQM:
+            return name
+    return None
 
 
 # doc: docs/prs/city-travel.md#point-0

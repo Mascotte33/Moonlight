@@ -32,7 +32,7 @@ from typing import Any
 
 import customtkinter as ctk
 
-from moonlight.cavebot.route_plan import CITY_DEPOT_SQM, nearest_city
+from moonlight.cavebot.route_plan import nearest_city, nearest_island
 from moonlight.gui import theme
 from moonlight.gui.loop_factory import CONFIGS_DIR
 from moonlight.gui.rotation_tab import STATUS_MARKS
@@ -57,8 +57,6 @@ __all__ = [
 ]
 
 HUNT_STATS_FILE = Path("data") / "hunt_stats.csv"
-#: Depots outside ``CITY_DEPOTS`` (no city travel there) that routes still refill at.
-OTHER_DEPOTS = {"Targuna": (31946, 31902, 7)}
 #: The cities a free account can enter; every other city is premium.
 FREE_CITIES = frozenset(
     {"Venore", "Thais", "Carlin", "AbDendriel", "Kazordoon", "Targuna", "Yalahar"}
@@ -155,10 +153,7 @@ def depot_city(waypoints: list[dict[str, Any]]) -> str:
         city = nearest_city(x, y, z)
         if city is not None:
             return city
-        for name, (dx, dy, dz) in OTHER_DEPOTS.items():
-            if abs(dz - z) <= 2 and max(abs(dx - x), abs(dy - y)) <= CITY_DEPOT_SQM:
-                return name
-        return ""
+        return nearest_island(x, y, z) or ""
     return ""
 
 

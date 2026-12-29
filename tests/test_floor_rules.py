@@ -159,6 +159,14 @@ def test_go_to_city_takes_the_block_of_the_depot_floor_the_character_is_on() -> 
     assert _go_to_city(_FakeBot((32346, 32222, 8), {"FromThais"})) == "FromThais"  # no such block
 
 
+def test_go_to_city_leaves_a_starter_island() -> None:
+    # 2026-12-29: logged in by the Targuna depot, the route tried to walk to Edron.
+    depot = (31950, 31905, 7)
+    assert _go_to_city(_FakeBot(depot, {"FromThais", "FromTarguna"})) == "FromTarguna"
+    with pytest.raises(RuntimeError, match="not in a known city"):
+        _go_to_city(_FakeBot(depot, {"FromThais"}))  # the route has no way off it
+
+
 def test_bot_has_label_reads_the_running_route() -> None:
     from moonlight.scripts.scripts import Bot, ScriptRunner
 

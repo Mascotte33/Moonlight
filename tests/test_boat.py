@@ -93,6 +93,19 @@ def test_boat_walks_next_to_the_captain_talks_and_lands(
     assert sim.fake.sent_lines[-1] == "K esc"  # closes a welcome window
 
 
+def test_a_captain_who_asks_twice_gets_two_answers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Targuna 2026-12-29: a sail pass? yes. Then 5000 gold instead? The trip stopped there.
+    assert "Captain Indigo" in boat._ASKS_TWICE
+    monkeypatch.setattr(boat, "_ASKS_TWICE", {"Captain Bluebear"})
+    sim, seen, _ = _boat_sim(monkeypatch, tmp_path, Position(97, 100, 7))
+    seen["captain"] = (98, 101, 7)
+    run_until(sim, 13)
+    keys = [line[2:] for line in sim.fake.sent_lines if line.startswith("K ")]
+    assert keys[-8:] == ["y", "e", "s", "enter"] * 2
+
+
 def test_boat_follows_the_captain_when_he_wanders(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

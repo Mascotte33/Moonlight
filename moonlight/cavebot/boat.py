@@ -53,6 +53,11 @@ _RELOOK = 0.5
 #: Screenshots of a failed boat trip (bot.log names each).
 BOAT_SHOTS_DIR = Path("logs") / "boat"
 
+#: Captains who ask twice. The first trip off Targuna: "Do you have a sail pass?"
+#: (yes), then "you may pay 5000 gold coins to travel ... as often as you wish"
+#: (yes). Once that is paid the second yes says nothing (live 2026-12-29).
+_ASKS_TWICE = frozenset({"Captain Indigo"})
+
 #: A name read: the creature's game-grid slot, the name read and how alike it is.
 NameRead = tuple[tuple[int, int], str, float]
 
@@ -182,7 +187,8 @@ class BoatTrip:
         cx, cy, cz = self._captain_tile
         if cz == pos.z and max(abs(cx - pos.x), abs(cy - pos.y)) <= 1:
             logger.info("cavebot: boat: next to %s at %s,%s, talking", self.captain.name, cx, cy)
-            return BoatStep(talk=self.lines or ("hi", self.destination, "yes"))
+            answers = ("yes", "yes") if self.captain.name in _ASKS_TWICE else ("yes",)
+            return BoatStep(talk=self.lines or ("hi", self.destination, *answers))
         assert self._found_at is not None
         if now - self._found_at >= BOAT_TIMEOUT:
             return BoatStep(failed=f"could not get next to {self.captain.name}")
