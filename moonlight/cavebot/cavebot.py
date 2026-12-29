@@ -193,6 +193,7 @@ from moonlight.hardware.clicker import ClickController
 from moonlight.hardware.input import ClickSide, InputBackend
 from moonlight.perception.creatures import PLAYER_SLOT, find_creatures
 from moonlight.perception.gear import MUST_WEAR
+from moonlight.perception.gold import read_gold
 from moonlight.perception.minimap import Rect
 
 if TYPE_CHECKING:
@@ -347,6 +348,9 @@ _SHOP_REDOS = 2
 _COUNT_READS = 3
 #: Free capacity (oz) a ``trade`` keeps for the loot.
 LOOT_ROOM = 100
+#: Shopping trips the gold must last for, else a warning; the least a trip counts as.
+LOW_GOLD_TRIPS = 5
+MIN_TRIP_COST = 5000
 #: Looks (one a second) at an equipment slot that seems empty before it counts.
 _GEAR_LOOKS = 3
 #: Seconds between two talks to an NPC (a guard) that did not let the character past.
@@ -444,10 +448,11 @@ def trade_steps(buy: list[tuple[str, int]], npc_tab_hotkey: str) -> list[TalkSte
     ``count``, less when the loot needs the room), ``row`` clicks the item's row (found by its
     icon: the search also lists stronger potions), ``count`` reads the
     potions, ``health`` / ``mana``
-    goes back to step a once when that total did not go up. Esc closes the
+    goes back to step a once when that total did not go up, ``gold`` reads the
+    gold (a: 0 before, 1 after buying). Esc closes the
     window at the end so the walk goes on."""
     steps: list[TalkStep] = [*talk_steps(npc_tab_hotkey, ("hi", "trade"))]
-    steps += [("win", 0, 0), ("click", *_BUY_SWITCH)]
+    steps += [("win", 0, 0), ("click", *_BUY_SWITCH), 0.3, ("gold", 0, 0)]
     for item, percent in buy:
         row = len(steps)
         steps += [("count", percent, 0), ("click", *_SEARCH_CLEAR), 0.3, ("click", *_SEARCH), 0.3]
@@ -459,7 +464,7 @@ def trade_steps(buy: list[tuple[str, int]], npc_tab_hotkey: str) -> list[TalkSte
             steps += [("to", x, y), ("down", 0, 0), ("slide", 0, 0), ("up", 0, 0), 0.3]
         steps += [("click", *_BUY), 1.0]
         steps += [(kind, row, 0) for kind in ("health", "mana") if kind in item.lower()]
-    return [*steps, False, "esc"]
+    return [*steps, ("gold", 1, 0), False, "esc"]
 
 
 def _check_route_can_run(
@@ -691,6 +696,8 @@ class Cavebot:
         self.notice: str | None = None
         self._free_cap, self._empty_slots = free_cap, empty_slots
         self._row_percent = 0.0
+        #: The gold before and after the ``trade``.
+        self._gold: list[int | None] = [None, None]
         #: After a ``trade``: the potions are enough; looks at a slot that seems empty.
         self._stocked, self._gear_looks = False, 0
         self._potion_tier = potion_tier
@@ -823,6 +830,7 @@ class Cavebot:
         self._row_wait_until = None
         self._rebought_rows = set()
         self._stocked, self._gear_looks = False, 0
+        self._gold = [None, None]
         self._walked, self._floor_exit, self._left_by = (0, set()), None, None
         self._dead_exits = set()
         self.start()
@@ -1805,7 +1813,21 @@ class Cavebot:
         if not self._stocked or not self._geared_up(now):
             return False
         self._stocked = False
+        self._check_gold()
         return True
+
+    def _check_gold(self) -> None:
+        """Warn when the gold left is under ``LOW_GOLD_TRIPS`` such shopping trips."""
+        (before, after), self._gold = self._gold, [None, None]
+        if after is None:
+            logger.info("cavebot: gold after shopping: does not read")
+            return
+        spent = max(0, before - after) if before is not None else 0
+        logger.info("cavebot: gold after shopping: %d (%d spent)", after, spent)
+        trips = after // max(spent, MIN_TRIP_COST)
+        if trips < LOW_GOLD_TRIPS:
+            text = f"only {after:,} gold left, enough for about {trips} more shopping trips"
+            self.notice = f"{self.notice}; {text}" if self.notice else text
 
     def _stocked_up(self, now: float) -> bool:
         """After a ``trade``: more potions than the refill trigger, or the count does not read.
@@ -1909,6 +1931,13 @@ class Cavebot:
             elif now >= self._trade_wait_until:
                 logger.info("cavebot: trade: no trade window, talking again")
                 self._trade_wait_until, self._sends_done = None, 0
+            return
+        if op == "gold":
+            frame = self._screen()
+            gold = None if frame is None or not self._trade_at else read_gold(frame, self._trade_at)
+            if a or self._gold[0] is None:  # bought again: the first look stands
+                self._gold[a] = gold
+            self._sends_done += 1
             return
         if op == "slide":
             x, y = _SLIDER_MIN

@@ -2313,6 +2313,28 @@ def test_a_slot_covered_for_a_moment_is_not_empty(monkeypatch: pytest.MonkeyPatc
     assert sim.route.current == 1 and sim.bot.leave_game is None
 
 
+@pytest.mark.parametrize(
+    ("gold", "says"),
+    [
+        ([744_000, 731_600], None),
+        ([72_000, 60_000], None),
+        ([60_000, 48_000], "only 48,000 gold left, enough for about 4 more shopping trips"),
+        ([None, 9_000], "only 9,000 gold left, enough for about 1 more shopping trips"),
+        ([60_000, None], None),
+    ],
+)
+def test_little_gold_after_the_trade_warns(
+    monkeypatch: pytest.MonkeyPatch, gold: list[int | None], says: str | None
+) -> None:
+    import moonlight.cavebot.cavebot as cb
+
+    looks = iter(gold)
+    monkeypatch.setattr(cb, "read_gold", lambda frame, at: next(looks))
+    sim = _shop(monkeypatch, lambda buys: 100 + buys)
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.notice == says
+
+
 def test_check_ahead_only_while_hunting() -> None:
     wps = [
         Waypoint(100, 100, 7, "trade"), walk(101, 100), Waypoint(0, 0, 0, "label", "Hunt"),
