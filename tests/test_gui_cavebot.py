@@ -179,6 +179,31 @@ def test_refill_now_flags_the_running_cavebot() -> None:
     assert refill_now(None) == "Start the bot with Cavebot on first"
 
 
+def test_refill_now_pressed_during_a_pause_reaches_the_cavebot() -> None:
+    # 2026-12-29: F12, Refill now, F12: the press waited for the next restart.
+    from types import SimpleNamespace
+
+    from moonlight.cavebot.tab import CavebotTab
+    from moonlight.gui.state_bridge import GuiContext
+
+    cavebot = SimpleNamespace(refill_now=False)
+    loop = SimpleNamespace(
+        modules=SimpleNamespace(cavebot=None), all_modules=SimpleNamespace(cavebot=cavebot)
+    )
+    controller = SimpleNamespace(is_running=True, loop=loop)
+    ctx = GuiContext(state=None, hardware=None, log=None, controller=controller)  # type: ignore[arg-type]
+    shown: list[str] = []
+    tab = SimpleNamespace(
+        ctx=ctx, lbl_msg=SimpleNamespace(configure=lambda text: shown.append(text))
+    )
+    CavebotTab._refill_now(tab)  # type: ignore[arg-type]
+    assert cavebot.refill_now and not ctx.refill_pending
+    assert shown == ["Refill at the next check waypoint"]
+    controller.is_running, cavebot.refill_now = False, False  # mid restart: the next start takes it
+    CavebotTab._refill_now(tab)  # type: ignore[arg-type]
+    assert ctx.refill_pending and not cavebot.refill_now
+
+
 # doc: docs/prs/potion-count.md#waypoint-order
 def test_move_waypoint_swaps_with_its_neighbour_and_stops_at_the_ends() -> None:
     a, b, c = Waypoint(1, 1, 7), Waypoint(2, 2, 7), Waypoint(3, 3, 7)

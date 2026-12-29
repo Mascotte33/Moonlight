@@ -521,6 +521,12 @@ class GuiContext:
         """The running cavebot, or None when the bot or cavebot is off."""
         return self.live_module("cavebot")
 
+    def paused_or_live_cavebot(self) -> Any:
+        """The running bot's cavebot, also while a Pause keeps it from walking."""
+        if not self.bot_running():
+            return None
+        return self.controller.loop.all_modules.cavebot  # type: ignore[union-attr]
+
     def live_route(self) -> Any:
         """The running cavebot's route, or None when the bot or cavebot is off."""
         cavebot = self.live_cavebot()
