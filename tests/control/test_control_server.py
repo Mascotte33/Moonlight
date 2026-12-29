@@ -55,7 +55,8 @@ def test_server_publishes_and_answers_over_zmq(tmp_path: Path) -> None:
         assert json.loads(req.recv())["ok"] is True
         req.send(json.dumps({"schema_version": 1, "id": "s3", "cmd": "get_snapshot"}).encode())
         assert req.poll(5000)
-        assert json.loads(req.recv())["snapshot"]["bot"]["state"] == "running"
+        resumed = json.loads(req.recv())["snapshot"]["bot"]
+        assert (resumed["state"], resumed["live_mode"]) == ("running", False)
         req.send(b"{}")
         assert req.poll(5000)
         assert json.loads(req.recv())["ok"] is False

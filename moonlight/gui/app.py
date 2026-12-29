@@ -414,16 +414,24 @@ class GuiApp:
             self._res_t, self._cpu = now, cpu
 
     def pause_bot(self) -> None:
-        """Pause: cavebot and targeting stop; refill, healing, spells and alarms go on."""
+        """Pause: cavebot and targeting stop; refill, healing, spells and alarms go on.
+
+        With ``--control`` it turns live mode off instead: nothing is pressed until Start.
+        """
         logger.info("Pause on (Pause button or F12)")
         self.ctx.paused = True
         ctrl = self.ctx.controller
         if ctrl is not None:
             ctrl.loop.paused = True
+            if ctrl.server is not None:
+                ctrl.loop.end_live_mode("Pause in the bot window")
         self._update_topbar()
 
     def resume_bot(self) -> None:
-        """Start button and F12: undo the last Pause or Stop; heals only under ``hp_critical``."""
+        """Start button and F12: undo the last Pause or Stop; heals only under ``hp_critical``.
+
+        The only place that turns live mode on: a person at the machine pressed it.
+        """
         if self.rewards.running:
             logger.warning("Start refused: the daily reward run is going (Stop ends it)")
             return
@@ -440,8 +448,10 @@ class GuiApp:
         self.apply_config()  # waypoints edited while paused take effect
         ctrl = self.ctx.controller or ctrl
         if ctrl.server is not None:
+            ctrl.loop.live_mode = True
             refused = ctrl.server.rules.resume(ctrl.loop)
             if refused is not None:
+                ctrl.loop.end_live_mode("Start refused")
                 logger.warning("Start refused: %s", refused)
                 return
         else:
@@ -585,6 +595,7 @@ class GuiApp:
             pc_silent_after=self.pc_silent_after,
             hp_critical_below=self.hp_critical_below,
             reload=reload,
+            other_input=lambda: self.rewards.running,
         )
 
     # doc: docs/prs/daily-rewards.md#button
@@ -646,7 +657,10 @@ class GuiApp:
         ctrl = self.ctx.controller
         if ctrl is not None:
             ctrl.loop.paused = False
-            ctrl.loop.stopped = True
+            if ctrl.server is not None:
+                ctrl.loop.hold("Stop in the bot window")
+            else:
+                ctrl.loop.stopped = True
         self._update_topbar()
 
     def _update_topbar(self) -> None:
@@ -666,7 +680,8 @@ class GuiApp:
         self.ctx.rewards_running = rewards
         self.ctx.rewards_ready = self._held and not self.ctx.paused and not rewards
         enabled = {
-            self.btn_start: (not running or self.ctx.paused) and not rewards,
+            self.btn_start: (not running or self.ctx.paused or self._live_mode_off())
+            and not rewards,
             self.btn_pause: running and not self.ctx.paused,
             self.btn_stop: running or rewards,
         }
@@ -674,6 +689,11 @@ class GuiApp:
             btn_state = "normal" if on else "disabled"
             if btn.cget("state") != btn_state:  # a button redraw is the slowest part
                 btn.configure(state=btn_state, **theme.button_colors(on, *self._btn_colors[btn]))
+
+    def _live_mode_off(self) -> bool:
+        """A remote resume runs the bot without input: Start must stay clickable."""
+        ctrl = self.ctx.controller
+        return ctrl is not None and ctrl.server is not None and not ctrl.loop.live_mode
 
     # -- poll loop -----------------------------------------------------------
 
@@ -853,7 +873,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--control",
         action="store_true",
-        help="serve the control socket for Moonlight Control; the bot starts held",
+        help="serve the control socket for Moonlight Control; the bot starts held and "
+        "presses nothing until Start in this window",
     )
     parser.add_argument(
         "--pc-silent-after",

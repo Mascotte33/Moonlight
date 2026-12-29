@@ -169,6 +169,7 @@ def gui_app(endpoints: Endpoints, released: list[str]) -> Any:
         _update_topbar=lambda: None,
         _ask_profile=lambda _name: None,
     )
+    app.rewards = SimpleNamespace(running=False)
     app._control = lambda loop: GuiApp._control(app, loop)
     return app
 

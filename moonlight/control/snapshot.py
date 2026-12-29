@@ -41,7 +41,7 @@ def build_snapshot(
         "bot": {
             "state": state,
             "uptime_s": round(max(0.0, uptime_s), 3),
-            "live_mode": arduino_connected is not None,
+            "live_mode": loop.live_mode,
             "version": version,
         },
         "vitals": {

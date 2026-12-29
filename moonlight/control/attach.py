@@ -17,6 +17,7 @@ def attach(
     hp_critical_below: float | None,
     reload: Callable[[], bool] | None,
     endpoints: Endpoints | None = None,
+    other_input: Callable[[], bool] = lambda: False,
 ) -> ControlServer:
     """A server for *loop* that the caller's own thread runs; every rule reads the loop's state."""
     rules = SafetyRules(
@@ -26,5 +27,10 @@ def attach(
         hp_critical_below=hp_critical_below,
     )
     return ControlServer(
-        loop, endpoints or Endpoints.default(), rules, reload=reload, run_loop=False
+        loop,
+        endpoints or Endpoints.default(),
+        rules,
+        reload=reload,
+        run_loop=False,
+        other_input=other_input,
     )

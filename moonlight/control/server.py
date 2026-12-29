@@ -51,9 +51,11 @@ class ControlServer:
 
     Every pause, stop, estop and new safety trip releases all inputs: a new
     ``hp_critical`` keeps only the heals going, every other one calls
-    :meth:`GameLoop.hold`. *reload* applies the config file again and returns
-    False when the change needs a restart. The server keeps publishing after
-    the loop ends.
+    :meth:`GameLoop.hold`. Live mode is off from the start, a hold turns it off
+    again and no command turns it on. *reload* applies the config file again and returns
+    False when the change needs a restart. *other_input* says that something
+    besides the loop sends input (a reward run); live mode is then reported on.
+    The server keeps publishing after the loop ends.
     """
 
     def __init__(
@@ -65,13 +67,16 @@ class ControlServer:
         publish_every: float = 0.2,
         reload: Callable[[], bool] | None = None,
         run_loop: bool = True,
+        other_input: Callable[[], bool] = lambda: False,
     ) -> None:
         self.loop = loop
+        loop.live_mode = False
         self.endpoints = endpoints
         self.rules = rules
         self.publish_every = publish_every
         self.reload = reload
         self.run_loop = run_loop
+        self.other_input = other_input
         self.version = _version()
         self._started = time.monotonic()
         self._seq = 0
@@ -102,6 +107,8 @@ class ControlServer:
             arduino_connected=self.rules.arduino_connected,
             version=self.version,
         )
+        if self.other_input():
+            snap["bot"]["live_mode"] = True
         self._seq += 1
         return snap
 
