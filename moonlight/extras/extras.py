@@ -100,6 +100,14 @@ PRESS_GAP = 2.0  # s between two presses of one key: the icon takes a moment to 
 PZ_HOLD_SECONDS = 3.0
 #: Food presses with the hungry icon still shown before food pauses (out of food).
 FOOD_TRIES = 3
+#: The buff potion (berserk, 10 min) is drunk in a fight only, once its icon has
+#: been gone this long: one misread of the icon row would waste a potion.
+BUFF_GONE_SECONDS = 5.0
+#: Under this HP no buff potion: it would hold up a health potion for a second.
+BUFF_MIN_HP = 50.0
+#: Presses with the icon still missing before a rest (out of potions?).
+BUFF_TRIES = 5
+BUFF_REST_SECONDS = 600.0
 PLAYER_GONE = 60.0  # s out of the player list before a player's timer resets
 SCREENSHOTS_DIR = Path("screenshots")
 KEEP_SCREENSHOTS = 20
@@ -252,6 +260,9 @@ class Extras:
         self._next_press_at: dict[str, float] = {}
         #: Food presses since the hungry icon last went away.
         self._food_presses = 0
+        #: When the buff icon was first missed; None while it shows.
+        self._buff_gone_at: float | None = None
+        self._buff_presses = 0
         #: Player name hash -> (first seen, last seen).
         self.players: dict[str, tuple[float, float]] = {}
         #: True on the tick a player starts staying, with player_refill on.
@@ -384,10 +395,31 @@ class Extras:
             return f"player in sight over {self.config.player_minutes:g} min"
         return None
 
-    def due(self, walking: bool, only_haste: bool = False, mana: int = 0) -> str | None:
+    def _buff_due(self, fighting: bool, hp: float) -> bool:
+        """The buff potion is wanted: a fight, its icon gone a while, HP not low."""
+        now = self._clock()
+        if "buff" not in self._pictures or "buff" in self.icons:
+            self._buff_gone_at, self._buff_presses = None, 0
+            return False
+        if self._buff_gone_at is None:
+            self._buff_gone_at = now
+        if not fighting or "pz" in self.icons or hp < BUFF_MIN_HP:
+            return False
+        return now - self._buff_gone_at >= BUFF_GONE_SECONDS
+
+    def due(
+        self,
+        walking: bool,
+        only_haste: bool = False,
+        mana: int = 0,
+        fighting: bool = False,
+        hp: float = 100.0,
+    ) -> str | None:
         """The hotkey to press now, or None. *walking*: the route walks or the
         player chases. *only_haste*: in a fight, between heals and attacks.
-        *mana*: mana points now (0 when unknown, under any haste minimum)."""
+        *mana*: mana points now (0 when unknown, under any haste minimum).
+        *fighting*: a monster is being attacked (the buff potion waits for one).
+        *hp*: HP percent now."""
         c, icons, seen = self.config, self.icons, self._pictures
         if self._ring_off_key:
             key = self._ring_off_key
@@ -418,7 +450,7 @@ class Extras:
                 and not in_pz
                 and mana >= c.haste_min_mana,
             ),
-            (c.buff, c.buff_hotkey, "buff" in seen and "buff" not in icons),
+            (c.buff, c.buff_hotkey, c.buff and self._buff_due(fighting, hp)),
             (
                 c.spell_buff,
                 c.spell_buff_hotkey,
@@ -427,7 +459,7 @@ class Extras:
         )
         now = self._clock()
         for on, key, need in wanted:
-            if only_haste and key not in (c.haste_hotkey, c.ring_hotkey):
+            if only_haste and key not in (c.haste_hotkey, c.ring_hotkey, c.buff_hotkey):
                 # the ring goes back on mid-fight too (owner 2026-11-28)
                 continue  # doc: docs/prs/near-targeting.md#haste-in-fight
             if on and need and now >= self._next_press_at.get(key, float("-inf")):
@@ -447,6 +479,17 @@ class Extras:
         self._next_press_at[key] = self._clock() + random_delay(PRESS_GAP)
         if self.config.food and key == self.config.food_hotkey:
             self._food_presses += 1
+        if self.config.buff and key == self.config.buff_hotkey:
+            self._buff_presses += 1
+            logger.info("extras: buff potion (%s), press %d", key, self._buff_presses)
+            if self._buff_presses >= BUFF_TRIES:
+                logger.warning(
+                    "extras: no buff icon after %d presses (out of potions?), next try in %.0f min",
+                    BUFF_TRIES,
+                    BUFF_REST_SECONDS / 60,
+                )
+                self._buff_presses = 0
+                self._next_press_at[key] = self._clock() + BUFF_REST_SECONDS
 
     def screenshot(self) -> None:
         """Save a screenshot of the client window (never raises)."""

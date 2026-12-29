@@ -166,7 +166,7 @@ def test_an_unreadable_potion_count_refills_once_until_it_reads(
     class _Counter:
         crops: dict[str, np.ndarray] = {}
 
-        def __init__(self, grab: object) -> None:
+        def __init__(self, grab: object, strong: object = None) -> None:
             pass
 
         def counts(self) -> dict[str, int | None]:
@@ -197,7 +197,7 @@ def _usage_check(
     class _Counter:
         crops: dict[str, np.ndarray] = {}
 
-        def __init__(self, grab: object) -> None:
+        def __init__(self, grab: object, strong: object = None) -> None:
             pass
 
         def counts(self) -> dict[str, int | None]:

@@ -381,13 +381,21 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
     not read.
     """
     from moonlight.calibration.auto import CalibrationMissingError, missing_message
+    from moonlight.core.potion_tier import PotionTier
     from moonlight.perception.cap import CapReader
     from moonlight.perception.potions import PotionCounter
     from moonlight.perception.stamina import LevelReader
 
     shot = frame()
     missing = []
-    counter = PotionCounter(lambda: shot)
+    level = LevelReader(lambda: shot).level()
+    tier = PotionTier(
+        lambda: level,
+        config.strong_health_hotkey,
+        config.strong_mana_hotkey,
+        config.strong_potion_level,
+    )
+    counter = PotionCounter(lambda: shot, strong=lambda: tier.strong)
     counts = counter.counts()
     refill = config.refill
     for kind in ("health", "mana"):
@@ -405,7 +413,7 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
     # refused every start all night): cap and level then read as unknown.
     if CapReader(lambda: shot).cap() is None:
         logger.warning("start: the cap does not read (Cap box closed?), cap unknown")
-    if LevelReader(lambda: shot).level() is None:
+    if level is None:
         logger.warning("start: the level does not read (Skills window closed?), level unknown")
     if missing:
         raise CalibrationMissingError(missing_message(missing))

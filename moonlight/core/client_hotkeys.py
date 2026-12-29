@@ -98,6 +98,14 @@ def bot_keys(cfg: BotConfig) -> list[BotKey]:
         for number, rule in enumerate(healing.rules, start=1):
             keys.append(BotKey(rule.hotkey, f"Healing rule {number} ({rule.kind})"))
         keys += [BotKey(c.hotkey, f"Cure {c.condition}") for c in healing.cures if c.enabled]
+    if cfg.strong_health_hotkey and cfg.strong_mana_hotkey:
+        since = f"from level {cfg.strong_potion_level}"
+        for kind, combo in (
+            ("health", cfg.strong_health_hotkey),
+            ("mana", cfg.strong_mana_hotkey),
+        ):
+            item = f"strong {kind} potion"
+            keys.append(BotKey(combo, f"{item.capitalize()}, {since}", suggested=item))
     targeting = _module(cfg, "targeting")
     if targeting is not None:
         keys += [
@@ -139,7 +147,9 @@ def bot_keys(cfg: BotConfig) -> list[BotKey]:
     for name, purpose, item_use in (
         ("food", "Food", "Use"),
         ("haste", "Haste", "UseOnYourself"),
-        ("buff", "Buff potion", "UseOnYourself"),
+        # Berserk, bullseye and mastermind potions are plain "use" items: "use on
+        # yourself" drank none of them (2026-12-29).
+        ("buff", "Buff potion", "Use"),
         ("spell_buff", "Spell buff", "UseOnYourself"),
         ("ring", "Ring", "Equip"),
         ("amulet", "Amulet", "Equip"),

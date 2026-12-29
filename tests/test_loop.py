@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -1381,6 +1381,18 @@ class TestExtras:
         gl.tick()
         assert gl.current_state is BotState.MOVE and inp.sent_lines == ["K F9", "K F8"]
 
+    def test_no_extra_is_pressed_while_the_cavebot_types_to_an_npc(self) -> None:
+        """2026-12-29: haste in the middle of a shop search emptied the search box."""
+        clock = FakeClock()
+        extras = self.extras(clock, ExtrasConfig(food=True, food_hotkey="F9"), "hungry")
+        inp = FakeInput()
+        gl, _ = make_loop(make_state(), inp, clock=clock, modules=DecisionModules(extras=extras))
+        cavebot = MagicMock(talking=True)
+        gl.modules.cavebot = cavebot
+        assert not gl._extra(gl.state.snapshot()) and inp.sent_lines == []
+        cavebot.talking = False
+        assert gl._extra(gl.state.snapshot()) and inp.sent_lines == ["K F9"]
+
     # doc: docs/prs/pause-stop.md#action-order
     def test_extras_wait_for_the_fight_and_for_a_script(self, tmp_path: Path) -> None:
         clock = FakeClock()
@@ -1478,7 +1490,7 @@ class TestExtras:
     def test_a_player_alarms_only_after_staying_and_sends_to_refill(self) -> None:
         clock = FakeClock()
         config = ExtrasConfig(player_minutes=1.0, player_alarm=True, player_refill=True)
-        cavebot = SimpleNamespace(
+        cavebot = SimpleNamespace(talking=False,
             note_fight_tile=lambda: None,
             is_active=lambda: False,
             holds_attacks=lambda: False,

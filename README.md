@@ -147,6 +147,16 @@ Settings, "Drop these items", "+", show the client within 3 s, box the item
 open backpacks onto a free sqm within 2 of the character (`drop: <name> -> (x, y)`
 in the log). The pictures live in `data/drop_items/`.
 
+To let the level pick the potions (all accounts share the action bar): put normal
+potions on the keys of the healing rules (F3, F4) and strong ones on two more keys,
+then fill in "Strong health potion hotkey" and "Strong mana potion hotkey" in the
+Settings tab (config keys `strong_health_hotkey`, `strong_mana_hotkey`). From
+"Strong potions from level" (`strong_potion_level`, 50) the bot drinks, counts and
+buys strong potions, below it normal ones, whichever of the two the route's buy list
+names; other items on the list stay as they are. The level is read from the open
+Skills window at each refill check and before buying; unread before buying means
+normal potions. With the two keys empty nothing changes.
+
 To play several accounts in turn (stamina switch): write a text file with
 one account per line, `login password` (an email login is fine: letters,
 digits and `@ . - _`, US keyboard layout in Windows; blank lines

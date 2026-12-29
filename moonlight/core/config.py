@@ -66,7 +66,7 @@ from moonlight.cavebot.route import Route, RouteError, RouteFileLoader
 from moonlight.core.loop import GameLoop, LoopConfig
 from moonlight.extras.extras import ExtrasConfig
 from moonlight.hardware.clicker import ClickerConfig
-from moonlight.healing.healing import HealingConfig
+from moonlight.healing.healing import HealingConfig, check_hotkey
 from moonlight.looting.looting import LootingConfig
 from moonlight.refill.refill import RefillConfig
 from moonlight.scripts.rotation import RotationConfig
@@ -258,6 +258,12 @@ class BotConfig:
     client_options_file: Path | None = field(default=None, metadata=_MACHINE)
     #: Spell words or item typed per bot combo for that button.
     client_hotkeys: dict[str, str] = field(default_factory=dict, metadata=_MACHINE)
+    #: Keys of the strong potions on the action bar. Both set: a character from
+    #: ``strong_potion_level`` on drinks, buys and counts strong potions, one below
+    #: normal ones (:mod:`moonlight.core.potion_tier`). Empty: potions as the rules say.
+    strong_health_hotkey: str = field(default="", metadata=_MACHINE)
+    strong_mana_hotkey: str = field(default="", metadata=_MACHINE)
+    strong_potion_level: int = field(default=50, metadata=_MACHINE)
     #: Kept values of modules that are off, by module name (T0.F1.K4).
     off: dict[str, Any] = field(default_factory=dict)
 
@@ -469,7 +475,12 @@ class BotConfig:
             raise ConfigError("levels: min must be 0..max (0 and 0: no level range)")
         if self.route_status not in ROUTE_STATUSES:
             raise ConfigError(f"route_status: {self.route_status!r} is not one of {ROUTE_STATUSES}")
+        if isinstance(self.strong_potion_level, bool) or self.strong_potion_level < 1:
+            raise ConfigError("strong_potion_level must be 1 or more")
         try:
+            for name in ("strong_health_hotkey", "strong_mana_hotkey"):
+                if getattr(self, name):
+                    check_hotkey(getattr(self, name), name)
             GameLoop._validate_config(self.loop)
             sections: tuple[Any, ...] = (
                 self.healing,
