@@ -95,6 +95,7 @@ ALARMS_OPTIONS = [
     Option("Staying player: go refill", "extras.player_refill", "checkbox"),
     Option("Private message", "extras.pm_alarm", "checkbox"),
     Option("Save chat messages (logs/chat)", "extras.chat_log", "checkbox"),
+    Option("Click chat tabs to read them", "extras.chat_tabs", "checkbox"),
     Option("Player attacks: go to the depot", "alarms.player_attack_alarm", "checkbox"),
 ]
 #: Rotation has no switch: picking an accounts file turns it on (docs/prs/stamina-switch.md).

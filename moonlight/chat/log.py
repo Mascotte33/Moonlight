@@ -1,7 +1,7 @@
 """Saves the chat messages on screen, one JSON line each, in a file per day.
 
 Cast spells are skipped. In town only private messages are saved: the depot's
-spam is not sent to us. Nothing here clicks or types.
+spam is not sent to us. Nothing here clicks or types (tabs.py picks the tab).
 """
 
 from __future__ import annotations
@@ -13,12 +13,13 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
-from moonlight.chat.panel import Message, PanelReader, View
+from moonlight.chat.panel import Message, PanelReader, Tabs, View
 from moonlight.chat.spells import SpellFilter, load_spells
 
 __all__ = ["CHAT_DIR", "HOLD_SECONDS", "KEEP_DAYS", "ChatLog"]
@@ -54,6 +55,8 @@ class ChatLog:
         self._character = character
         #: Set by the loop: a depot, a protection zone or the route's town part.
         self.in_town = False
+        #: The chat tabs at the last look, for :class:`~moonlight.chat.tabs.TabClicks`.
+        self.tabs: Tabs | None = None
         #: Public messages up to this minute may be from town (at the start: unknown).
         self._town_until = now()
         self._seen: Counter[Key] = Counter()
@@ -67,10 +70,10 @@ class ChatLog:
     def look(self, frame: np.ndarray) -> None:
         """Read *frame* (RGB) off the tick; skipped while the last one is being read."""
         if self._pool is None:
-            self._safely(lambda: self._take(frame, self.in_town))
+            self._safely(lambda: self._take(frame, self.in_town, self._clock()))
         elif self._job is None or self._job.done():
-            in_town = self.in_town
-            self._job = self._pool.submit(self._safely, lambda: self._take(frame, in_town))
+            in_town, at = self.in_town, self._clock()
+            self._job = self._pool.submit(self._safely, lambda: self._take(frame, in_town, at))
 
     def close(self) -> None:
         """Save what still waits (the bot stops)."""
@@ -87,7 +90,7 @@ class ChatLog:
         except Exception:  # noqa: BLE001 - the chat log never stops the bot
             logger.exception("chat log: a read failed")
 
-    def _take(self, frame: np.ndarray, in_town: bool) -> None:
+    def _take(self, frame: np.ndarray, in_town: bool, at: float) -> None:
         now = self._now()
         if now.strftime("%Y-%m-%d") != self._day:
             self._new_day(now)
@@ -97,6 +100,11 @@ class ChatLog:
         view = self._reader.read(frame)
         if view is not None:
             self._collect(view, now, in_town)
+        # Last: a tab counts as read once its messages are collected.
+        tabs = self._reader.tabs(frame, at)
+        if tabs is not None and view is not None and view.messages:
+            tabs = replace(tabs, open_has_private=any(m.private for m in view.messages))
+        self.tabs = tabs
         self._save_waiting(self._clock() - HOLD_SECONDS)
 
     def _collect(self, view: View, now: datetime, in_town: bool) -> None:

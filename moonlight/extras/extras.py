@@ -142,6 +142,9 @@ class ExtrasConfig:
     pm_alarm: bool = False
     #: Chat messages are saved to ``logs/chat`` (moonlight/chat/log.py).
     chat_log: bool = True
+    #: An unread private message's tab is clicked open outside fights, then Local Chat
+    #: again (moonlight/chat/tabs.py). Needs ``chat_log``.
+    chat_tabs: bool = True
 
     def validate(self) -> ExtrasConfig:
         for name in ("food", "haste", "buff", "spell_buff", "ring", "amulet"):

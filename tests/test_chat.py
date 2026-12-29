@@ -13,7 +13,7 @@ import pytest
 
 from moonlight.chat import panel
 from moonlight.chat.log import HOLD_SECONDS, KEEP_DAYS, ChatLog
-from moonlight.chat.panel import LOCAL, Message, PanelReader, View
+from moonlight.chat.panel import LOCAL, Message, PanelReader, Tabs, View
 from moonlight.chat.spells import SpellFilter, load_spells
 from moonlight.core.loop import DecisionModules
 from moonlight.core.state import WorldState
@@ -107,6 +107,9 @@ class Screen:
 
     def read(self, _frame: np.ndarray) -> View:
         return View("Some Player" if self.private_tab else LOCAL, tuple(self.messages))
+
+    def tabs(self, _frame: np.ndarray, _seen_at: float) -> None:
+        return None
 
     def say(self, text: str, *, sender: str = "Some Player") -> None:
         key = f"{len(self.messages)} {text}".encode()
@@ -323,7 +326,7 @@ def test_the_clients_barred_v_is_a_v(monkeypatch: pytest.MonkeyPatch, raw: str) 
 
 
 def test_a_long_message_is_joined_from_its_lines() -> None:
-    lines = iter(["and this is its end", "12:00 Some Player [50]: a long message"])
+    lines = iter(["Server Log", "and this is its end", "12:00 Some Player [50]: a long message"])
     tab = cv2.imread("data/templates/linux/local_chat_tab.png", cv2.IMREAD_GRAYSCALE)
     assert tab is not None
     frame = picture("local_chat.png")
@@ -374,3 +377,35 @@ def test_no_tab_picture_for_this_os_only_turns_the_chat_log_off(
     modules = DecisionModules(extras=Extras(ExtrasConfig(), grab=lambda: FRAME, pictures={}))
     _wire_chat(modules, None, on=True)
     assert modules.chat is None
+
+
+@NEEDS_TESSERACT
+@pytest.mark.parametrize(
+    ("name", "open_tab", "unread"),
+    [
+        ("local_chat.png", LOCAL, ["Server Log"]),
+        ("npc_talk.png", "NPCs", [LOCAL, "Server Log"]),
+    ],
+)
+def test_the_open_and_unread_tabs_are_read_off_a_client_picture(
+    reader: PanelReader, name: str, open_tab: str, unread: list[str]
+) -> None:
+    tabs = reader.tabs(picture(name), 5.0)
+    assert tabs is not None and tabs.open is not None and tabs.local is not None
+    assert (tabs.open.name, [t.name for t in tabs.unread]) == (open_tab, unread)
+    assert tabs.local.centre == (106, 11) and tabs.seen_at == 5.0 and not tabs.chat_on
+
+
+def test_a_tab_counts_as_read_only_after_its_messages_are_saved(tmp_path: Path) -> None:
+    screen = Screen(tmp_path, private_tab=True)
+    saved: list[list[str]] = []
+
+    def tabs(_frame: np.ndarray, seen_at: float) -> Tabs:
+        saved.append(screen.saved())
+        return Tabs(seen_at, None, (), None, False)
+
+    screen.tabs = tabs  # type: ignore[method-assign,assignment]
+    screen.say("hi")
+    screen.wait(1)
+    assert saved == [["hi"]]
+    assert screen.log.tabs is not None and screen.log.tabs.open_has_private is True
