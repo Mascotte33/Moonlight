@@ -67,6 +67,8 @@ class Bot:
         self.cavebot.in_town_part.return_value = False
         self.cavebot.standing_is_meant.return_value = True
         self.cavebot.creature_in_the_way_clicked_until = 0.0
+        self.cavebot.potions_bought_at = None
+        self.cavebot.shopping = False
         self.chat = Chat()
         self.state = make_state()
         extras = Extras(ExtrasConfig(chat_tabs=chat_tabs), clock=self.clock, pictures={})
@@ -164,7 +166,7 @@ def test_right_after_a_fight_it_waits_for_the_next_monster() -> None:
     assert bot.see(LOCAL_TAB, PM, after=AFTER_FIGHT_HOLD_SECONDS) == [PM.centre]
 
 
-@pytest.mark.parametrize("busy", ["hand_busy", "near_floor_change"])
+@pytest.mark.parametrize("busy", ["hand_busy", "near_floor_change", "shopping"])
 def test_no_click_in_a_talk_a_drag_or_at_the_stairs(busy: str) -> None:
     bot = Bot()
     setattr(bot.cavebot, busy, True)
@@ -243,3 +245,66 @@ def test_a_tab_that_does_not_open_is_left_alone_for_a_while() -> None:
         assert bot.see(LOCAL_TAB, PM) == [PM.centre]
     assert bot.see(LOCAL_TAB, PM) == []
     assert bot.see(LOCAL_TAB, PM, after=REST_SECONDS) == [PM.centre]
+
+
+def in_a_shop() -> Bot:
+    bot = Bot()
+    bot.cavebot.in_town_part.return_value = True
+    bot.cavebot.hand_busy = True  # the talk and the trade
+    assert bot.see(NPCS) == []
+    assert bot.see(NPCS, after=OTHER_TAB_SECONDS * 2) == []
+    bot.cavebot.hand_busy = False
+    return bot
+
+
+def test_local_chat_comes_back_in_town_once_the_potions_are_bought() -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    assert bot.see(NPCS, after=1.0) == [LOCAL_TAB.centre]
+    assert bot.see(LOCAL_TAB) == []
+    assert bot.see(NPCS) == []  # a later talk in town: that purchase is dealt with
+
+
+def test_a_failed_purchase_waits_for_the_hunt() -> None:
+    bot = in_a_shop()
+    assert bot.see(NPCS, after=1.0) == []
+    assert bot.see(NPCS, after=OTHER_TAB_SECONDS) == []
+    bot.cavebot.in_town_part.return_value = False
+    assert bot.see(NPCS) == [LOCAL_TAB.centre]
+
+
+def test_a_look_from_before_the_purchase_ended_does_not_count() -> None:
+    bot = in_a_shop()
+    bot.chat.tabs = Tabs(bot.clock(), NPCS, (), LOCAL_TAB, False)
+    bot.clock.advance(1.0)
+    bot.cavebot.potions_bought_at = bot.clock()
+    assert bot.tick() == []
+    bot.chat.tabs = Tabs(bot.clock() - 2.0, LOCAL_TAB, (), LOCAL_TAB, False)
+    assert bot.tick() == []
+    assert bot.see(NPCS, after=1.0) == [LOCAL_TAB.centre]
+
+
+def test_an_unread_private_message_is_read_before_local_chat_after_the_shop() -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    assert bot.see(NPCS, PM) == [PM.centre]
+    assert bot.see(PM, private=True) == [LOCAL_TAB.centre]
+    assert bot.see(LOCAL_TAB) == []
+
+
+def test_the_click_after_the_shop_is_tried_again_when_the_tab_does_not_open() -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    for _ in range(TRIES):
+        assert bot.see(NPCS) == [LOCAL_TAB.centre]
+    assert bot.see(NPCS) == []
+    assert bot.see(NPCS, after=REST_SECONDS) == [LOCAL_TAB.centre]
+
+
+@pytest.mark.parametrize("chat_on", [True, False])
+def test_after_the_shop_the_limits_still_hold(chat_on: bool) -> None:
+    bot = in_a_shop()
+    bot.cavebot.potions_bought_at = bot.clock()
+    if not chat_on:
+        bot.state.monsters = [Monster(name="Wolf")]
+    assert bot.see(NPCS, chat_on=chat_on) == []

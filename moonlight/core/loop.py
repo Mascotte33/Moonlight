@@ -1581,6 +1581,7 @@ class GameLoop:
             and m.clicker.absolute  # one tick a click: none is left to go out in a fight
             and m.cavebot is not None
             and m.cavebot.is_active()
+            and not m.cavebot.shopping
             and snap.selected_target is None
             and not snap.attacked_by_player
             and hand.inputs.fight_in_range is False
@@ -1593,9 +1594,9 @@ class GameLoop:
 
     def _chat_tab(self, snap: WorldState, send: Send) -> bool:
         """Click the unread private message's tab, or Local Chat again; False: nothing to do."""
-        chat, clicker = self.modules.chat, self.modules.clicker
-        assert chat is not None and clicker is not None
-        tab = self.tab_clicks.wanted(chat.tabs, chat.in_town)
+        chat, clicker, cavebot = self.modules.chat, self.modules.clicker, self.modules.cavebot
+        assert chat is not None and clicker is not None and cavebot is not None
+        tab = self.tab_clicks.wanted(chat.tabs, chat.in_town, cavebot.potions_bought_at)
         if tab is None:
             return False
 

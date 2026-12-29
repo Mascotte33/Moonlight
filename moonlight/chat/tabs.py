@@ -1,5 +1,6 @@
 """Which chat tab to click: an unread private message, then back to Local Chat.
 
+After a potion purchase Local Chat comes back at once, else after a while on the hunt.
 Only decides; the loop clicks, and only outside fights and talks. Nothing is
 ever typed: with the chat on (someone writes) no tab is clicked.
 """
@@ -40,11 +41,16 @@ class TabClicks:
         #: A private tab was opened by a click here: Local Chat comes back once it is read.
         self._opened = False
         self._other_since: float | None = None
+        #: The potion purchase after which Local Chat was seen open again.
+        self._shop_left: float | None = None
         #: Tabs that turned out to hold no private messages (a guild's channel has any name).
         self._no_private = {name.lower() for name in CHANNELS}
 
-    def wanted(self, tabs: Tabs | None, in_town: bool) -> Tab | None:
-        """The tab to click now, or None. *tabs*: the last look at them."""
+    def wanted(
+        self, tabs: Tabs | None, in_town: bool, bought_at: float | None = None
+    ) -> Tab | None:
+        """The tab to click now, or None. *tabs*: the last look at them. *bought_at*:
+        when a potion purchase ended, its NPC no longer needed: no wait for Local Chat."""
         now = self._clock()
         if tabs is None or now - tabs.seen_at > FRESH:
             return None
@@ -52,8 +58,14 @@ class TabClicks:
             return None  # not looked since the click: is it open, is it read?
         self._learn(tabs)
         at_local = tabs.open is not None and tabs.open.name == LOCAL
+        # Only a look after the purchase tells: Local Chat was open before the talk too.
+        shopped = (
+            bought_at is not None and bought_at != self._shop_left and tabs.seen_at > bought_at
+        )
         if at_local:
             self._opened, self._other_since = False, None
+            if shopped:
+                self._shop_left = bought_at
         elif self._other_since is None:
             self._other_since = now
         if tabs.chat_on or now < self._next_at:
@@ -64,7 +76,7 @@ class TabClicks:
         if at_local or tabs.local is None:
             return None
         waited = self._other_since is not None and now - self._other_since >= OTHER_TAB_SECONDS
-        return tabs.local if self._opened or (waited and not in_town) else None
+        return tabs.local if self._opened or shopped or (waited and not in_town) else None
 
     def clicked(self, tab: Tab) -> None:
         """The click on *tab* went out."""

@@ -418,6 +418,9 @@ def say_keys(text: str) -> list[str]:
 
 #: An NPC talk step (:func:`talk_steps`, :func:`trade_steps`).
 TalkStep = str | bool | float | tuple[str, int, int]
+#: Waypoints that may talk to an NPC, and how near (tiles) one is still at the same shop.
+_NPC_ACTIONS = ("bank", "trade", "npc", "boat", "say", "script")
+_SAME_SHOP = 5
 # Trade window spots from the centre of ``npc_trade.png`` (2026-10-30 grab).
 _BUY_SWITCH = (117, -5)
 _SEARCH, _SEARCH_CLEAR = (38, 264), (129, 265)
@@ -703,6 +706,11 @@ class Cavebot:
         self._potion_tier = potion_tier
         #: The buy list of the ``trade`` going on, its potions by level.
         self._buying: list[tuple[str, int]] = []
+        #: The ``trade`` going on: the potion rows whose total was read to go up.
+        self._rows_bought: set[int] = set()
+        #: When and where the last ``trade`` ended with every potion row bought;
+        #: None since a trade began, or when one was not seen to arrive.
+        self._bought: tuple[float, Waypoint] | None = None
         #: ``trade``: when the search is typed again, its item still not in the list.
         self._row_wait_until: float | None = None
         #: When the route's own floor change (stairs, ladder, rope, shovel, step) last
@@ -1757,6 +1765,7 @@ class Cavebot:
         if self._talk is None:
             if wp.action == "trade":
                 self._buying = self._buy_list()
+                self._rows_bought, self._bought = set(), None
             self._talk = (
                 trade_steps(self._buying, self._npc_tab_hotkey)
                 if wp.action == "trade"
@@ -1779,8 +1788,14 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
-            if wp.action == "trade" and not self._ready_to_hunt(now):
-                return
+            if wp.action == "trade":
+                if not self._ready_to_hunt(now):
+                    return
+                rows = {
+                    s[1] for s in self._talk if isinstance(s, tuple) and s[0] in ("health", "mana")
+                }
+                if rows and rows <= self._rows_bought:
+                    self._bought = now, wp
             if wp.action == "npc":
                 logger.info(
                     "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
@@ -1810,6 +1825,38 @@ class Cavebot:
             if getattr(self._input, "dropped", 0) == dropped:
                 self._sends_done += 1
                 self._talk_wait = now + typing_gap()  # doc: docs/prs/human-timing.md#typing
+
+    @property
+    def shopping(self) -> bool:
+        """A ``trade`` goes on, also for the moment between two when it buys again."""
+        at, wps = self.route.current, self.route.waypoints
+        on_trade = 0 <= at < len(wps) and wps[at].action == "trade"
+        return on_trade and (self._talk is not None or self._shop_redos > 0)
+
+    @property
+    def potions_bought_at(self) -> float | None:
+        """When the last ``trade`` got its potions, None while the shop is not done with:
+        the purchase failed or goes on, or an NPC talk comes next at the same shop."""
+        if self._bought is None or self._talk is not None:
+            return None
+        at, shop = self._bought
+        wps, index = self.route.waypoints, self.route.current
+        for _ in range(len(wps)):
+            if index >= len(wps):
+                break
+            wp = wps[index]
+            if wp.action == "goto":
+                index = next(
+                    i for i, w in enumerate(wps) if w.action == "label" and w.label == wp.label
+                )
+            elif has_tile(wp) and (
+                wp.z != shop.z or max(abs(wp.x - shop.x), abs(wp.y - shop.y)) > _SAME_SHOP
+            ):
+                break  # the route has left the shop
+            elif wp.action in _NPC_ACTIONS:
+                return None
+            index += 1
+        return at
 
     def _ready_to_hunt(self, now: float) -> bool:
         """After a ``trade``: enough potions, then the gear."""
@@ -1962,6 +2009,8 @@ class Cavebot:
                         self._rebought_rows.add(a)
                         self._sends_done = a
                         return
+                elif before is not None and after is not None:
+                    self._rows_bought.add(a)
             self._sends_done += 1
             return
         if op == "row":
