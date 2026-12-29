@@ -709,6 +709,15 @@ def test_follow_row_turns_with_the_monster_after_each_step() -> None:
     assert action is not None and action.step[1] == -1  # at once, toward where it is now
 
 
+def test_a_step_that_was_not_pressed_is_planned_again_at_once() -> None:
+    # 2026-12-29: looting had the tick, and the step counted as under way for 0.4 s.
+    targeting = rows(MonsterRow(name="Wolf"))
+    assert targeting.decide(keep_distance_state((11, 5)), 0.0) is not None
+    targeting.step_not_sent()
+    action = targeting.decide(keep_distance_state((11, 5)), 0.05)
+    assert action is not None and action.step == (1, 0)
+
+
 def test_follow_row_walks_on_while_the_screen_slides_with_no_wait() -> None:
     targeting = rows(MonsterRow(name="Wolf"))
     s = keep_distance_state((11, 5))

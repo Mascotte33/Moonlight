@@ -47,7 +47,7 @@ from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import InputBackend
 from moonlight.perception.corpses import Ring, RingWatch, slot_ring
 from moonlight.perception.creatures import PLAYER_SLOT
-from moonlight.targeting.targeting import target_slot
+from moonlight.targeting.targeting import RUNNING_HP, target_slot
 
 __all__ = [
     "CORPSE_KEEP_SECONDS",
@@ -450,7 +450,21 @@ class Looting:
             or self._checking
             or now < self._kill_wait_until
         )
-        return busy and not self._hp_too_low(snap)
+        return busy and not self._hp_too_low(snap) and not self._target_runs(snap)
+
+    def _target_runs(self, snap: WorldState) -> bool:
+        """The next target is nearly dead and out of reach: follow it, loot after.
+
+        Owner 2026-12-29: it got 3-4 tiles away while the bot stood at the last
+        corpse. The corpse's tile is kept and walked back to after the fight; a
+        kill with no known tile is still looted first.
+        """
+        selected, slot = snap.selected_target, snap.target_square_slot
+        if selected is None or slot is None or selected.hp_percent > RUNNING_HP:
+            return False
+        if self._kill_press or self._second_press_at is not None:
+            return False
+        return max(abs(slot[0] - PLAYER_SLOT[0]), abs(slot[1] - PLAYER_SLOT[1])) >= 2
 
     @staticmethod
     def _player_tile(snap: WorldState) -> tuple[int, int, int]:

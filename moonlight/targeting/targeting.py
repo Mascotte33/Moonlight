@@ -117,6 +117,10 @@ ADJACENT_STUCK_SECONDS = 3.0
 #: Seconds between two keep-distance steps (one walk step takes about this long).
 _STEP_AWAY_EVERY_SECONDS = 0.4
 
+#: A target at this HP (%) or less may run away: following it goes before looting a
+#: corpse and dropping junk (owner 2026-12-29; mutated tigers ran at 3-28 %).
+RUNNING_HP = 35.0
+
 #: Seconds without a fast HP drop (and HP back up) before kiting stops.
 _KITE_CALM_SECONDS = 3.0
 
@@ -841,6 +845,14 @@ class TargetingDecision:
         self._walk = (state.position, step, path[1:])
         reason = f"walking to {selected.name or '?'}, {len(path)} steps"
         return TargetingAction("step_closer", selected.battle_list_row, step, reason)
+
+    def step_not_sent(self) -> None:
+        """The step :meth:`decide` gave this tick was not pressed: plan it again next tick.
+
+        Else it counted as under way for about 0.4 s (2026-12-29: after each loot
+        the bot stood that long before it followed the target).
+        """
+        self._walk = None
 
     def _next_walk_step(self, state: WorldState) -> tuple[tuple[int, int], int] | None:
         """The next step of the walk to the target once the last one shows taken."""

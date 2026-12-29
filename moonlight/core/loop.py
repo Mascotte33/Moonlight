@@ -123,7 +123,7 @@ from moonlight.core.safety import F12Monitor, RateLimitedInput
 from moonlight.core.state import Monster, WorldState
 from moonlight.core.stuck_watch import STUCK_SECONDS, StuckWatch
 from moonlight.hardware.input import ClickSide, InputBackend
-from moonlight.targeting.targeting import PAUSE_SECONDS
+from moonlight.targeting.targeting import PAUSE_SECONDS, RUNNING_HP
 
 if TYPE_CHECKING:
     from moonlight.alarms.alarms import AlarmDecision
@@ -389,6 +389,7 @@ class GameLoop:
         self._had_selection = False
         self._fight_ended_at = float("-inf")
         self._chase_step_at = float("-inf")
+        self._chase_steps_sent = 0
         self.tab_clicks = TabClicks(self._clock)
         #: The chat tab to click this tick, and what held it back since it was first wanted.
         self._chat_tab_wanted: Tab | None = None
@@ -695,7 +696,15 @@ class GameLoop:
         new_state = self._decide_state(snap)
         if new_state is not self._state:
             self._enter_state(new_state, self._transition_reason(snap, new_state))
+        steps_sent = self._chase_steps_sent
         self._dispatch(snap)
+        if (
+            self._target is not None
+            and self._target.kind == "step_closer"
+            and self._chase_steps_sent == steps_sent
+            and (targeting := self._targeting()) is not None
+        ):
+            targeting.step_not_sent()
         self._report_held_chat_tab(snap)
         self._paused_since = None
         self._covered_since = None  # a later popup waits its own 2 s
@@ -1370,6 +1379,7 @@ class GameLoop:
             key = WALK_KEYS[self._target.step]
             if self._send(snap, lambda: self.input.press_combo(key)):
                 self._chase_step_at = self._clock()
+                self._chase_steps_sent += 1
                 logger.info("targeting: %s (%s)", self._target.reason, key)
             return
         now = self._clock()
@@ -1400,7 +1410,10 @@ class GameLoop:
             return
         if self._target is None:
             self._press_attack_hotkey(snap, targeting, now)
-            chasing = now - self._chase_step_at < CHASE_HOLDS_DROP_SECONDS
+            selected = snap.selected_target
+            chasing = now - self._chase_step_at < CHASE_HOLDS_DROP_SECONDS or (
+                selected is not None and selected.hp_percent <= RUNNING_HP
+            )
             if drop is not None and not chasing and drop.wants(snap):
                 # The target is attacked and the mouse is free: drop meanwhile.
                 self._send(snap, lambda: drop.step(snap))
