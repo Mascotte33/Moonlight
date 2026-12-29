@@ -7,7 +7,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -23,7 +23,8 @@ from moonlight.core.state import WorldState
 from moonlight.gui.loop_factory import LoggedInput
 from moonlight.gui.state_bridge import BotController
 from moonlight.hardware.cursor_chase import CursorChaseInput
-from moonlight.hardware.input import ArduinoInput, ArduinoInputError, ClickSide
+from moonlight.hardware.input import ArduinoInput, ArduinoInputError, ClickSide, InputBackend
+from moonlight.healing.healing import HealingAction
 
 
 def free_port() -> int:
@@ -56,6 +57,7 @@ class Rig:
             hp_critical_below=30.0,
         )
         self.server = ControlServer(self.loop, endpoints, rules)
+        self.loop.live_mode = True
 
     @property
     def serial(self) -> MockSerial:
@@ -275,6 +277,7 @@ def test_hp_critical_releases_all_inputs_and_keeps_only_heals(rig: Rig) -> None:
     assert rig.serial.lines_written == ["X"]
     assert snap["safety"]["tripped"] == ["hp_critical"]
     assert snap["bot"]["state"] == "paused"
+    assert snap["bot"]["live_mode"] is True
     assert not rig.loop.stopped
     world = rig.loop.state.snapshot()
     attack = rig.loop._send(world, lambda: rig.loop.input.press_combo("F5"))
@@ -342,6 +345,8 @@ def test_a_restart_at_critical_hp_starts_held_then_resumes_to_heals_only(
         world = rig.loop.state.snapshot()
         assert not rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
         assert rig.send("resume")["ok"] is True
+        assert not rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
+        rig.loop.live_mode = True
         heal = rig.loop._send(world, lambda: rig.loop.input.press_combo("F1"), heal=True)
         attack = rig.loop._send(world, lambda: rig.loop.input.press_combo("F5"))
         assert (heal, attack) == (True, False)
@@ -390,3 +395,104 @@ def test_gui_controller_starts_held_and_releases_on_every_exit(
         assert server._closing.is_set()
     finally:
         controller.stop("test end")
+
+
+PRESSES: list[Callable[[InputBackend], None]] = [
+    lambda wire: wire.press_combo("F1"),
+    lambda wire: wire.hold_combo("up"),
+    lambda wire: wire.mouse_move(5, 5),
+    lambda wire: wire.mouse_to(100, 100),
+    lambda wire: wire.click(ClickSide.LEFT),
+    lambda wire: wire.mouse_down(ClickSide.LEFT),
+]
+
+
+def sent(rig: Rig) -> list[str]:
+    return [line for line in rig.serial.lines_written if line not in ("P", "X")]
+
+
+def healing_module() -> Mock:
+    healing = Mock()
+    healing.decide.return_value = [HealingAction("spell", "F1", "low hp")]
+    healing.send.side_effect = lambda action, wire: wire.press_combo(action.hotkey)
+    return healing
+
+
+def test_a_control_server_starts_the_loop_with_live_mode_off(rig: Rig) -> None:
+    rig.loop.live_mode = True
+    ControlServer(rig.loop, rig.server.endpoints, rig.server.rules)
+    assert rig.loop.live_mode is False
+
+
+def test_no_press_reaches_the_wire_before_or_after_a_remote_resume(rig: Rig) -> None:
+    rig.loop.hold("started held")
+    rig.serial.lines_written.clear()
+    for _ in range(2):
+        for press in PRESSES:
+            rig.loop.input.limiter.reset()
+            press(rig.loop.input)
+        assert sent(rig) == []
+        assert rig.send("resume")["ok"] is True
+        assert rig.server.snapshot()["bot"]["live_mode"] is False
+    rig.loop.live_mode = True
+    for press in PRESSES:
+        rig.loop.input.limiter.reset()
+        press(rig.loop.input)
+    assert len(sent(rig)) == len(PRESSES)
+
+
+def test_a_remotely_resumed_bot_ticks_without_healing_until_live_mode(rig: Rig) -> None:
+    rig.loop.all_modules = DecisionModules(healing=healing_module())
+    rig.see(hp_percent=50.0)
+    rig.loop.hold("started held")
+    assert rig.send("resume")["ok"] is True
+    rig.serial.lines_written.clear()
+    for _ in range(8):
+        rig.loop.tick()
+    assert sent(rig) == []
+    rig.loop.live_mode = True
+    for _ in range(8):
+        rig.loop.tick()
+    assert sent(rig) != []
+
+
+def test_death_recovery_waits_for_live_mode(rig: Rig) -> None:
+    recovery = Mock(active=True)
+    recovery.step.return_value = None
+    rig.loop.death_recovery = recovery
+    rig.send("pause")
+    rig.send("resume")
+    rig.loop.tick()
+    recovery.step.assert_not_called()
+    assert not rig.loop.stop_requested
+    rig.loop.live_mode = True
+    rig.loop.tick()
+    recovery.step.assert_called_once()
+
+
+@pytest.mark.parametrize("cmd", ["pause", "stop", "estop"])
+def test_a_remote_command_turns_live_mode_off_and_releases(rig: Rig, cmd: str) -> None:
+    rig.pressed()
+    assert rig.send(cmd)["ok"] is True
+    assert "X" in rig.serial.lines_written
+    assert rig.server.snapshot()["bot"]["live_mode"] is False
+
+
+def test_a_safety_trip_turns_live_mode_off_and_a_resume_leaves_it_off(rig: Rig) -> None:
+    rig.server.step()
+    rig.pressed()
+    rig.see(players_on_screen=1)
+    assert rig.server.step()["bot"]["live_mode"] is False
+    assert "X" in rig.serial.lines_written
+    rig.see(players_on_screen=0)
+    rig.server.step()
+    assert rig.send("resume")["ok"] is True
+    assert rig.server.step()["bot"]["live_mode"] is False
+
+
+def test_the_kill_switch_and_the_end_of_the_loop_turn_live_mode_off(rig: Rig) -> None:
+    rig.loop.kill()
+    assert rig.loop.live_mode is False
+    rig.loop.live_mode = True
+    rig.loop._shutdown()
+    assert rig.loop.live_mode is False

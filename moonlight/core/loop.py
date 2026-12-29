@@ -508,6 +508,19 @@ class GameLoop:
         return self._state
 
     @property
+    def live_mode(self) -> bool:
+        """False while no input reaches the game, heals included.
+
+        True without a control server. A control server starts it False, and
+        only Start in the bot's own window turns it on.
+        """
+        return self.input.live
+
+    @live_mode.setter
+    def live_mode(self, on: bool) -> None:
+        self.input.live = on
+
+    @property
     def kill_switch_active(self) -> bool:
         """True once the kill switch has been activated."""
         return self._kill_event.is_set()
@@ -525,6 +538,7 @@ class GameLoop:
         """
         if not self._kill_event.is_set():
             logger.warning("KILL SWITCH ACTIVATED")
+        self.live_mode = False
         self._kill_event.set()
 
     def stop(self, reason: str = "") -> None:
@@ -542,6 +556,11 @@ class GameLoop:
         """
         logger.warning("hold: %s", reason)
         self.stopped = True
+        self.end_live_mode(reason)
+
+    def end_live_mode(self, reason: str) -> None:
+        """Turn live mode off and release every input right away (thread-safe)."""
+        self.live_mode = False
         self._stop_released = False
         self._release(reason)
 
@@ -626,7 +645,10 @@ class GameLoop:
 
         recovery = self.death_recovery
         if recovery is not None and recovery.active:
-            self._recover(snap, recovery)
+            if self.live_mode:
+                self._recover(snap, recovery)
+            else:
+                self._stand_stopped()
             self._record_tick_time(t0)
             return
         # Stopped too: a death is always reported.
@@ -635,7 +657,7 @@ class GameLoop:
             self._record_tick_time(t0)
             return
 
-        if self.stopped:
+        if self.stopped or not self.live_mode:
             self._stand_stopped()
             self._record_tick_time(t0)
             return
@@ -858,8 +880,9 @@ class GameLoop:
                 logger.exception("death screenshot failed")
         died = "character died"
         recovery = self.death_recovery
-        why_not = "the bot is stopped" if self.stopped else "no blessing route set"
-        if recovery is not None and not self.stopped:
+        held = self.stopped or not self.live_mode
+        why_not = "the bot is stopped" if held else "no blessing route set"
+        if recovery is not None and not held:
             why_not = recovery.begin() or ""
         if not why_not:
             self._hp_empty_since = None
@@ -1242,7 +1265,7 @@ class GameLoop:
         An *action* returning ``False`` (a module declined to send) or
         losing a command to the limit is not counted as sent.
         """
-        if self.stopped or self._kill_event.is_set() or (self.healing_only and not heal):
+        if self._kill_event.is_set() or self._held_back(heal):
             return False
         focused = snap.client_focused if in_front is None else in_front
         if not (focused and (snap.screen_ok or login_screen)):
@@ -1259,7 +1282,7 @@ class GameLoop:
             result = action()
         finally:
             wire.reserve = 1.0
-            if self.stopped or (self.healing_only and not heal):
+            if self._held_back(heal):
                 self._release("a hold came in during the action")
         if wire.dropped > dropped:
             self._actions_dropped_rate += 1
@@ -1268,6 +1291,9 @@ class GameLoop:
             return False
         self._actions_sent += 1
         return True
+
+    def _held_back(self, heal: bool) -> bool:
+        return self.stopped or not self.live_mode or (self.healing_only and not heal)
 
     def _act_kill(self) -> None:
         """KILL: release all inputs (ungated, even when unfocused) and stop."""
@@ -1697,6 +1723,8 @@ class GameLoop:
         parts = [f"state {self._state.value}", f"task {self._task_text()!r}"]
         if self.stopped:
             parts.append("Stop pressed")
+        if not self.live_mode:
+            parts.append("live mode off")
         if self.paused:
             parts.append("Pause on (cavebot and targeting off)")
         cavebot = self.all_modules.cavebot
@@ -1712,6 +1740,7 @@ class GameLoop:
     def _shutdown(self) -> None:
         if self._f12_monitor is not None:
             self._f12_monitor.stop()
+        self.live_mode = False
         self._release("loop stopped")
         try:
             # Stops the Arduino heartbeat so the firmware watchdog can fire.

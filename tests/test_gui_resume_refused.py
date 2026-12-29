@@ -20,6 +20,8 @@ def controller(**world: object) -> SimpleNamespace:
     loop = SimpleNamespace(
         paused=False, stopped=True, healing_only=False, all_modules=SimpleNamespace(cavebot=None)
     )
+    loop.live_mode = False
+    loop.end_live_mode = lambda _reason: setattr(loop, "live_mode", False)
     return SimpleNamespace(loop=loop, server=SimpleNamespace(rules=rules(**world)))
 
 
@@ -67,4 +69,5 @@ def test_start_that_restarts_the_bot_rechecks_the_rules_of_the_new_one() -> None
     GuiApp.resume_bot(app)
     assert calls == ["apply"]
     assert new.loop.stopped is True
+    assert new.loop.live_mode is False
     assert app._held is True

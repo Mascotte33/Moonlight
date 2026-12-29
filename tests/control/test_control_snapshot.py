@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from moonlight.control.snapshot import build_snapshot
 from moonlight.core.loop import GameLoop, LoopConfig
 from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import FakeInput
 
 
-def snapshot(world: WorldState, arduino: bool | None = None) -> dict[str, Any]:
+def snapshot(
+    world: WorldState, arduino: bool | None = None, live_mode: bool = False
+) -> dict[str, Any]:
     loop = GameLoop(world, FakeInput(), LoopConfig(enable_f12_monitor=False))
+    loop.live_mode = live_mode
     return build_snapshot(
         loop,
         seq=3,
@@ -53,8 +58,17 @@ def test_a_read_screen_reports_vitals_and_position() -> None:
         position=Position(32000, 31000, 7),
         active_status_icons=frozenset({"poison", "burn"}),
     )
-    snap = snapshot(world, arduino=True)
+    snap = snapshot(world, arduino=True, live_mode=True)
     assert snap["vitals"] == {"hp_pct": 100.0, "mana_pct": 42.3, "conditions": ["burn", "poison"]}
     assert snap["position"] == {"x": 32000, "y": 31000, "z": 7}
     assert snap["safety"] == {"tripped": [], "arduino_connected": True}
     assert snap["bot"]["live_mode"] is True
+
+
+@pytest.mark.parametrize("arduino", [True, False, None])
+@pytest.mark.parametrize("live_mode", [True, False])
+def test_live_mode_is_the_loops_flag_whatever_the_arduino(
+    arduino: bool | None, live_mode: bool
+) -> None:
+    snap = snapshot(WorldState(), arduino=arduino, live_mode=live_mode)
+    assert snap["bot"]["live_mode"] is live_mode

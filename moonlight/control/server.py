@@ -51,7 +51,8 @@ class ControlServer:
 
     Every pause, stop, estop and new safety trip releases all inputs: a new
     ``hp_critical`` keeps only the heals going, every other one calls
-    :meth:`GameLoop.hold`. *reload* applies the config file again and returns
+    :meth:`GameLoop.hold`. Live mode is off from the start, a hold turns it off
+    again and no command turns it on. *reload* applies the config file again and returns
     False when the change needs a restart. The server keeps publishing after
     the loop ends.
     """
@@ -67,6 +68,7 @@ class ControlServer:
         run_loop: bool = True,
     ) -> None:
         self.loop = loop
+        loop.live_mode = False
         self.endpoints = endpoints
         self.rules = rules
         self.publish_every = publish_every

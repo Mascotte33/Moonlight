@@ -144,7 +144,8 @@ class RateLimitedInput(InputBackend):
     blocked, so a tick never stalls) when the bucket is empty. Releases,
     ``ping`` and ``close`` always pass: a stop must never be rate-limited.
     The Arduino heartbeat (``P``) is internal to the backend and not an
-    input. :attr:`dropped` counts dropped commands.
+    input. :attr:`dropped` counts dropped commands. While :attr:`live` is
+    False every press, move and click is dropped, heals included.
     """
 
     def __init__(self, backend: InputBackend, limiter: RateLimiter) -> None:
@@ -153,8 +154,13 @@ class RateLimitedInput(InputBackend):
         #: Tokens to leave in the bucket (the loop sets 0 for heals).
         self.reserve = 1.0
         self.dropped = 0
+        self.live = True
 
     def _pay(self, op: str) -> bool:
+        if not self.live:
+            self.dropped += 1
+            logger.debug("live mode off: dropped %s", op)
+            return False
         if self.limiter.try_acquire(1.0, reserve=self.reserve):
             return True
         self.dropped += 1
