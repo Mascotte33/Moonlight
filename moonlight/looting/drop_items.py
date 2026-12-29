@@ -280,6 +280,12 @@ def _load(path: Path) -> tuple[np.ndarray, np.ndarray] | None:
     if keep.sum() < _ITEM_MIN_PIXELS:  # a plain gray item: the whole picture
         keep[:] = raw.shape[2] != 4 or raw[:, :, 3] > 0
         keep[int(h * _COUNT_TOP) :, int(w * left) :] = False
+    if not keep.any():
+        # Drawn only in the count's corner (silky tapestry): with nothing to compare it
+        # "matched" the top bar, and the mouse there hid the mana bar (2026-12-29).
+        keep = raw[:, :, 3] > 0 if raw.shape[2] == 4 else np.ones((h, w), bool)
+    if not keep.any():
+        return None  # a blank picture shows no item
     return pic, keep
 
 

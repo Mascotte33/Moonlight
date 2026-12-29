@@ -449,3 +449,38 @@ def test_a_stack_of_100_is_found_under_its_wide_count(tmp_path: Path) -> None:
     frame[10:42, 10:42] = cv2.cvtColor(rgba, cv2.COLOR_BGRA2RGB)
     frame[10 + 21 : 10 + 30, 10 + 6 : 10 + 30] = 255  # the white "100"
     assert find_item(frame, path) == (26, 26)
+
+
+def corner_picture(path: Path) -> np.ndarray:
+    """An item drawn only in the stack count's corner, as the silky tapestry is."""
+    rgba = np.zeros((32, 32, 4), np.uint8)
+    rgba[21:31, 14:30, :3] = np.random.default_rng(5).integers(80, 255, (10, 16, 3))
+    rgba[21:31, 14:30, 3] = 255
+    cv2.imwrite(str(path), cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA))
+    return rgba
+
+
+def test_an_item_drawn_only_in_the_count_corner_matches_itself_alone(tmp_path: Path) -> None:
+    # 2026-12-29: the silky tapestry matched the top bar; the mouse went there and
+    # the game's tooltip hid the mana bar, so the bot paused.
+    from moonlight.looting.drop_items import find_items
+
+    rgba = corner_picture(tmp_path / "tapestry.png")
+    frame = np.full((120, 120, 3), 70, np.uint8)
+    assert find_items(frame, tmp_path / "tapestry.png") == []
+    frame[60:92, 40:72] = np.where(rgba[:, :, 3:] > 0, rgba[:, :, :3], 70)
+    assert find_items(frame, tmp_path / "tapestry.png") == [(56, 76)]
+
+
+def test_a_blank_picture_never_moves_the_mouse(tmp_path: Path) -> None:
+    from moonlight.looting.drop_items import find_item, find_items
+
+    cv2.imwrite(str(tmp_path / "blank.png"), np.zeros((32, 32, 4), np.uint8))
+    frame = np.full((120, 300, 3), 70, np.uint8)
+    assert find_item(frame, tmp_path / "blank.png") is None
+    assert find_items(frame, tmp_path / "blank.png") == []
+    clock, inp = Clock(), Input()
+    drop = dropper(tmp_path, [frame], clock, inp)
+    clock.now = 180.0
+    run_round(drop, clock, snap())
+    assert inp.sent == []
