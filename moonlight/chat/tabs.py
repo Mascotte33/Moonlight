@@ -1,8 +1,8 @@
 """Which chat tab to click: an unread private message, then back to Local Chat.
 
 After a potion purchase Local Chat comes back at once, else after a while on the hunt.
-Only decides; the loop clicks, and only outside fights and talks. Nothing is
-ever typed: with the chat on (someone writes) no tab is clicked.
+Only decides; the loop clicks, and only outside fights and talks, never with the
+chat on (someone writes). Nothing is ever typed.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ class TabClicks:
         #: The last look, and since which look the same tab has been open.
         self._look: Tabs | None = None
         self._open_since = float("inf")
+        self._before_at = float("-inf")  # when the look before the last one was
         #: Tabs that turned out to hold no private messages (a guild's channel has any name).
         self._no_private = {name.lower() for name in CHANNELS}
 
@@ -66,9 +67,9 @@ class TabClicks:
             return None  # not known, or seen once only: one wrong look must decide nothing
         self._learn(tabs)
         at_local = tabs.open.name == LOCAL
-        # Only a look after the purchase tells: Local Chat was open before the talk too.
+        # Only looks after the purchase tell: Local Chat was open before the talk too.
         shopped = (
-            bought_at is not None and bought_at != self._shop_left and self._open_since > bought_at
+            bought_at is not None and bought_at != self._shop_left and self._before_at > bought_at
         )
         if at_local:
             self._opened, self._other_since = False, None
@@ -76,7 +77,7 @@ class TabClicks:
                 self._shop_left = bought_at
         elif self._other_since is None:
             self._other_since = now
-        if tabs.chat_on or now < self._next_at:
+        if now < self._next_at:
             return None
         for tab in tabs.unread:
             if tab.name.lower() not in self._no_private:
@@ -92,6 +93,7 @@ class TabClicks:
         if before is not None and before.seen_at == tabs.seen_at:
             return
         self._look = tabs
+        self._before_at = before.seen_at if before is not None else float("-inf")
         if (
             before is None
             or before.open is None

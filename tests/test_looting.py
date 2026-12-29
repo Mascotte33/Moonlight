@@ -389,6 +389,28 @@ def test_a_kill_in_reach_is_pressed_for_once_its_corpse_lies() -> None:
     assert not looting.ring_due(NEAR, _at(100)) and not looting.should_loot(_at(100))
 
 
+@pytest.mark.parametrize(
+    ("square", "hp", "loot_first"),
+    [((7, 3), 20.0, False), ((7, 4), 20.0, True), ((7, 3), 90.0, True), (None, 20.0, True)],
+    ids=["runs away", "next to me", "healthy", "no square seen"],
+)
+def test_a_running_target_goes_before_the_last_corpse(
+    square: tuple[int, int] | None, hp: float, loot_first: bool
+) -> None:
+    # 2026-12-29: the next tiger ran 3-4 tiles away while the bot stood looting.
+    from moonlight.core.state import Monster
+
+    clock = Clock()
+    looting = make_ring(clock)
+    hide_ring(looting)
+    _kill(looting, (8, 5))  # one tile east
+    snap = _at(100)
+    snap.selected_target = Monster(name="Mutated Tiger", hp_percent=hp)
+    snap.target_square_slot = square
+    assert looting.loot_first(snap) is loot_first
+    assert len(looting._corpses) == 1  # kept: looted in passing or after the fight
+
+
 def test_a_kill_3_tiles_away_is_walked_to_then_looted() -> None:
     clock, inp = Clock(), FakeInput()
     looting = make_ring(clock, inp=inp)

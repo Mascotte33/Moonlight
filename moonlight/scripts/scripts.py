@@ -97,6 +97,9 @@ DEFAULT_PAUSE_MS = 1000
 MIN_PAUSE_MS = 50
 #: Seconds a Test now waits for the client to be in front and read.
 TEST_WAIT = 5.0
+#: A script that has sent nothing this long (s) only waits: a depot break. Shorter
+#: waits stand between two of its commands, a hotkey and the click it aims.
+IDLE_SECONDS = 3.0
 
 Command = Callable[[], object]
 
@@ -479,6 +482,7 @@ class ScriptRunner:
         self._commands: Iterator[Command] = iter(())
         self._pending: Command | None = None
         self._wait_until = 0.0
+        self._sent_at = 0.0  # when the running script started or last sent a command
         #: Set by ``bot.run_again_in``: the running ticked script's next pause.
         self.run_again_in_seconds: float | None = None
         self.snap = WorldState()
@@ -499,6 +503,13 @@ class ScriptRunner:
         #: cavebot starts at 0 too). The YalaharElves route went on at its
         #: Yalahar bank from a character in Venore (owner 2026-11-29).
         self.from_start = False
+
+    @property
+    def idle(self) -> bool:
+        """The running script has sent nothing for ``IDLE_SECONDS``: it only waits."""
+        if self.running is None or self._pending is not None:
+            return False
+        return self._clock() - self._sent_at >= IDLE_SECONDS
 
     def start(self, name: str) -> bool:
         """Start script *name* (read fresh from disk); False when it cannot run."""
@@ -533,6 +544,7 @@ class ScriptRunner:
         log.info("script %s started", name)
         self.running = name
         self._commands, self._pending, self._wait_until = iter(()), None, 0.0
+        self._sent_at = self._clock()
         self.run_again_in_seconds = None
         return True
 
@@ -808,6 +820,7 @@ class ScriptRunner:
                 if getattr(input, "dropped", 0) != dropped:
                     return False  # the wire limiter dropped it: send it again
                 self._pending = None
+                self._sent_at = self._clock()
                 return True
             got = next(self._script)
             if isinstance(got, int | float):

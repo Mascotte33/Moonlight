@@ -1087,6 +1087,13 @@ class Cavebot:
             or self._deposit_drag is not None
         )
 
+    @property
+    def waits_for_script(self) -> bool:
+        """On a ``script`` waypoint: the hand is busy with nothing but its script."""
+        wps, at = self.route.waypoints, self.route.current
+        on_script = 0 <= at < len(wps) and wps[at].action == "script"
+        return on_script and self._talk is None and self._deposit_drag is None
+
     # doc: docs/prs/near-targeting.md#targeting-script
     @property
     def targeting_paused(self) -> bool:

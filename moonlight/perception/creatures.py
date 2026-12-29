@@ -79,6 +79,8 @@ class CreatureTracker:
     def __init__(self) -> None:
         self._last_tops: list[tuple[int, int, float]] = []
         self._last_view: np.ndarray | None = None
+        #: The bars the last read compared its own with, for :meth:`target_slot`.
+        self._compared_tops: list[tuple[int, int, float]] = []
         #: True when the last :meth:`read` saw the whole view slide (player walking).
         self.view_sliding = False
 
@@ -96,7 +98,21 @@ class CreatureTracker:
             self.view_sliding = not _view_still(last_view, view)
             if self.view_sliding:
                 last_tops = []
+        self._compared_tops = last_tops
         return _slots(tops, grid, last_tops)
+
+    def target_slot(
+        self, frame: np.ndarray, grid: tuple[int, int, int, int]
+    ) -> tuple[int, int] | None:
+        """Slot of the creature in the red attack square, as the last :meth:`read` placed it.
+
+        A walking target is on the tile it walks into, like in the read's slots.
+        Call it right after :meth:`read`, with the same *frame*.
+        """
+        bar = _bar_in_square(frame, grid, self._last_tops)
+        if bar is None:
+            return target_square(frame, grid)
+        return next(iter(_slots([bar], grid, self._compared_tops)), None)
 
 
 #: Pixels a bar must move between frames to count as walking.
@@ -251,3 +267,57 @@ def target_square(frame: np.ndarray, grid: tuple[int, int, int, int]) -> tuple[i
             if 0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS:
                 return (col, row)
     return None
+
+
+#: The square's own red, (191-195, 0, 0) live 2026-12-29: blood is brighter or paler.
+_OUTLINE_LOW, _OUTLINE_HIGH = (186, 0, 0), (199, 3, 3)
+#: From a bar's top-left to its creature's square, on 64 px tiles: always the same,
+#: walking and raised creatures too.
+_OUTLINE_TILE = 64
+_OUTLINE_X, _OUTLINE_Y, _OUTLINE_SIDE = -16, 6, 63
+#: Part of the outline that must be red. Live the target had 0.3-0.8 (its picture,
+#: texts and effects cover the rest), every other creature under 0.2.
+_OUTLINE_MIN = 0.25
+
+
+# doc: docs/prs/targeting.md#target-square
+def _bar_in_square(
+    frame: np.ndarray, grid: tuple[int, int, int, int], tops: list[tuple[int, int, float]]
+) -> tuple[int, int, float] | None:
+    """The bar of the creature with the red outline around it, or None. *frame* is RGB.
+
+    :func:`target_square` needs most of the outline: with a big creature drawn
+    over it, it saw 1 in 3 squares, and the chase stood still or went to
+    another creature (owner 2026-12-29: a mutated tiger ran away).
+    """
+    gx, gy, gw, gh = grid
+    if abs(gw / GRID_COLUMNS - _OUTLINE_TILE) > 1 or abs(gh / GRID_ROWS - _OUTLINE_TILE) > 1:
+        return None
+    best, best_part = None, _OUTLINE_MIN
+    for bar in tops:
+        part = _outline_part(frame[gy : gy + gh, gx : gx + gw, :3], bar[0], bar[1])
+        if part >= best_part:
+            best, best_part = bar, part
+    return best
+
+
+def _outline_part(view: np.ndarray, bar_x: int, bar_y: int) -> float:
+    """How much (0-1) of the outline under the bar at *bar_x*, *bar_y* is the square's red."""
+    slack, line = 1, 3  # px: the outline sits up to a pixel off and is 2-3 px thick
+    x, y, side = bar_x + _OUTLINE_X, bar_y + _OUTLINE_Y, _OUTLINE_SIDE
+    x0, y0 = max(0, x - slack), max(0, y - slack)
+    box = view[y0 : y + side + 2, x0 : x + side + 2]
+    if box.size == 0:
+        return 0.0
+    red = cv2.inRange(np.ascontiguousarray(box), _OUTLINE_LOW, _OUTLINE_HIGH) > 0
+    left, top = x - x0, y - y0  # negative when the square starts outside the view
+    right, bottom = left + side, top + side
+    inner_x = slice(max(0, left), max(0, right))
+    inner_y = slice(max(0, top), max(0, bottom))
+    edges = (
+        red[max(0, top - slack) : max(0, top + line), inner_x].any(axis=0),
+        red[max(0, bottom - line) : max(0, bottom + 2), inner_x].any(axis=0),
+        red[inner_y, max(0, left - slack) : max(0, left + line)].any(axis=1),
+        red[inner_y, max(0, right - line) : max(0, right + 2)].any(axis=1),
+    )
+    return sum(int(edge.sum()) for edge in edges) / (4 * side)

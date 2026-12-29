@@ -23,7 +23,14 @@ import pytest
 
 from moonlight.alarms.alarms import AlarmDecision
 from moonlight.cavebot.cavebot import Cavebot
-from moonlight.core.loop import IDLE_LOG_SECONDS, BotState, DecisionModules, GameLoop, LoopConfig
+from moonlight.core.loop import (
+    CHASE_HOLDS_DROP_SECONDS,
+    IDLE_LOG_SECONDS,
+    BotState,
+    DecisionModules,
+    GameLoop,
+    LoopConfig,
+)
 from moonlight.core.safety import VK_F12, F12Monitor, RateLimiter
 from moonlight.core.state import Monster, Position, WorldState
 from moonlight.extras.extras import Extras, ExtrasConfig
@@ -35,7 +42,13 @@ from moonlight.looting.looting import Looting
 from moonlight.scripts.rotation import Rotation, RotationConfig
 from moonlight.scripts.scripts import ScriptRunner
 from moonlight.targeting.attack_hotkeys import AttackHotkeys
-from moonlight.targeting.targeting import AreaRule, MonsterRow, TargetingConfig, TargetingDecision
+from moonlight.targeting.targeting import (
+    AreaRule,
+    MonsterRow,
+    TargetingAction,
+    TargetingConfig,
+    TargetingDecision,
+)
 
 PERIOD = 1.0 / 20.0  # 50 ms
 
@@ -946,6 +959,33 @@ class TestDropInFights:
         ticks(gl, clock, 5)
         assert gl.current_state is BotState.ATTACK and drop.steps >= 3
 
+    def test_no_drag_starts_while_the_target_runs_away(self) -> None:
+        # 2026-12-29: a drag in the middle of a chase, and the mutated tiger got away.
+        drop = FakeDrop()
+        gl, clock, inp, ws = self.loop(drop)
+        ticks(gl, clock, 3)
+        with ws.lock():
+            ws.selected_target = ws.monsters[0]
+        clock.advance(1.0)
+        gl._target = TargetingAction("step_closer", 0, (1, 0), "walking to Rat")
+        gl._act_attack(ws.snapshot())
+        assert inp.sent_lines[-1] == "K d"
+        ticks(gl, clock, 5)
+        assert gl.current_state is BotState.ATTACK and drop.steps == 0
+        clock.advance(CHASE_HOLDS_DROP_SECONDS)  # it stands and fights again
+        ticks(gl, clock, 5)
+        assert drop.steps >= 3
+
+    def test_no_drag_starts_with_a_nearly_dead_target(self) -> None:
+        # It may run any moment, and a drag holds the first step after it.
+        drop = FakeDrop()
+        gl, clock, _inp, ws = self.loop(drop)
+        ticks(gl, clock, 3)
+        with ws.lock():
+            ws.selected_target = replace(ws.monsters[0], hp_percent=20.0)
+        ticks(gl, clock, 5)
+        assert gl.current_state is BotState.ATTACK and drop.steps == 0
+
     def test_a_half_sent_drag_finishes_before_the_click(self) -> None:
         drop = FakeDrop(mid_drag=True)
         gl, clock, inp, _ws = self.loop(drop)
@@ -954,6 +994,47 @@ class TestDropInFights:
         drop.mid_drag = False
         ticks(gl, clock, 3)
         assert inp.sent_lines == ["A 85 55", "C R"]
+
+
+class FakeLoot:
+    """Looting that holds the tick while ``busy``."""
+
+    def __init__(self) -> None:
+        self.busy = True
+
+    def ring_due(self, _reach: range, _snap: WorldState) -> bool:
+        return False
+
+    def loot_first(self, _snap: WorldState) -> bool:
+        return self.busy
+
+    def should_loot(self, _snap: WorldState) -> bool:
+        return self.busy
+
+    def step(self, _snap: WorldState) -> bool:
+        return True
+
+
+def test_the_chase_starts_right_after_looting(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 2026-12-29: a step planned during the loot was never pressed but waited for.
+    ws, inp, loot = TestScreenClick().near_state(), FakeInput(), FakeLoot()
+    gl, clock = make_targeting_loop(
+        ws, inp, TestScreenClick.NEAR, cavebot=cast(Cavebot, IDLE_CAVEBOT)
+    )
+    gl.modules = replace(gl.modules, looting=cast("Looting", loot))
+    targeting = gl.modules.targeting
+    assert targeting is not None
+    step = TargetingAction("step_closer", 0, (1, 0), "walking to Rat")
+    not_sent: list[float] = []
+    monkeypatch.setattr(targeting, "decide", lambda _snap, _now: step)
+    monkeypatch.setattr(targeting, "step_not_sent", lambda: not_sent.append(clock.now))
+    ticks(gl, clock, 3)
+    assert gl.current_state is BotState.LOOT and inp.sent_lines == [] and len(not_sent) >= 2
+    loot.busy = False
+    clock.advance(1.0)
+    before = len(not_sent)
+    ticks(gl, clock, 1)
+    assert inp.sent_lines == ["K d"] and len(not_sent) == before
 
 
 class TestSelectClick:

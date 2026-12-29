@@ -152,3 +152,53 @@ def test_blood_is_not_the_square() -> None:
     assert picture is not None
     frame = cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)
     assert target_square(frame, (0, 0, 880, 645)) == (7, 4)
+
+
+VIEW = (0, 0, 960, 704)  # 64 px tiles
+
+
+def _covered_square(view: np.ndarray, bar_x: int, bar_y: int) -> None:
+    """Live picture (2026-12-29): a bat, a text and blood cover much of its red square."""
+    picture = cv2.imread(str(Path(__file__).parent / "target_square_covered.png"))
+    assert picture is not None
+    y, x = bar_y - 1, bar_x - 20
+    view[y : y + picture.shape[0], x : x + picture.shape[1]] = picture[:, :, ::-1]
+
+
+def test_a_square_covered_by_its_creature_still_tells_the_target() -> None:
+    frame = np.full((VIEW[3], VIEW[2], 3), 90, np.uint8)
+    _covered_square(frame, 528, 314)
+    _bar(frame, 6 * 64 + 17, 5 * 64 - 6)  # another creature, nearer, without a square
+    tracker = CreatureTracker()
+    assert sorted(tracker.read(frame, VIEW)) == [(6, 5), (8, 5)]
+    assert target_square(frame, VIEW) is None  # too little of it shows
+    assert tracker.target_slot(frame, VIEW) == (8, 5)
+
+
+def test_a_walking_target_is_on_the_tile_it_walks_into() -> None:
+    tracker = CreatureTracker()
+    floor = np.random.default_rng(1).integers(40, 140, (VIEW[3], VIEW[2], 3), np.uint8)
+    for bar_x in (528, 536):  # 8 px on: the first half of a step to the right
+        frame = floor.copy()
+        _covered_square(frame, bar_x, 314)
+        slots = tracker.read(frame, VIEW)
+    assert list(slots) == [(9, 5)] and tracker.target_slot(frame, VIEW) == (9, 5)
+
+
+def test_no_target_slot_without_a_square() -> None:
+    frame = np.full((VIEW[3], VIEW[2], 3), 90, np.uint8)
+    _bar(frame, 6 * 64 + 17, 5 * 64 - 6)
+    for y, x in ((330, 385), (350, 420), (368, 395)):
+        frame[y : y + 16, x : x + 22] = (212, 0, 0)  # blood under it
+    tracker = CreatureTracker()
+    tracker.read(frame, VIEW)
+    assert tracker.target_slot(frame, VIEW) is None
+
+
+@pytest.mark.parametrize("bar", [(0, 0), (928, 698), (5, 690), (925, 2)])
+def test_a_bar_at_the_edge_of_the_view_is_no_target(bar: tuple[int, int]) -> None:
+    frame = np.full((VIEW[3], VIEW[2], 3), 90, np.uint8)
+    _bar(frame, *bar)
+    tracker = CreatureTracker()
+    tracker.read(frame, VIEW)
+    assert tracker.target_slot(frame, VIEW) is None
