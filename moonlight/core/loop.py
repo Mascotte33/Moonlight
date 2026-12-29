@@ -193,6 +193,10 @@ DEATH_SECONDS = 3.0
 DEATH_POPUP_HP = 50.0
 DEATH_JUMP_TILES = 10
 DEATH_JUMP_SECONDS = 60.0
+#: Leaving the game: s between two logout keys, s the game must be gone, s to give up.
+LOGOUT_KEY_SECONDS = 4.0
+LOGOUT_SHOWS_SECONDS = 2.0
+LEAVE_SECONDS = 30.0
 
 
 def _tile(snap: WorldState) -> tuple[int, int, int]:
@@ -390,6 +394,12 @@ class GameLoop:
         self._popup_clicking = False
         #: Where the character stood, and when, as a popup was closed at low HP.
         self._popup_closed: tuple[tuple[int, int, int], float] | None = None
+        #: Leaving the game (why, since when, the last logout key).
+        self._leaving: tuple[str, float, float] | None = None
+        self._game_gone_since: float | None = None
+        self.logout_hotkey = "ctrl+l"
+        #: The client's window title says in game (None: it does not tell).
+        self.title_in_game: Callable[[], bool | None] = lambda: None
         #: Seconds in one place; the GUI hands it on to the next loop.
         self.stuck_watch = StuckWatch()
         self._pause_alerted = False
@@ -623,6 +633,9 @@ class GameLoop:
             return
         self._stop_released = False
 
+        if self._leave_game(snap):
+            self._record_tick_time(t0)
+            return
         if self._switching_account(snap):
             self._record_tick_time(t0)
             return
@@ -645,6 +658,45 @@ class GameLoop:
         self._consecutive_errors = 0
         self._record_tick_time(t0)
 
+    def _leave_game(self, snap: WorldState) -> bool:
+        """The cavebot asked to leave (no potions): log out, then stop; True meanwhile.
+
+        Logged out, not stopped where it stands: outside a depot a stopped
+        character is not healed. Still in game after ``LEAVE_SECONDS`` (a fight
+        blocks the logout), it pauses instead: healing goes on.
+        """
+        now = self._clock()
+        if self._leaving is None:
+            cavebot = self.modules.cavebot
+            reason = getattr(cavebot, "leave_game", None)
+            if cavebot is None or not isinstance(reason, str):
+                return False
+            cavebot.leave_game = None
+            self._release("leaving the game")
+            self._alert(f"{reason}: logging out")
+            self._leaving, self._game_gone_since = (reason, now, float("-inf")), None
+        reason, since, pressed = self._leaving
+        # Not by the focus: the Linux client's login window takes none.
+        if snap.screen_ok or pressed < since or self.title_in_game():
+            self._game_gone_since = None
+        else:
+            if self._game_gone_since is None:
+                self._game_gone_since = now
+            if now - self._game_gone_since >= LOGOUT_SHOWS_SECONDS:
+                self._leaving = None
+                self.died = True  # on Stop: a restart would log it in again
+                self._fail_stop(f"{reason}: logged out")
+            return True
+        if now - since >= LEAVE_SECONDS:
+            self._leaving = None
+            self.paused = True
+            self._alert(f"{reason}: could not log out, paused, only healing goes on")
+            return False
+        if snap.screen_ok and now - pressed >= LOGOUT_KEY_SECONDS:
+            self._leaving = (reason, since, now)
+            self.input.press_combo(self.logout_hotkey)
+        return False  # healing goes on until it is out
+
     # doc: docs/prs/stamina-switch.md#stamina-switch
     def _switching_account(self, snap: WorldState) -> bool:
         """The account switch, alone: True while it runs (the login screen is not a pause)."""
@@ -662,7 +714,12 @@ class GameLoop:
             self.input,
             in_front=in_front,
         ):
-            self._fail_stop("the account switch failed")
+            if rotation is not None and rotation.all_low:
+                rotation.all_low = False
+                self.died = True  # on Stop: a restart would log the tired one in again
+                self._fail_stop("every account is low on stamina: logged out")
+            else:
+                self._fail_stop("the account switch failed")
         self._paused_since = None
         return True
 

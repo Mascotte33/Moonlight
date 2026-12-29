@@ -528,6 +528,48 @@ class TestGameLoopStates:
         gl.tick()
         assert gl.died is dies
 
+    def _no_potions(self) -> tuple[GameLoop, FakeClock, WorldState, FakeInput]:
+        ws, clock, inp = make_state(hp=100.0), FakeClock(), FakeInput()
+        cavebot = MagicMock(leave_game="too few potions", alarm=None)
+        cavebot.is_active.return_value = False
+        modules = DecisionModules(healing=HealingDecision(clock=clock), cavebot=cavebot)
+        gl, _ = make_loop(ws, inp, clock=clock, modules=modules)
+        return gl, clock, ws, inp
+
+    def test_no_potions_logs_out_and_stops(self) -> None:
+        gl, clock, ws, inp = self._no_potions()
+        gl.tick()
+        assert "K ctrl+l" in inp.sent_lines and not gl.stop_requested
+        with ws.lock():
+            ws.screen_ok = ws.client_focused = False  # the login window takes no focus
+        gl.tick()
+        clock.advance(2.0)
+        gl.tick()
+        assert gl.stop_requested and gl.died  # the GUI does not log it in again
+
+    def test_a_covered_client_is_not_taken_for_a_logout(self) -> None:
+        gl, clock, ws, _ = self._no_potions()
+        gl.title_in_game = lambda: True
+        gl.tick()
+        with ws.lock():
+            ws.screen_ok = ws.client_focused = False
+        for _ in range(5):
+            clock.advance(2.0)
+            gl.tick()
+        assert not gl.stop_requested
+
+    def test_a_refused_logout_pauses_with_healing(self) -> None:
+        gl, clock, ws, inp = self._no_potions()
+        for _ in range(32):
+            gl.tick()
+            clock.advance(1.0)
+        assert gl.paused and not gl.stop_requested
+        assert inp.sent_lines.count("K ctrl+l") > 3
+        inp.sent_lines.clear()
+        ws.hp_percent = 30.0
+        gl.tick()
+        assert inp.sent_lines  # heals
+
     def test_five_minutes_stuck_pauses_and_goes_on_healing(self) -> None:
         ws = make_state(hp=100.0)
         ws.position = Position(32695, 31259, 7)

@@ -2228,6 +2228,56 @@ def test_trade_buys_a_potion_at_most_twice_when_its_total_never_goes_up(
     assert keys.count("mana") == 2 and keys.count("health") == 2
 
 
+def _shop(monkeypatch: pytest.MonkeyPatch, mana: Callable[[int], int | None], **kw: Any) -> Sim:
+    """A trade of mana potions; *mana* gives the total after so many Buy clicks."""
+    import moonlight.cavebot.cavebot as cb
+
+    clicker = SteppedClicker()
+    monkeypatch.setattr(cb, "find_chat", lambda frame: (
+        [c[0] for c in clicker.clicks].count((500, 600)) % 2 == 0, (500, 600)))  # fmt: skip
+    monkeypatch.setattr(cb, "find_picture", lambda frame, path: (700, 400))
+    monkeypatch.setattr(cb, "find_item_row", lambda frame, at, item: (at[0] + 53, at[1] + 44))
+
+    def counts() -> dict[str, int | None]:
+        return {"health": 5, "mana": mana([c[0] for c in clicker.clicks].count((816, 725)))}
+
+    sim = Sim([Waypoint(100, 100, 7, "trade"), walk(110, 100)], Position(100, 100, 7),
+              frames=lambda: np.zeros((10, 10, 3), np.uint8), clicker=clicker,
+              potion_counts=counts, **kw)  # fmt: skip
+    sim.route.buy = [("mana potion", 80)]
+    sim.bot.start()
+    return sim
+
+
+def test_enough_potions_after_the_trade_go_hunting(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 40 + 100 * buys, potions_needed={"health": 0, "mana": 60})
+    run_until(sim, 30)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+    assert _typed(sim).count("mana") == 1
+
+
+def test_too_few_potions_after_the_trade_are_bought_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 10 more a time: 50, then 60 (still the trigger), then 70
+    sim = _shop(monkeypatch, lambda buys: 40 + 10 * buys, potions_needed={"mana": 60})
+    run_until(sim, 60)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+    assert _typed(sim).count("mana") == 3
+
+
+def test_no_potions_to_be_had_leaves_the_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 12, potions_needed={"mana": 60})
+    run_until(sim, 120)
+    assert sim.route.current == 0 and not sim.bot.is_active()
+    assert sim.bot.leave_game is not None and "mana 12" in sim.bot.leave_game
+    assert _typed(sim).count("mana") == 6  # three trades, each tries its row twice
+
+
+def test_an_unread_count_after_the_trade_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: None, potions_needed={"mana": 60})
+    run_until(sim, 40)
+    assert sim.route.current == 1 and sim.bot.leave_game is None
+
+
 def test_bank_alarms_after_3_min_of_a_chat_that_will_not_turn_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

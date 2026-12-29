@@ -32,6 +32,7 @@ from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import InputBackend
 from moonlight.perception.status_icons import CONDITION_TEMPLATES_DIR
 from moonlight.refill.refill import supplies_low
+from moonlight.window import WINDOWS
 
 if TYPE_CHECKING:
     from moonlight.hardware.clicker import ClickController
@@ -644,6 +645,9 @@ def build_loop(
         lambda: loop.all_modules.cavebot,
     )
     loop.death_recovery = recovery
+    loop.title_in_game = lambda: WINDOWS.in_game(config.window_title)
+    if config.rotation is not None:
+        loop.logout_hotkey = config.rotation.logout_hotkey
 
     def hand_scripts_the_recovery() -> None:
         for bundle in (loop.modules, loop.all_modules):
@@ -957,6 +961,12 @@ def build_modules(
                 potion_counts=None
                 if screen_grab is None
                 else PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
+                potions_needed=None
+                if config.refill is None
+                else {
+                    "health": config.refill.health_potions_below,
+                    "mana": config.refill.mana_potions_below,
+                },
                 potion_tier=tier,
                 background=True,
             )

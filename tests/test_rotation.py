@@ -65,7 +65,6 @@ def setup(
 ) -> tuple[ScriptRunner, Rotation, Clock, Client]:
     clock, client = Clock(), Client()
     r = ScriptRunner(tmp_path, clock=clock)
-    r.stamina = lambda: stamina
     config = RotationConfig(accounts_file=accounts_file(tmp_path), client_exe=EXE)
     r.rotation = Rotation(
         config,
@@ -76,7 +75,10 @@ def setup(
         restart_client=restart,
         client_in_front=lambda: False,
     )
-    return r, r.rotation, clock, client
+    rotation = r.rotation
+    first = rotation.index  # the others are rested
+    r.stamina = lambda: stamina if rotation.index == first else 2520
+    return r, rotation, clock, client
 
 
 def play(
@@ -176,6 +178,53 @@ def test_a_failed_login_is_skipped_and_all_failing_stops(tmp_path: Path) -> None
     # Esc before each login (a character list left open) and after each failure.
     assert inp.sent_lines.count("K esc") == 4 and inp.sent_lines.count("K ctrl+l") == 1
     assert rot.failed and r.running is None and rot.index == 0
+
+
+def three_accounts(
+    tmp_path: Path, stamina: list[int | None]
+) -> tuple[ScriptRunner, Rotation, Clock]:
+    r, rot, clock, _ = setup(tmp_path, 100, restart=False)
+    accounts_file(tmp_path, "a p\nb p\nc p\n")
+    rot.reload_accounts()
+    r.stamina = lambda: stamina[rot.index]
+    return r, rot, clock
+
+
+def test_a_character_low_on_stamina_after_its_login_gives_way_to_the_next(tmp_path: Path) -> None:
+    r, rot, clock = three_accounts(tmp_path, [100, 2369, 2520])
+    saved: list[tuple[int, int]] = []
+    r.record_stamina = lambda minutes: saved.append((rot.index, minutes))
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.5)
+    play(r, inp, clock, False, 20)  # b logs in ...
+    play(r, inp, clock, True, 0.5)  # ... is low, logged out ...
+    assert rot.index == 1 and inp.sent_lines.count("K ctrl+l") == 2
+    play(r, inp, clock, False, 20)
+    play(r, inp, clock, True, 1)  # ... and c hunts
+    assert rot.index == 2 and r.running is None and r.from_start and not rot.failed
+    assert saved == [(0, 100), (1, 2369), (2, 2520)]
+
+
+def test_every_account_low_stays_logged_out(tmp_path: Path) -> None:
+    r, rot, clock = three_accounts(tmp_path, [100, 200, 300])
+    inp = FakeInput()
+    r.start("account_rotate")
+    for _ in range(3):
+        play(r, inp, clock, True, 0.5)
+        play(r, inp, clock, False, 20)
+    assert rot.failed and rot.all_low and r.running is None and not r.from_start
+    assert inp.sent_lines.count("K ctrl+l") == 3  # a, b and c out, a not in again
+
+
+def test_an_unread_stamina_after_the_login_plays_on(tmp_path: Path) -> None:
+    r, rot, clock = three_accounts(tmp_path, [100, None, 2520])
+    inp = FakeInput()
+    r.start("account_rotate")
+    play(r, inp, clock, True, 0.5)
+    play(r, inp, clock, False, 20)
+    play(r, inp, clock, True, 12)
+    assert rot.index == 1 and r.running is None and r.from_start
 
 
 def test_the_client_that_never_shows_stops_the_bot(tmp_path: Path) -> None:

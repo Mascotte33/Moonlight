@@ -10,7 +10,9 @@ refill flag is set once, so the next ``check`` waypoint goes to town; the
 ``script`` waypoint ``account_rotate`` at the depot reads the stamina again and, when
 it is low, logs out, closes the Tibia client, starts it again and logs the
 next account's first character in. Stamina not low (or unread), ``account_rotate``
-does nothing.
+does nothing. The next account's stamina is read right after its login: low too,
+it is logged out again and the one after it gets its turn. With every account
+low the bot stays logged out and stops.
 
 The login and password are typed (letters, digits and ``@ . - _``: the
 Arduino's keys on a US layout), both kept out of the log. An account that
@@ -34,6 +36,7 @@ from datetime import time as day_time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from moonlight.accounts.stamina_clock import format_stamina
 from moonlight.healing.healing import check_hotkey
 from moonlight.perception.stamina import LOW_STAMINA_MINUTES
 from moonlight.scripts.scripts import TYPEABLE
@@ -82,6 +85,7 @@ REFOCUS_SECONDS = 2.0  # s between two focus tries while the switch waits unfocu
 START_WAIT = 90.0  # s for the client window to show after starting the program
 LOGIN_SCREEN_WAIT = 5.0  # s for the login screen to be ready after the window shows
 LIST_CLOSE_WAIT = 1.0  # s for Esc to close the character list
+STAMINA_WAIT = 10.0  # s for the new character's stamina to read (the Skills window draws)
 LOGIN_WAIT = 30.0  # s for the game to show after Enter on the character
 GONE_FOR = 2.0  # s the game must stay gone: one bad frame is not a logout
 LIST_TOP = 20  # ponytail: "up" presses to reach the list top (= the first character)
@@ -234,6 +238,8 @@ class Rotation:
         self.client_closed = False
         #: No account logged in or the client would not restart: the loop alarms and stops.
         self.failed = False
+        #: With :attr:`failed`: every account is low on stamina, do not log in again.
+        self.all_low = False
         # doc: docs/prs/accounts-list.md#waiting-list
         #: A full world's queue box shows: the login waits, it has not failed.
         self.waiting_list: Callable[[], bool] = lambda: False
@@ -272,33 +278,34 @@ class Rotation:
         if stamina is not None:
             bot.record_stamina(stamina)  # the offline regeneration counts from here
         self.reload_accounts()
-        yield bot.press(self.config.logout_hotkey)
-        if not (yield from self._wait(bot, in_game=False, limit=LOGOUT_WAIT)):
-            log.warning("rotation: still in game after logout, staying on this account")
-            self._logged_in(self.index)
+        if not (yield from self._log_out(bot)):
             return
-        if self._restart_client:
-            yield from self._restart(bot)
-            if self.failed:
-                return
-        else:
-            # Linux: the logout leaves the client on its login screen and Alt+F4
-            # does not close it (2026-11-26: the switch waited on it forever).
-            self._focus_client()
-            yield LOGIN_SCREEN_WAIT
         wait = save_wait(self._wall())
         if wait:
             log.info("rotation: server save, waiting %.0f min", wait / 60)
             yield wait
         n = len(self.accounts)
+        first, low = self.index, 0
         step = 1
         while step <= n:
-            nxt = (self.index + step) % n
+            nxt = (first + step) % n
+            if step == n and low == n - 1:
+                self.all_low = True
+                self._fail("every account is low on stamina, staying logged out")
+                return
             yield from self._login(bot, self.accounts[nxt])
             if (yield from self._wait(bot, in_game=True, limit=LOGIN_WAIT)):
                 # doc: docs/prs/profiles.md#level-pick
                 # cavebot_rotate (next in the route) picks the profile by level.
                 self._logged_in(nxt)
+                # Back on the first one, as the others did not log in: it plays on.
+                if step < n and (yield from self._low_after_login(bot)):
+                    low += 1
+                    step += 1
+                    if (yield from self._log_out(bot)):
+                        continue
+                    if self.failed:
+                        return
                 self.switched = True
                 return
             yield bot.press("esc")  # close the error message
@@ -310,6 +317,38 @@ class Rotation:
             yield 1
             step += 1
         self._fail("no account logged in")
+
+    def _log_out(self, bot: Bot) -> Generator[object, None, bool]:
+        """Log out to the login screen; False when still in game (or :attr:`failed`)."""
+        yield bot.press(self.config.logout_hotkey)
+        if not (yield from self._wait(bot, in_game=False, limit=LOGOUT_WAIT)):
+            log.warning("rotation: still in game after logout, staying on this account")
+            self._logged_in(self.index)
+            return False
+        if self._restart_client:
+            yield from self._restart(bot)
+            return not self.failed
+        # Linux: the logout leaves the client on its login screen and Alt+F4
+        # does not close it (2026-11-26: the switch waited on it forever).
+        self._focus_client()
+        yield LOGIN_SCREEN_WAIT
+        return True
+
+    def _low_after_login(self, bot: Bot) -> Generator[object, None, bool]:
+        """The character just logged in has too little stamina to hunt (unread: it plays)."""
+        end = self._clock() + STAMINA_WAIT
+        while (stamina := bot.stamina()) is None and self._clock() < end:
+            yield 0.5
+        if stamina is None:
+            log.warning("rotation: stamina not read after the login, playing on")
+            return False
+        bot.record_stamina(stamina)
+        low = stamina_is_low(stamina)
+        log.info(
+            "rotation: account %d has %s stamina: %s",
+            self.index + 1, format_stamina(stamina), "too low, next account" if low else "hunting",
+        )  # fmt: skip
+        return low
 
     # doc: docs/prs/stamina-switch.md#server-save
     def kicked_by_save(self, screen_ok: bool) -> bool:

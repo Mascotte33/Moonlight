@@ -340,6 +340,10 @@ _KEY_RETRY = 0.7
 _BLOCK_TTL = 12.0
 #: Times a script is run again in a minute when the way past it is blocked.
 _SCRIPT_REDOS = 3
+#: Times a ``trade`` is done again when the potions are still at the refill trigger.
+_SHOP_REDOS = 2
+#: Reads of the potion counts after a ``trade`` (one a second) before it goes on unread.
+_COUNT_READS = 3
 #: Seconds between two talks to an NPC (a guard) that did not let the character past.
 _TALK_REDO = 20.0
 #: Tiles from the talk's stand within which a blocked way is the NPC's doing.
@@ -508,6 +512,7 @@ class Cavebot:
         supplies_low: Callable[..., bool] | None = None,
         deposit_pictures: Callable[[], list[Path]] | None = None,
         potion_counts: Callable[[], dict[str, int | None]] | None = None,
+        potions_needed: dict[str, int] | None = None,
         potion_tier: PotionTier | None = None,
         background: bool = False,
     ) -> None:
@@ -553,6 +558,8 @@ class Cavebot:
                 Refill settings; a ``check`` then jumps too.
             deposit_pictures: The pictures of the items a ``deposit`` puts in the stash.
             potion_counts: The action-bar health / mana totals a ``trade`` checks.
+            potions_needed: The refill triggers of ``health`` / ``mana``: after a
+                ``trade`` the hunt only goes on with more than these.
             potion_tier: A ``trade`` buys the potions of the character's level.
             background: The ``deposit`` look over the item pictures runs on a
                 worker thread, so the loop (healing first) never waits for it.
@@ -666,6 +673,11 @@ class Cavebot:
         #: ``trade``: buy rows already bought again (each gets one more try).
         self._rebought_rows: set[int] = set()
         self._potion_counts = potion_counts
+        self._potions_needed = {k: n for k, n in (potions_needed or {}).items() if n > 0}
+        #: ``trade``: how often it was done again, and the unread counts after it.
+        self._shop_redos = self._count_reads = 0
+        #: Why the character must not hunt (no potions to be had): the loop logs it out.
+        self.leave_game: str | None = None
         self._potion_tier = potion_tier
         #: The buy list of the ``trade`` going on, its potions by level.
         self._buying: list[tuple[str, int]] = []
@@ -1718,6 +1730,8 @@ class Cavebot:
                 self._talk, self._sends_done = None, 0
                 self._boat.sail(now)
                 return
+            if wp.action == "trade" and not self._stocked_up(now):
+                return
             if wp.action == "npc":
                 logger.info(
                     "cavebot: npc: talked to %s", self._boat.captain.name if self._boat else "?"
@@ -1747,6 +1761,42 @@ class Cavebot:
             if getattr(self._input, "dropped", 0) == dropped:
                 self._sends_done += 1
                 self._talk_wait = now + typing_gap()  # doc: docs/prs/human-timing.md#typing
+
+    def _stocked_up(self, now: float) -> bool:
+        """After a ``trade``: more potions than the refill trigger, or the count does not read.
+
+        Too few: the trade is done again, ``_SHOP_REDOS`` times, then the
+        character leaves the game: with so few the hunt would turn back at its
+        first check, or worse.
+        """
+        if not self._potions_needed or self._potion_counts is None:
+            return True
+        counts = self._potion_counts()
+        got = {kind: counts.get(kind) for kind in self._potions_needed}
+        text = ", ".join(
+            f"{kind} {'?' if n is None else n} (refill under {self._potions_needed[kind]})"
+            for kind, n in got.items()
+        )
+        few = [k for k, n in got.items() if n is not None and n <= self._potions_needed[k]]
+        if few:
+            self._count_reads = 0
+            if self._shop_redos < _SHOP_REDOS:
+                self._shop_redos += 1
+                logger.warning("cavebot: too few potions to hunt: %s: buying again", text)
+                self._talk, self._sends_done = None, 0
+                self._rebought_rows = set()
+                return False
+            self._shop_redos = 0
+            self.leave_game = f"too few potions to hunt after shopping: {text}"
+            self._halt("no potions")
+            return False
+        if None in got.values() and self._count_reads < _COUNT_READS:
+            self._count_reads += 1
+            self._talk_wait = now + 1.0
+            return False
+        self._shop_redos = self._count_reads = 0
+        logger.info("cavebot: potions before the hunt: %s: go", text)
+        return True
 
     def _buy_list(self) -> list[tuple[str, int]]:
         """The route's buy list with the potions of the character's level."""
