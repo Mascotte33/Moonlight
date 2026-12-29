@@ -183,6 +183,9 @@ _NEXT_TARGET_EXTRA_PRESSES = 1
 # then the chase turned back for it. Back from a fight, the route waits this
 # long while a monster to attack is on the battle list.
 AFTER_FIGHT_HOLD_SECONDS = 2.5
+#: No junk is dragged this long after a step to a running target: a drag takes up
+#: to a second, and the target got away meanwhile (owner 2026-12-29).
+CHASE_HOLDS_DROP_SECONDS = 1.5
 #: A chat tab click held back longer than this (s) is told in the log, once.
 CHAT_TAB_HELD_SECONDS = 10.0
 # doc: docs/prs/pause-stop.md#stop-reads-only
@@ -385,6 +388,7 @@ class GameLoop:
         self._last_names: Counter[str] = Counter()
         self._had_selection = False
         self._fight_ended_at = float("-inf")
+        self._chase_step_at = float("-inf")
         self.tab_clicks = TabClicks(self._clock)
         #: The chat tab to click this tick, and what held it back since it was first wanted.
         self._chat_tab_wanted: Tab | None = None
@@ -1365,6 +1369,7 @@ class GameLoop:
         if self._target is not None and self._target.kind in ("step_closer", "step_away"):
             key = WALK_KEYS[self._target.step]
             if self._send(snap, lambda: self.input.press_combo(key)):
+                self._chase_step_at = self._clock()
                 logger.info("targeting: %s (%s)", self._target.reason, key)
             return
         now = self._clock()
@@ -1395,7 +1400,8 @@ class GameLoop:
             return
         if self._target is None:
             self._press_attack_hotkey(snap, targeting, now)
-            if drop is not None and drop.wants(snap):
+            chasing = now - self._chase_step_at < CHASE_HOLDS_DROP_SECONDS
+            if drop is not None and not chasing and drop.wants(snap):
                 # The target is attacked and the mouse is free: drop meanwhile.
                 self._send(snap, lambda: drop.step(snap))
             return

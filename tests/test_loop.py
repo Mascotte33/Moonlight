@@ -23,7 +23,14 @@ import pytest
 
 from moonlight.alarms.alarms import AlarmDecision
 from moonlight.cavebot.cavebot import Cavebot
-from moonlight.core.loop import IDLE_LOG_SECONDS, BotState, DecisionModules, GameLoop, LoopConfig
+from moonlight.core.loop import (
+    CHASE_HOLDS_DROP_SECONDS,
+    IDLE_LOG_SECONDS,
+    BotState,
+    DecisionModules,
+    GameLoop,
+    LoopConfig,
+)
 from moonlight.core.safety import VK_F12, F12Monitor, RateLimiter
 from moonlight.core.state import Monster, Position, WorldState
 from moonlight.extras.extras import Extras, ExtrasConfig
@@ -35,7 +42,13 @@ from moonlight.looting.looting import Looting
 from moonlight.scripts.rotation import Rotation, RotationConfig
 from moonlight.scripts.scripts import ScriptRunner
 from moonlight.targeting.attack_hotkeys import AttackHotkeys
-from moonlight.targeting.targeting import AreaRule, MonsterRow, TargetingConfig, TargetingDecision
+from moonlight.targeting.targeting import (
+    AreaRule,
+    MonsterRow,
+    TargetingAction,
+    TargetingConfig,
+    TargetingDecision,
+)
 
 PERIOD = 1.0 / 20.0  # 50 ms
 
@@ -945,6 +958,23 @@ class TestDropInFights:
             ws.selected_target = ws.monsters[0]
         ticks(gl, clock, 5)
         assert gl.current_state is BotState.ATTACK and drop.steps >= 3
+
+    def test_no_drag_starts_while_the_target_runs_away(self) -> None:
+        # 2026-12-29: a drag in the middle of a chase, and the mutated tiger got away.
+        drop = FakeDrop()
+        gl, clock, inp, ws = self.loop(drop)
+        ticks(gl, clock, 3)
+        with ws.lock():
+            ws.selected_target = ws.monsters[0]
+        clock.advance(1.0)
+        gl._target = TargetingAction("step_closer", 0, (1, 0), "walking to Rat")
+        gl._act_attack(ws.snapshot())
+        assert inp.sent_lines[-1] == "K d"
+        ticks(gl, clock, 5)
+        assert gl.current_state is BotState.ATTACK and drop.steps == 0
+        clock.advance(CHASE_HOLDS_DROP_SECONDS)  # it stands and fights again
+        ticks(gl, clock, 5)
+        assert drop.steps >= 3
 
     def test_a_half_sent_drag_finishes_before_the_click(self) -> None:
         drop = FakeDrop(mid_drag=True)

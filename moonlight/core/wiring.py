@@ -291,7 +291,7 @@ def make_perceive(
     from moonlight.perception.attack_square import attacked_by_player
     from moonlight.perception.battle import BattleReader, entries_to_state
     from moonlight.perception.chase_mode import read_chase_mode
-    from moonlight.perception.creatures import CreatureTracker, target_square
+    from moonlight.perception.creatures import CreatureTracker
     from moonlight.perception.echo_raid import find_echo_raids
     from moonlight.perception.floor import FloorReader
     from moonlight.perception.minimap import MinimapReader
@@ -441,7 +441,7 @@ def make_perceive(
                 attacked = attacked_by_player(frame, creature_grid)
             echo_raids = tuple(find_echo_raids(frame, creature_grid)) if creature_grid else ()
             square = (
-                target_square(frame, creature_grid)
+                creatures.target_slot(frame, creature_grid)
                 if creature_grid and selected is not None
                 else None
             )
