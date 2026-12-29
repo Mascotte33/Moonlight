@@ -64,6 +64,8 @@ class Bot:
         )
         self.cavebot.is_active.return_value = active
         self.cavebot.holds_attacks.return_value = False
+        self.cavebot.luring.return_value = False
+        self.cavebot.waits_for_script = False
         self.cavebot.in_town_part.return_value = False
         self.cavebot.standing_is_meant.return_value = True
         self.cavebot.creature_in_the_way_clicked_until = 0.0
@@ -164,9 +166,9 @@ def test_no_click_during_a_fight_then_once_it_is_over(field: str, fight: Any, ca
 def test_no_way_back_to_local_chat_in_a_fight_either() -> None:
     bot = Bot()
     assert bot.see(LOCAL_TAB, PM) == [PM.centre]
-    bot.cavebot.holds_attacks.return_value = True  # walking past monsters
+    bot.cavebot.luring.return_value = True  # walking to a lure waypoint
     assert bot.see(PM, private=True) == []
-    bot.cavebot.holds_attacks.return_value = False
+    bot.cavebot.luring.return_value = False
     assert bot.see(PM, private=True) == [LOCAL_TAB.centre]
 
 

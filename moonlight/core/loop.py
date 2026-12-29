@@ -113,6 +113,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from moonlight.cavebot.route import WALK_KEYS
+from moonlight.chat.panel import LOCAL
 from moonlight.chat.tabs import TabClicks
 from moonlight.core import freeze
 from moonlight.core.death_recovery import DeathRecovery
@@ -128,6 +129,7 @@ if TYPE_CHECKING:
     from moonlight.alarms.alarms import AlarmDecision
     from moonlight.cavebot.cavebot import Cavebot
     from moonlight.chat.log import ChatLog
+    from moonlight.chat.panel import Tab
     from moonlight.core.potion_tier import PotionTier
     from moonlight.extras.extras import Extras
     from moonlight.hardware.clicker import ClickController
@@ -181,6 +183,8 @@ _NEXT_TARGET_EXTRA_PRESSES = 1
 # then the chase turned back for it. Back from a fight, the route waits this
 # long while a monster to attack is on the battle list.
 AFTER_FIGHT_HOLD_SECONDS = 2.5
+#: A chat tab click held back longer than this (s) is told in the log, once.
+CHAT_TAB_HELD_SECONDS = 10.0
 # doc: docs/prs/pause-stop.md#stop-reads-only
 #: While stopped only every 4th tick reads the screen (5 a second at 20 Hz).
 STOPPED_READ_EVERY_TICKS = 4
@@ -382,6 +386,11 @@ class GameLoop:
         self._had_selection = False
         self._fight_ended_at = float("-inf")
         self.tab_clicks = TabClicks(self._clock)
+        #: The chat tab to click this tick, and what held it back since it was first wanted.
+        self._chat_tab_wanted: Tab | None = None
+        self._chat_tab_holds: Counter[str] = Counter()
+        self._chat_tab_since = self._chat_tab_wanted_at = float("-inf")
+        self._chat_tab_reported = False
         # The select click: (battle-list row, when to click again if no outline
         # shows; None while in flight).
         self._select_click: tuple[int, float | None] | None = None
@@ -683,6 +692,7 @@ class GameLoop:
         if new_state is not self._state:
             self._enter_state(new_state, self._transition_reason(snap, new_state))
         self._dispatch(snap)
+        self._report_held_chat_tab(snap)
         self._paused_since = None
         self._covered_since = None  # a later popup waits its own 2 s
         self._consecutive_errors = 0
@@ -1012,6 +1022,7 @@ class GameLoop:
             m.extras.observe(snap)
             if m.extras.refill_due:
                 self.hand.request_refill()  # a player stays: the next check goes to refill
+        self._chat_tab_wanted = self._wanted_chat_tab()
         scripts = m.scripts
         if scripts is not None and scripts.refill_due():
             self.hand.request_refill()  # the stamina is low: to the depot's rotate
@@ -1581,6 +1592,9 @@ class GameLoop:
         """A user script's step instead of walking."""
         scripts = self.modules.scripts
         assert scripts is not None
+        # A depot break is a script that only waits, for minutes.
+        if scripts.idle and self._chat_tab_free(snap) and self._chat_tab(snap, send):
+            return
         self._task = f"Script {scripts.running}"
         scripts.act(snap, send, self.input)
 
@@ -1597,34 +1611,77 @@ class GameLoop:
     def _extras(self, snap: WorldState, _send: Send) -> bool:
         return self._extra(snap)
 
-    def _chat_tab_free(self, snap: WorldState) -> bool:
-        """The mouse may click a chat tab: the route runs, no fight, talk, drag or loot."""
-        m, hand = self.modules, self.hand
-        return (
-            m.extras is not None
-            and m.extras.config.chat_tabs
-            and m.clicker is not None
-            and m.clicker.absolute  # one tick a click: none is left to go out in a fight
-            and m.cavebot is not None
-            and m.cavebot.is_active()
-            and not m.cavebot.shopping
-            and snap.selected_target is None
-            and not snap.attacked_by_player
-            and hand.inputs.fight_in_range is False
-            and self._clock() - self._fight_ended_at >= AFTER_FIGHT_HOLD_SECONDS
-            and not hand.holds_attacks()  # walking past monsters
-            and not hand.busy
-            and not hand.near_floor_change
-            and not hand.loot_pending(snap)
-        )
+    def _wanted_chat_tab(self) -> Tab | None:
+        """The chat tab to click once the mouse is free, None without one."""
+        m = self.modules
+        if (
+            m.chat is None
+            or m.extras is None
+            or not m.extras.config.chat_tabs
+            or m.clicker is None
+            or not m.clicker.absolute  # one tick a click: none is left to go out in a fight
+            or m.cavebot is None
+            or not m.cavebot.is_active()
+        ):
+            return None
+        return self.tab_clicks.wanted(m.chat.tabs, m.chat.in_town, m.cavebot.potions_bought_at)
 
-    def _chat_tab(self, snap: WorldState, send: Send) -> bool:
-        """Click the unread private message's tab, or Local Chat again; False: nothing to do."""
-        chat, clicker, cavebot = self.modules.chat, self.modules.clicker, self.modules.cavebot
-        assert chat is not None and clicker is not None and cavebot is not None
-        tab = self.tab_clicks.wanted(chat.tabs, chat.in_town, cavebot.potions_bought_at)
+    def _chat_tab_held_by(self, snap: WorldState) -> str | None:
+        """What keeps the mouse from a chat tab now: a fight, talk, drag or loot; None: free."""
+        m, hand = self.modules, self.hand
+        assert m.chat is not None and m.cavebot is not None and m.clicker is not None
+        # Targeting off by a script (all of town on some routes) is no fight. Its range
+        # check counts players and NPCs too: only the battle list tells of a monster.
+        fight = hand.inputs.fight_in_range is not False and (
+            not hand.inputs.walk_past_monsters or any(not mon.is_player for mon in snap.monsters)
+        )
+        busy = hand.busy
+        if m.scripts is not None and m.scripts.idle and m.cavebot.waits_for_script:
+            busy = m.clicker.busy  # a depot break: its waypoint holds the hand for minutes
+        busy = busy or (m.drop_items is not None and m.drop_items.mid_drag)
+        since_fight = self._clock() - self._fight_ended_at
+        reasons = (
+            (m.chat.tabs is not None and m.chat.tabs.chat_on, "the chat is on"),
+            (m.cavebot.shopping, "the shop"),
+            (snap.selected_target is not None, "a selected target"),
+            (snap.attacked_by_player, "a player attacks"),
+            (fight, "a monster is near"),
+            (since_fight < AFTER_FIGHT_HOLD_SECONDS, "a fight just ended"),
+            (m.cavebot.luring(), "a lure waypoint"),
+            (busy, "a click, drag or talk goes on"),
+            (hand.near_floor_change, "stairs or a rope spot are near"),
+            (hand.loot_pending(snap), "loot is waiting"),
+        )
+        return next((why for holds, why in reasons if holds), None)
+
+    def _chat_tab_free(self, snap: WorldState) -> bool:
+        return self._chat_tab_wanted is not None and self._chat_tab_held_by(snap) is None
+
+    def _report_held_chat_tab(self, snap: WorldState) -> None:
+        """Log once what keeps a wanted chat tab click waiting."""
+        now, tab = self._clock(), self._chat_tab_wanted
         if tab is None:
-            return False
+            if now - self._chat_tab_wanted_at > CHAT_TAB_HELD_SECONDS:
+                self._chat_tab_holds.clear()  # else a look that did not tell, the wait goes on
+            return
+        if not self._chat_tab_holds:
+            self._chat_tab_since, self._chat_tab_reported = now, False
+        self._chat_tab_wanted_at = now
+        # Free, and still not clicked: a claim before it had the tick.
+        self._chat_tab_holds[self._chat_tab_held_by(snap) or f"busy with: {self._task}"] += 1
+        if now - self._chat_tab_since > CHAT_TAB_HELD_SECONDS and not self._chat_tab_reported:
+            self._chat_tab_reported = True
+            logger.info(
+                "chat log: the %s tab waits %.0f s for its click: %s",
+                LOCAL if tab.name == LOCAL else "unread",
+                now - self._chat_tab_since,
+                self._chat_tab_holds.most_common(1)[0][0],
+            )
+
+    def _chat_tab(self, _snap: WorldState, send: Send) -> bool:
+        """Click the unread private message's tab, or Local Chat again; False: it did not go out."""
+        clicker, tab = self.modules.clicker, self._chat_tab_wanted
+        assert clicker is not None and tab is not None
 
         def click() -> bool:
             clicker.request(tab.centre)
@@ -1636,6 +1693,8 @@ class GameLoop:
         if not send(click):
             return False
         self.tab_clicks.clicked(tab)
+        self._chat_tab_wanted = None
+        self._chat_tab_holds.clear()
         return True
 
     def _move(self, snap: WorldState, _send: Send) -> None:
