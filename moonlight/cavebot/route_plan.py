@@ -352,6 +352,12 @@ def known_floor_targets() -> dict[Spot, int]:
     return {spot: to_z for (spot, kind), to_z in load_confirmed().items() if kind in FLOOR_KINDS}
 
 
+#: Scripts that only switch something in the bot. Learned as a way, "ring_on,
+#: targeting_on" led from the Yalahar ship to a forest near Carlin with no boat,
+#: and every route built after it got that leg (owner 2026-12-30).
+SWITCH_SCRIPTS = frozenset({"ring_on", "ring_off", "targeting_on", "targeting_off"})
+
+
 # doc: docs/prs/city-travel.md#links
 def route_links(waypoints: list[Waypoint]) -> list[Link]:
     """The door scripts and boat talks of a route: hand actions after which
@@ -361,6 +367,8 @@ def route_links(waypoints: list[Waypoint]) -> list[Link]:
     actions: list[str] = []
     labels = {wp.label: i for i, wp in enumerate(waypoints) if wp.action == "label"}
     for wp in waypoints:
+        if wp.action == "script" and wp.label in SWITCH_SCRIPTS:
+            continue  # moves nobody
         if wp.action in LINK_ACTIONS:
             actions.append(f"{wp.action} {wp.label}".strip())
             if has_tile(wp):

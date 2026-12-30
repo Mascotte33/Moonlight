@@ -93,6 +93,22 @@ def test_route_links_are_door_scripts_and_boat_talks() -> None:
     ]
 
 
+def test_switching_scripts_are_no_way_anywhere() -> None:
+    # 2026-12-30: "stand on the Yalahar ship, ring_on, targeting_on, a forest near
+    # Carlin" was learned as a way, and Middle Spike's trip had no boat in it.
+    route = [
+        Waypoint(32815, 31278, 5, "stand"),
+        Waypoint(0, 0, 0, "script", "ring_on"),
+        Waypoint(0, 0, 0, "script", "targeting_on"),
+        Waypoint(32463, 31710, 7),
+    ]
+    assert route_links(route) == []
+    door = Waypoint(0, 0, 0, "script", "door_down")
+    assert route_links([route[0], route[1], door, route[3]]) == [
+        Link((32815, 31278, 5), (32463, 31710, 7), ("script door_down",))
+    ]
+
+
 def test_path_takes_a_link(tmp_path: Path) -> None:
     link = Link((5, 5, 7), (100, 100, 8), ("script door_down",))
     floors = FloorMap(_map(tmp_path, {}), {}, {link.at: [link]})
