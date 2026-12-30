@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from moonlight.cavebot.route import Route, Waypoint
 from moonlight.core.safety import RateLimitedInput, RateLimiter
 from moonlight.core.state import WorldState
 from moonlight.hardware.input import FakeInput
@@ -619,3 +622,30 @@ def test_pick_right_fails_when_the_floor_never_changes(tmp_path: Path) -> None:
     r, inp = _run_pick(tmp_path, drops=False)
     assert "still on floor 9" in r.failed["s"]
     assert inp.sent_lines.count("K f11") == 2
+
+
+def test_blessings_done_goes_back_to_the_profile_died_on(tmp_path: Path) -> None:
+    path = Path(__file__).parent.parent / "scripts" / "blessings_done.py"
+    spec = importlib.util.spec_from_file_location("blessings_done", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    r = ScriptRunner(tmp_path)
+    r.profiles_dir, r.died_on_file = tmp_path, tmp_path / "died_on.txt"
+    (tmp_path / "Hunt.json").write_text("{}")
+    switched: list[str] = []
+    r.switch_profile = switched.append
+
+    route = Route(name="Hunt")
+    attach(r, cavebot=SimpleNamespace(route=route))
+    r.profile_name = lambda: "Hunt"
+    r.note_death()
+    r.profile_name = lambda: "Blessings"  # a death on the tour keeps the hunt
+    tour = Route(name="Tour", waypoints=[Waypoint(0, 0, 0, "script", "blessings_done")])
+    attach(r, cavebot=SimpleNamespace(route=tour))
+    r.note_death()
+
+    assert list(module.run(Bot(r))) == [module.SWITCH_SECONDS]
+    assert switched == ["Hunt"] and not r.died_on_file.exists()
+    hold = module.run(Bot(r))  # nothing noted now: it waits
+    assert [next(hold), next(hold)] == [60, 60] and switched == ["Hunt"]

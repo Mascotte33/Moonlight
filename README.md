@@ -245,6 +245,12 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
 
+### Blessings by hand, then the old profile again
+
+Put `script blessings_done` at the end of a blessing route run from its own profile. Every death
+notes the profile it happened on (`data/died_on.txt`); the script switches back to that profile,
+and its route starts from point 0. No death noted: the character waits there.
+
 ### Staying alive in a fight
 
 - While a health potion is due, mana potions wait: the client takes one potion a second. One mana

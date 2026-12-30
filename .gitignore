@@ -61,4 +61,5 @@ data/assets/
 # Daily-reward run: screens of failed accounts, the remote request, thread dumps
 data/reward_failures/
 data/claim_rewards.request
+data/died_on.txt
 logs/

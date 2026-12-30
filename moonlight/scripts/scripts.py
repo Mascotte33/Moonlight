@@ -105,6 +105,10 @@ Command = Callable[[], object]
 
 
 # doc: docs/prs/scripts-page.md#ticked-scripts
+#: The profile the character last died on; the script ``blessings_done`` goes back to it.
+DIED_ON_FILE = "data/died_on.txt"
+
+
 @dataclass(frozen=True)
 class ScriptsConfig:
     #: Scripts that run on their own, top of the list first.
@@ -272,6 +276,11 @@ class Bot:
         died on again (from point 0). False when no death sent it here."""
         recovery = self._runner.death_recovery
         return recovery is not None and recovery.back_to_hunt()
+
+    def back_to_died_profile(self) -> str | None:
+        """Run the whole profile the character last died on again; its name, or None
+        when no death is noted. The note is used up."""
+        return self._runner.back_to_died_profile()
 
     def has_label(self, label: str) -> bool:
         """True when the running route has ``label`` *label* (a script can pick a block)."""
@@ -465,6 +474,8 @@ class ScriptRunner:
         self.switch_profile: Callable[[str], None] | None = None
         #: After a death: the route to go back to (``bot.back_to_hunt``); set by ``build_loop``.
         self.death_recovery: DeathRecovery | None = None
+        #: The profile the character last died on (:meth:`note_death`).
+        self.died_on_file = Path(DIED_ON_FILE)
         self._stamina_logged_at: float | None = None
         #: The last stamina read (minutes) for the dashboard; None when unread.
         self.last_stamina_minutes: int | None = None
@@ -733,6 +744,34 @@ class ScriptRunner:
         send(lambda: self.step(snap, input))
         if self.running is None and self.hand is not None:
             self.hand.resume()  # script time is not "stuck"
+
+    def note_death(self) -> None:
+        """The character died: keep the running profile's name for ``blessings_done``.
+
+        A death on the blessing tour itself keeps the hunt noted before.
+        """
+        cavebot = self.cavebot
+        on_tour = cavebot is not None and any(
+            wp.action == "script" and wp.label == "blessings_done" for wp in cavebot.route.waypoints
+        )
+        if self.profile_name is None or on_tour:
+            return
+        name = self.profile_name()
+        self.died_on_file.write_text(name, encoding="utf-8")
+        log.info("death: noted profile %s, to go back to after the blessings", name)
+
+    def back_to_died_profile(self) -> str | None:
+        """Switch to the noted profile and forget it; None when there is none."""
+        if self.switch_profile is None or not self.died_on_file.exists():
+            return None
+        name = self.died_on_file.read_text(encoding="utf-8").strip()
+        self.died_on_file.unlink()
+        if not (self.profiles_dir / f"{name}.json").exists():
+            log.warning("blessings done: profile %r is gone, staying here", name)
+            return None
+        log.info("blessings done: back to profile %s", name)
+        self.switch_profile(name)
+        return name
 
     def refill_due(self) -> bool:
         """The stamina is low: the account rotation wants the depot."""
