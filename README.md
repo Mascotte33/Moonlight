@@ -381,6 +381,11 @@ check those by hand. `block refill` prints `check GoToRefill`,
 `goto StartHunt`, the walk to the depot, bank and shop, and back; the hunt
 starts with `label StartHunt` and the route needs a buy list for `trade`.
 
+A `trade` or `bank` waypoint may have the NPC's name as its label
+(`32629 31918 5 trade Etzel`): the bot then finds that NPC on screen and walks up to
+it, as near as it can get, before it talks, and again when the NPC walks off. Without
+a name it talks from the waypoint's own sqm.
+
 On Linux, also:
 
 - `sudo apt install python3-tk tesseract-ocr`.
