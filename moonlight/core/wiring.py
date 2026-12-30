@@ -786,7 +786,7 @@ def build_modules(
     """
     from moonlight.alarms.alarms import AlarmDecision
     from moonlight.healing.healing import HealingDecision
-    from moonlight.targeting.attack_hotkeys import AttackHotkeys
+    from moonlight.targeting.attack_hotkeys import AttackHotkeys, PremiumAttack
     from moonlight.targeting.targeting import TargetingConfig, TargetingDecision
 
     m = DecisionModules()
@@ -797,6 +797,7 @@ def build_modules(
             getattr(prev_cfg, n) == getattr(config, n) for n in names
         )
 
+    premium_keys = ("premium_characters", "premium_attack_hotkey", "premium_attack_mana")
     tier_keys = ("strong_health_hotkey", "strong_mana_hotkey", "strong_potion_level")
     if prev is not None and same(*tier_keys):
         m.potion_tier = prev.potion_tier  # keeps the level it read
@@ -817,7 +818,7 @@ def build_modules(
             ("healing", ("healing", *tier_keys)),
             ("targeting", ("targeting", "alarms")),
             ("stuck_targeting", ("targeting", "off", "walk_keys", "cavebot", "alarms")),
-            ("attack_hotkeys", ("targeting", "off")),
+            ("attack_hotkeys", ("targeting", "off", *premium_keys)),
             ("alarms", ("alarms",)),
         ):
             if same(*keys):
@@ -856,7 +857,13 @@ def build_modules(
             alarms=config.alarms,
         )
     if (config.targeting is not None or m.stuck_targeting) and m.attack_hotkeys is None:
-        m.attack_hotkeys = AttackHotkeys(rows, walkable)
+        premium = PremiumAttack(
+            _character,
+            config.premium_characters,
+            config.premium_attack_hotkey,
+            config.premium_attack_mana,
+        )
+        m.attack_hotkeys = AttackHotkeys(rows, walkable, premium)
     if m.alarms is None:
         m.alarms = AlarmDecision(config.alarms, clock=clock)
 

@@ -57,6 +57,10 @@ OPTIONS = [
     Option("Strong potions from level", "strong_potion_level", "entry"),
     Option("Strong health potion hotkey", "strong_health_hotkey", "entry"),
     Option("Strong mana potion hotkey", "strong_mana_hotkey", "entry"),
+    # These characters press this key where the others press an "around me" rule's.
+    Option("Premium characters (comma between)", "premium_characters", "entry"),
+    Option("Premium attack hotkey", "premium_attack_hotkey", "entry"),
+    Option("Premium attack needs mana", "premium_attack_mana", "entry"),
 ]
 #: The only switch for each module (T2.F4.K2); cavebot has its own on its tab.
 MODULE_SWITCHES = [

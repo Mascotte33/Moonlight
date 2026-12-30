@@ -157,6 +157,13 @@ names; other items on the list stay as they are. The level is read from the open
 Skills window at each refill check and before buying; unread before buying means
 normal potions. With the two keys empty nothing changes.
 
+Premium characters can attack with their own key (spells a free account cannot cast):
+in the Settings tab name them in "Premium characters" (`Name, Other Name`) and fill in
+"Premium attack hotkey" and "Premium attack needs mana" (config keys
+`premium_characters`, `premium_attack_hotkey`, `premium_attack_mana`). They press it in
+place of the key of every "around me" area rule, in every profile; the others keep the
+rule's key. Who plays is read from the Tibia window's title.
+
 To play several accounts in turn (stamina switch): write a text file with
 one account per line, `login password` (an email login is fine: letters,
 digits and `@ . - _`, US keyboard layout in Windows; blank lines

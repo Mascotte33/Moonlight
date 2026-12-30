@@ -29,7 +29,9 @@ never while a lure pulls; focus gating and the rate limit are its job too.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from moonlight.core.random_delay import random_delay
 from moonlight.core.state import WorldState
@@ -44,7 +46,7 @@ from moonlight.targeting.targeting import (
     wall_slots,
 )
 
-__all__ = ["WAVE_TURN_KEYS", "AttackHotkeys", "AttackPress", "count_hits"]
+__all__ = ["WAVE_TURN_KEYS", "AttackHotkeys", "AttackPress", "PremiumAttack", "count_hits"]
 
 logger = logging.getLogger("moonlight.targeting.attack_hotkeys")
 
@@ -80,14 +82,71 @@ def _distance(a: Slot, b: Slot) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
+#: Seconds between looks at who is playing (the window's title).
+_WHO_EVERY = 5.0
+
+
+class PremiumAttack:
+    """The attack key of the premium characters, whichever profile runs.
+
+    A free account cannot cast every spell, and all characters share one action
+    bar: the "around me" rules keep the free key, and a character named in
+    *characters* presses *hotkey* instead, from *mana* points on.
+    """
+
+    def __init__(
+        self,
+        playing: Callable[[], str | None] | None,
+        characters: str = "",
+        hotkey: str = "",
+        mana: int = 0,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._playing = playing
+        self._names = frozenset(n.strip().lower() for n in characters.split(",") if n.strip())
+        self.hotkey = hotkey
+        self._mana = mana
+        self._clock = clock
+        self._look_at = float("-inf")
+        self._name: str | None = None
+        self._on = False
+
+    def rule(self, rule: AreaRule) -> AreaRule:
+        """*rule* as the character playing now uses it."""
+        if rule.kind != "around me" or not self._premium():
+            return rule
+        return replace(rule, hotkey=self.hotkey, minimum_mana=self._mana)
+
+    def _premium(self) -> bool:
+        if self._playing is None or not self.hotkey or not self._names:
+            return False
+        now = self._clock()
+        if now >= self._look_at:
+            self._look_at = now + _WHO_EVERY
+            name = self._playing()
+            if name != self._name:
+                self._name = name
+                self._on = name is not None and name.lower() in self._names
+                if self._on:
+                    logger.info("attack: %s is premium, area attacks on %s", name, self.hotkey)
+        return self._on
+
+
 class AttackHotkeys:
     """Picks the attack key for one tick and keeps the shared cooldown."""
 
-    def __init__(self, config: TargetingConfig, walkable: Walkable | None = None) -> None:
+    def __init__(
+        self,
+        config: TargetingConfig,
+        walkable: Walkable | None = None,
+        premium: PremiumAttack | None = None,
+    ) -> None:
         config.validate()
         self.config = config
         #: The walk map: "on a tile" attacks never aim at a wall. None: no walls known.
         self._walkable = walkable
+        self._premium = premium or PremiumAttack(None)
         #: When the shared cooldown (randomly longer, picked at each press) ends.
         self._ready_at = float("-inf")
         #: When each hotkey's own cooldown ends (``cooldown_ms``).
@@ -126,7 +185,8 @@ class AttackHotkeys:
         if now < self._ready_at:
             return None
         mana = state.mp_points
-        for rule in self.config.area_rules:
+        for own in self.config.area_rules:
+            rule = self._premium.rule(own)
             if rule.enabled and mana >= rule.minimum_mana and self._key_free(rule.hotkey, now):
                 press = self._area_press(rule, state)
                 if press is not None:
@@ -141,7 +201,9 @@ class AttackHotkeys:
     def _own_cooldown_ms(self, hotkey: str) -> int:
         """The longest ``cooldown_ms`` set for *hotkey* on a rule or a row."""
         c, key = self.config, hotkey.lower()
-        rules = [r.cooldown_ms for r in c.area_rules if r.hotkey.lower() == key]
+        rules = [
+            r.cooldown_ms for r in map(self._premium.rule, c.area_rules) if r.hotkey.lower() == key
+        ]
         rows = [r.cooldown_ms for r in (c.default_monster, *c.monsters) if r.hotkey.lower() == key]
         return max([*rules, *rows], default=0)
 
