@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING
 from moonlight.accounts.stamina_clock import format_stamina
 from moonlight.healing.healing import check_hotkey
 from moonlight.perception.stamina import LOW_STAMINA_MINUTES
+from moonlight.scripts.login_calendar import take_rewards
 from moonlight.scripts.scripts import TYPEABLE
 from moonlight.window import WINDOWS, focus_window
 
@@ -246,6 +247,8 @@ class Rotation:
         # doc: docs/prs/accounts-list.md#character-list
         #: Called with the login while its character list shows (read and save it).
         self.on_character_list: Callable[[str], None] | None = None
+        #: Called with the login and the number of rewards its calendar gave.
+        self.on_rewards: Callable[[str, int], None] | None = None
         #: The last switch logged another character in (it may stand in any town):
         #: the route starts over at point 0. The script runner reads and clears it.
         self.switched = False
@@ -298,6 +301,7 @@ class Rotation:
                 # doc: docs/prs/profiles.md#level-pick
                 # cavebot_rotate (next in the route) picks the profile by level.
                 self._logged_in(nxt)
+                yield from self._calendar(bot)
                 # Back on the first one, as the others did not log in: it plays on.
                 if step < n and (yield from self._low_after_login(bot)):
                     low += 1
@@ -333,6 +337,14 @@ class Rotation:
         self._focus_client()
         yield LOGIN_SCREEN_WAIT
         return True
+
+    def _calendar(self, bot: Bot) -> Generator[object, None, None]:
+        """Take the reward of the calendar a login opens, and close it: it covers the game."""
+        if not bot.sees_screen:
+            return
+        claimed = yield from take_rewards(bot.grab, bot.click, bot.press, clock=self._clock)
+        if claimed and self.on_rewards is not None:
+            self.on_rewards(self.accounts[self.index].login, claimed)
 
     def _low_after_login(self, bot: Bot) -> Generator[object, None, bool]:
         """The character just logged in has too little stamina to hunt (unread: it plays)."""
@@ -392,6 +404,7 @@ class Rotation:
             yield from self._login(bot, self.accounts[self.index])
             if (yield from self._wait(bot, in_game=True, limit=LOGIN_WAIT)):
                 log.info("rotation: back in game after the server save")
+                yield from self._calendar(bot)
                 return
             yield bot.press("esc")  # close the error message
             if not save_may_run_long(self._wall()):

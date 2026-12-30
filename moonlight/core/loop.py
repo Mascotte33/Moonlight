@@ -901,6 +901,12 @@ class GameLoop:
                 logger.warning("screenshot saved: %s", save_screenshot(self.screen_grab()))
             except Exception:  # noqa: BLE001 - the stop matters more than the picture
                 logger.exception("death screenshot failed")
+        scripts = self.all_modules.scripts
+        if scripts is not None:
+            try:
+                scripts.note_death()
+            except OSError:
+                logger.exception("the profile died on was not noted")
         died = "character died"
         recovery = self.death_recovery
         held = self.stopped or not self.live_mode

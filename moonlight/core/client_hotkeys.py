@@ -108,6 +108,8 @@ def bot_keys(cfg: BotConfig) -> list[BotKey]:
             keys.append(BotKey(combo, f"{item.capitalize()}, {since}", suggested=item))
     targeting = _module(cfg, "targeting")
     if targeting is not None:
+        if cfg.premium_characters and cfg.premium_attack_hotkey:
+            keys.append(BotKey(cfg.premium_attack_hotkey, "Attack, premium characters"))
         keys += [
             BotKey(row.hotkey, f"Attack {row.name}", "UseOnTarget")
             for row in targeting.monsters

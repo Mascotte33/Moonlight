@@ -158,7 +158,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from moonlight.cavebot.boat import BoatTrip, save_shot
+from moonlight.cavebot.boat import BoatStep, BoatTrip, save_shot
 from moonlight.cavebot.echo_raids import EchoRaids
 from moonlight.cavebot.floor_changes import load_confirmed, record_confirmed
 from moonlight.cavebot.pathing import CostMap, next_step
@@ -342,6 +342,18 @@ _KEY_RETRY = 0.7
 _BLOCK_TTL = 12.0
 #: Times a script is run again in a minute when the way past it is blocked.
 _SCRIPT_REDOS = 3
+#: Scripts that open no way: a blocked way past them is not theirs to fix.
+_NO_WAY_SCRIPTS = frozenset(
+    {
+        "targeting_off", "targeting_on", "ring_off", "ring_on", "account_rotate",
+        "cavebot_rotate", "Depo_Break", "Rest_Break",
+    }
+)  # fmt: skip
+#: Breaks (minutes long): someone may stand in the way after one. The blocked
+#: tiles are tried again for this many seconds before the route goes elsewhere,
+#: which could lead back through the break.
+_BREAK_SCRIPTS = frozenset({"Depo_Break", "Rest_Break"})
+_BREAK_WAIT = 30.0
 #: Times a ``trade`` is done again when the potions are still at the refill trigger.
 _SHOP_REDOS = 2
 #: Reads of the potion counts after a ``trade`` (one a second) before it goes on unread.
@@ -643,6 +655,8 @@ class Cavebot:
         self._unreachable_skips: dict[int, list[float]] = {}
         #: Waypoint index of a script -> when it was run again after a block.
         self._script_redos: dict[int, list[float]] = {}
+        #: The waypoint blocked right after a break script, and since when.
+        self._break_blocked: tuple[int, float] = (-1, float("-inf"))
         self._resyncs: dict[int, list[float]] = {}
         #: The last floor resync: (waypoint before it, its floor, when, where).
         self._last_resync: tuple[int, int, float, Position] | None = None
@@ -729,6 +743,8 @@ class Cavebot:
         self._talk_redone_at = float("-inf")
         #: ``boat``: the trip under way; how names are read (tests swap it).
         self._boat: BoatTrip | None = None
+        #: A ``bank`` / ``trade`` with an NPC name: the player stands by the NPC.
+        self._by_npc = False
 
         #: Why the route stopped on its own ("stuck", "lost", "goto_loop"),
         #: or None.
@@ -1235,6 +1251,12 @@ class Cavebot:
                 self.release_walk_key()
                 return
             wp = boat_target
+        elif wp.action in ("bank", "trade") and wp.label and has_tile(wp) and not self._by_npc:
+            npc_target = self._find_shop_npc(wp, pos, now)
+            if npc_target is None:
+                self.release_walk_key()
+                return
+            wp = npc_target
         if (
             wp.action == "step"
             and (pos.x, pos.y, pos.z) == (wp.x, wp.y, wp.z)
@@ -1246,7 +1268,7 @@ class Cavebot:
             # off (Tainted Caves hole 32718,31846, 2026-11-26): stand still first.
             self.release_walk_key()
             return
-        if (wp.action in HAND_ACTIONS and not has_tile(wp)) or (
+        if (wp.action in HAND_ACTIONS and (not has_tile(wp) or self._by_npc)) or (
             wp.action in (*HAND_ACTIONS, "step") and self._stepped(wp, pos, now)
         ):
             self.release_walk_key()
@@ -1446,7 +1468,7 @@ class Cavebot:
         self._talk = None
         self._blocked_wait = False
         self._talk_stand = None
-        self._boat = None
+        self._boat, self._by_npc = None, False
         self._resyncs.clear()
 
     def _halt(self, alarm: str) -> None:
@@ -1990,6 +2012,7 @@ class Cavebot:
             elif now >= self._trade_wait_until:
                 logger.info("cavebot: trade: no trade window, talking again")
                 self._trade_wait_until, self._sends_done = None, 0
+                self._boat, self._by_npc = None, False  # the NPC may have walked off
             return
         if op == "gold":
             frame = self._screen()
@@ -2174,7 +2197,7 @@ class Cavebot:
         now = self._clock()
         for index in range(self.route.current - 1, max(self.route.current - 3, -1), -1):
             wp = wps[index]
-            if wp.action != "script" or wp.label in ("targeting_off", "targeting_on"):
+            if wp.action != "script" or wp.label in _NO_WAY_SCRIPTS:
                 continue
             stand = next((w for w in reversed(wps[:index]) if has_tile(w)), None)
             if stand is None or stand.z != pos.z:
@@ -2194,6 +2217,32 @@ class Cavebot:
             self._target = self._retried_target = None
             return True
         return False
+
+    def _wait_after_break(self) -> bool:
+        """Just past a break script and the way is blocked (a player at the depot):
+        wait for it, ``_BREAK_WAIT`` seconds at most.
+
+        The break was run again instead, as a door script is: 7 more minutes
+        in the depot (2026-12-29 23:22).
+        """
+        wps, current = self.route.waypoints, self.route.current
+        if not any(
+            wp.action == "script" and wp.label in _BREAK_SCRIPTS
+            for wp in wps[max(current - 2, 0) : current]
+        ):
+            return False
+        now = self._clock()
+        index, since = self._break_blocked
+        if index != current or now - since > 2 * _BREAK_WAIT:  # a new one
+            self._break_blocked = (current, now)
+            logger.info(
+                "cavebot: [stuck: blocked-tile] the way out after the break is blocked, waiting"
+            )
+        elif now - since > _BREAK_WAIT:
+            return False
+        retry = now + random_delay(_BLOCKED_RETRY)
+        self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
+        return True
 
     def _stand_of_talk(self) -> int | None:
         """The tile waypoint before the ``say`` waypoints just passed, else None."""
@@ -2246,7 +2295,7 @@ class Cavebot:
 
         # doc: docs/prs/client-hotkeys.md#next-waypoint-when-stuck
         """
-        if self._redo_script(pos) or self._redo_talk(pos, walkable):
+        if self._wait_after_break() or self._redo_script(pos) or self._redo_talk(pos, walkable):
             return
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
@@ -2339,7 +2388,7 @@ class Cavebot:
         self._trade_at = self._trade_wait_until = None
         self._row_wait_until = None
         self._rebought_rows = set()
-        self._boat = None
+        self._boat, self._by_npc = None, False
         self._expected_z = None
         self._last_cmd = float("-inf")
         self._clicker.cancel()  # the pending click targeted the old waypoint
@@ -2427,21 +2476,7 @@ class Cavebot:
             self._talk_step(wp, now)
             return None
 
-        mapped = self._cost_map is not None and not self._cost_map.empty
-
-        def free(x: int, y: int, z: int) -> bool:
-            walkable = not mapped or self._map_walkable(x, y, z)
-            return walkable and self._blocked.get((x, y, z), 0.0) <= self._clock()
-
-        step = trip.step(
-            wp, pos, now,
-            settled=now - self._moved_at >= _VIEW_SETTLE,
-            screen=self._screen,
-            region=self._game_region,
-            free=free,
-        )  # fmt: skip
-        if step.busy:
-            self._last_move = now  # looking or sailing is not being stuck
+        step = self._trip_step(trip, wp, pos, now)
         if step.landed:
             logger.info("cavebot: boat: landed in %s at %s", wp.label, self._where())
             # A first landing can open a welcome window over the game view
@@ -2459,6 +2494,45 @@ class Cavebot:
             self._talk = talk_steps(self._npc_tab_hotkey, step.talk)
             self._talk_since, self._talk_wait, self._sends_done = now, float("-inf"), 0
         return step.walk
+
+    def _trip_step(self, trip: BoatTrip, wp: Waypoint, pos: Position, now: float) -> BoatStep:
+        """*trip*'s step for this tick."""
+        mapped = self._cost_map is not None and not self._cost_map.empty
+
+        def free(x: int, y: int, z: int) -> bool:
+            walkable = not mapped or self._map_walkable(x, y, z)
+            return walkable and self._blocked.get((x, y, z), 0.0) <= self._clock()
+
+        step = trip.step(
+            wp, pos, now,
+            settled=now - self._moved_at >= _VIEW_SETTLE,
+            screen=self._screen,
+            region=self._game_region,
+            free=free,
+        )  # fmt: skip
+        if step.busy:
+            self._last_move = now  # looking or sailing is not being stuck
+        return step
+
+    def _find_shop_npc(self, wp: Waypoint, pos: Position, now: float) -> Waypoint | None:
+        """Where a ``bank`` / ``trade`` waypoint with an NPC name walks: up to that
+        NPC, wherever it stands. None while it looks, and once it is there.
+
+        Etzel walks about his shop: from the waypoint's own sqm he was 5 sqm
+        away and never answered (Kazordoon 2026-12-30).
+        """
+        if self._boat is None:
+            npc = TravelNpc("npc", "", wp.label, wp.x, wp.y, wp.z)
+            self._boat = BoatTrip(npc, "", lines=("hi",))
+        step = self._trip_step(self._boat, wp, pos, now)
+        if step.failed:
+            logger.warning("cavebot: %s: %s, talking from here", wp.action, step.failed)
+        if step.failed or step.talk:
+            self._by_npc = True
+        # Walked to like a captain: reaching the waypoint's own sqm is not the talk.
+        return (
+            None if step.walk is None else Waypoint(step.walk.x, step.walk.y, step.walk.z, "boat")
+        )
 
     # doc: docs/prs/depot.md#deposit-waypoint
     def _open_locker(self, now: float) -> None:

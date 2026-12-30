@@ -23,6 +23,14 @@ from moonlight.cavebot.route_plan import (
     route_warnings,
     spawn_points,
 )
+from moonlight.cavebot.world_map import (
+    Mismatch,
+    WorldKinds,
+    item_kind,
+    load_world_kinds,
+    mismatches,
+    pack,
+)
 
 YELLOW = (0, 255, 255)
 
@@ -90,6 +98,22 @@ def test_route_links_are_door_scripts_and_boat_talks() -> None:
     assert route_links(route) == [
         Link((10, 10, 7), (70, 11, 9), ("script door_down",)),
         Link((200, 11, 9), (200, 200, 9), ("say yes",)),
+    ]
+
+
+def test_switching_scripts_are_no_way_anywhere() -> None:
+    # 2026-12-30: "stand on the Yalahar ship, ring_on, targeting_on, a forest near
+    # Carlin" was learned as a way, and Middle Spike's trip had no boat in it.
+    route = [
+        Waypoint(32815, 31278, 5, "stand"),
+        Waypoint(0, 0, 0, "script", "ring_on"),
+        Waypoint(0, 0, 0, "script", "targeting_on"),
+        Waypoint(32463, 31710, 7),
+    ]
+    assert route_links(route) == []
+    door = Waypoint(0, 0, 0, "script", "door_down")
+    assert route_links([route[0], route[1], door, route[3]]) == [
+        Link((32815, 31278, 5), (32463, 31710, 7), ("script door_down",))
     ]
 
 
@@ -196,3 +220,47 @@ def test_ring_and_targeting_switches_follow_the_hunt_rule(tmp_path: Path) -> Non
     # a hunt that never goes to town needs no off on the way out
     no_town = _scripts("targeting_off", "ring_off", "|", "ring_on", "targeting_on", town=False)
     assert route_warnings(no_town, cost) == []
+
+
+def test_the_world_map_names_a_way_up_before_it_is_guessed(tmp_path: Path) -> None:
+    # Below the Kazordoon depot the stairs were guessed a ladder and clicked for 30 s.
+    cost = _map(tmp_path, {7: [(20, 20)], 8: [(20, 20)]})
+    world = WorldKinds(pack(np.array([20]), np.array([20]), np.array([8])), np.array([0]))
+    up = (20, 20, 8)
+
+    def kinds(floors: FloorMap) -> list[tuple[str, bool]]:
+        return [(c.kind, c.known) for c in floors.changes_at(*up) if c.to[2] == 7]
+
+    assert kinds(FloorMap(cost, {})) == [("ladder", False)]
+    assert kinds(FloorMap(cost, {}, world=world)) == [("stairs", False)]
+    assert kinds(FloorMap(cost, {up: "rope"}, world=world)) == [("rope", True)]
+
+
+def test_what_is_used_is_a_ladder_and_what_is_walked_onto_is_stairs(tmp_path: Path) -> None:
+    assert item_kind(1947, ["avoid", "unmovable"]) == "stairs"
+    assert item_kind(1948, ["unmovable", "usable"]) == "ladder"
+    assert item_kind(17238, ["unmovable", "usable"]) == "rope"
+    assert item_kind(386, ["light", "unmovable", "usable"]) == "rope"
+    assert item_kind(429, ["unmovable"]) is None
+    assert load_world_kinds(tmp_path / "none.npz") is None
+
+
+def test_stairs_ladder_and_rope_are_what_the_world_map_says(tmp_path: Path) -> None:
+    spots = [(20, 20, 0), (30, 20, 1), (31, 21, 0), (40, 20, 2)]  # x, y, kind on floor 8
+    x, y, kinds = (np.array(v) for v in zip(*spots, strict=True))
+    world = WorldKinds(pack(x, y, np.full(4, 8)), kinds)
+    route = [
+        Waypoint(20, 20, 8, "ladder"), Waypoint(20, 21, 7),  # stairs
+        Waypoint(30, 20, 8, "stairs"), Waypoint(0, 0, 0, "script", "ring_on"),
+        Waypoint(30, 21, 9),  # down on a ladder: the hole beside it
+        Waypoint(40, 20, 8, "stairs"), Waypoint(40, 21, 9),  # down on a rope spot, no hole
+        Waypoint(50, 20, 8, "ladder"), Waypoint(50, 21, 7),  # the map does not know it
+    ]  # fmt: skip
+    assert mismatches(route, world, {}) == [
+        Mismatch(0, "stairs", ((20, 20, 8), "stairs")),
+        Mismatch(2, "ladder", ((31, 21, 8), "stairs")),
+        Mismatch(5, "rope", None),
+    ]
+    assert mismatches(route[:2], world, {(20, 20, 8): "ladder"}) == []  # the game wins
+    warnings = route_warnings(Route("r", "", route), _map(tmp_path, {}), None, world)
+    assert sum("on the world map" in w for w in warnings) == 3

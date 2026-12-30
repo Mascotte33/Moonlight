@@ -30,6 +30,7 @@ from typing import Any
 from moonlight.cavebot.floor_changes import FLOOR_KIND_ACTIONS, load_confirmed
 from moonlight.cavebot.pathing import WALK_STEPS, CostMap
 from moonlight.cavebot.route import Route, RouteError, RouteFileLoader, Waypoint, has_tile
+from moonlight.cavebot.world_map import WorldKinds, load_world_kinds, mismatches
 
 __all__ = [
     "CITY_DEPOTS", "FLOOR_KINDS", "PICTURES_DIR", "SPAWNS_FILE", "SPAWNS_URL", "FloorChange",
@@ -352,6 +353,12 @@ def known_floor_targets() -> dict[Spot, int]:
     return {spot: to_z for (spot, kind), to_z in load_confirmed().items() if kind in FLOOR_KINDS}
 
 
+#: Scripts that only switch something in the bot. Learned as a way, "ring_on,
+#: targeting_on" led from the Yalahar ship to a forest near Carlin with no boat,
+#: and every route built after it got that leg (owner 2026-12-30).
+SWITCH_SCRIPTS = frozenset({"ring_on", "ring_off", "targeting_on", "targeting_off"})
+
+
 # doc: docs/prs/city-travel.md#links
 def route_links(waypoints: list[Waypoint]) -> list[Link]:
     """The door scripts and boat talks of a route: hand actions after which
@@ -361,6 +368,8 @@ def route_links(waypoints: list[Waypoint]) -> list[Link]:
     actions: list[str] = []
     labels = {wp.label: i for i, wp in enumerate(waypoints) if wp.action == "label"}
     for wp in waypoints:
+        if wp.action == "script" and wp.label in SWITCH_SCRIPTS:
+            continue  # moves nobody
         if wp.action in LINK_ACTIONS:
             actions.append(f"{wp.action} {wp.label}".strip())
             if has_tile(wp):
@@ -398,7 +407,7 @@ def load_floor_map(map_dir: Path, routes_dir: Path) -> FloorMap:
         for link in route_links(route.waypoints):
             if link not in links.setdefault(link.at, []):
                 links[link.at].append(link)
-    return FloorMap(cost, known_floor_kinds(), links, known_floor_targets())
+    return FloorMap(cost, known_floor_kinds(), links, known_floor_targets(), load_world_kinds())
 
 
 def parse_spot(text: str) -> Spot:
@@ -416,12 +425,15 @@ class FloorMap:
         known: dict[Spot, str],
         links: dict[Spot, list[Link]] | None = None,
         known_to: dict[Spot, int] | None = None,
+        world: WorldKinds | None = None,
     ) -> None:
         self.cost = cost
         self.known = known
         self.links = links or {}
         #: The floor a confirmed floor change leads to (data/floor_changes.csv).
         self.known_to = known_to or {}
+        #: What the world map says a floor change is, for one not confirmed yet.
+        self.world = world
         self.changes_at = cache(self._changes_at)
 
     def walkable(self, x: int, y: int, z: int) -> bool:
@@ -442,7 +454,8 @@ class FloorMap:
                 to = self._nearest_walkable(x, y, z + dz)  # a hole is yellow only once dug
             if to is None:
                 continue
-            guess = "stairs" if dz > 0 else "ladder"
+            # A ladder and a rope spot only go up; walked-onto stairs go both ways.
+            guess = "stairs" if dz > 0 else (self.world and self.world.get(x, y, z)) or "ladder"
             out.append(FloorChange((x, y, z), to, kind or guess, kind is not None))
         return tuple(out)
 
@@ -512,14 +525,31 @@ class FloorMap:
 
 # doc: docs/prs/route-tools.md#route-lint
 def route_warnings(
-    route: Route, cost: CostMap, confirmed: dict[tuple[Spot, str], int] | None = None
+    route: Route,
+    cost: CostMap,
+    confirmed: dict[tuple[Spot, str], int] | None = None,
+    world: WorldKinds | None = None,
 ) -> list[str]:
     """What a hand-built route gets wrong beyond the legs (the loader checks labels).
 
     With *confirmed* (``data/floor_changes.csv``) every floor change the bot has
-    not taken in the game yet is named: watch it on the route's first run.
+    not taken in the game yet is named: watch it on the route's first run. With
+    *world* a stairs, ladder or rope that is something else on the map is named.
     """
     out = []
+    if world is not None:
+        taken = {spot: kind for spot, kind in confirmed or {} if kind in FLOOR_KINDS}
+        for miss in mismatches(route.waypoints, world, taken):
+            wp = route.waypoints[miss.index]
+            hint = (
+                "no way down there, find the right sqm"
+                if miss.right is None
+                else 'run "tools/world_map.py fix"'
+            )
+            out.append(
+                f"waypoint {miss.index + 1}: {wp.action} at ({wp.x}, {wp.y}, {wp.z}) "
+                f"is {miss.kind} on the world map: {hint}"
+            )
     if confirmed is not None:
         for i, wp in enumerate(route.waypoints):
             if wp.action in FLOOR_KIND_ACTIONS and ((wp.x, wp.y, wp.z), wp.action) not in confirmed:

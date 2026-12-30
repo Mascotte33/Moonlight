@@ -4,11 +4,15 @@
 
 from __future__ import annotations
 
+import importlib.util
+from collections.abc import Generator
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from moonlight.cavebot.route import Route, Waypoint
 from moonlight.core.safety import RateLimitedInput, RateLimiter
 from moonlight.core.state import WorldState
 from moonlight.hardware.input import FakeInput
@@ -619,3 +623,63 @@ def test_pick_right_fails_when_the_floor_never_changes(tmp_path: Path) -> None:
     r, inp = _run_pick(tmp_path, drops=False)
     assert "still on floor 9" in r.failed["s"]
     assert inp.sent_lines.count("K f11") == 2
+
+
+def test_blessings_done_goes_back_to_the_profile_died_on(tmp_path: Path) -> None:
+    path = Path(__file__).parent.parent / "scripts" / "blessings_done.py"
+    spec = importlib.util.spec_from_file_location("blessings_done", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    r = ScriptRunner(tmp_path)
+    r.profiles_dir, r.died_on_file = tmp_path, tmp_path / "died_on.txt"
+    (tmp_path / "Hunt.json").write_text("{}")
+    switched: list[str] = []
+    r.switch_profile = switched.append
+
+    route = Route(name="Hunt")
+    attach(r, cavebot=SimpleNamespace(route=route))
+    r.profile_name = lambda: "Hunt"
+    r.note_death()
+    r.profile_name = lambda: "Blessings"  # a death on the tour keeps the hunt
+    tour = Route(name="Tour", waypoints=[Waypoint(0, 0, 0, "script", "blessings_done")])
+    attach(r, cavebot=SimpleNamespace(route=tour))
+    r.note_death()
+
+    missing: list[str] | None = ["Fire of the Suns"]
+
+    def look(_bot: Bot) -> Generator[object, None, list[str] | None]:
+        yield from ()
+        return missing
+
+    module.missing_blessings = look  # type: ignore[attr-defined]
+    assert next(module.run(Bot(r))) == 60 and not switched  # one missing: it waits
+    missing = []
+    assert list(module.run(Bot(r))) == [module.SWITCH_SECONDS]
+    assert switched == ["Hunt"] and not r.died_on_file.exists()
+    hold = module.run(Bot(r))  # nothing noted now: it waits
+    assert [next(hold), next(hold)] == [60, 60] and switched == ["Hunt"]
+
+
+def test_blessing_potions_shops_until_there_are_80_of_both(tmp_path: Path) -> None:
+    path = Path(__file__).parent.parent / "scripts" / "blessing_potions.py"
+    spec = importlib.util.spec_from_file_location("blessing_potions", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    r = ScriptRunner(tmp_path)
+    route = Route(name="Tour", waypoints=[Waypoint(0, 0, 0, "label", "BuyPotions")])
+    attach(r, cavebot=SimpleNamespace(route=route))
+    counts: dict[str, int | None] = {"health": 83, "mana": 79}
+    r.potion_counts = lambda: counts
+
+    def shops() -> bool:
+        return any(isinstance(step, list) for step in module.run(Bot(r)))
+
+    assert shops() and shops()  # two trips
+    assert next(module.run(Bot(r))) == 60  # then it stays in town
+    counts["mana"] = None
+    assert shops()  # not read before the first trip: shop
+    assert not shops()  # not read after it: go
+    counts["mana"] = 80
+    assert not shops() and not r.memory

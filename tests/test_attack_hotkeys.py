@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from moonlight.core.state import Monster, Position, WorldState
 from moonlight.hardware.input import FakeInput
-from moonlight.targeting.attack_hotkeys import AttackHotkeys, AttackPress
+from moonlight.targeting.attack_hotkeys import AttackHotkeys, AttackPress, PremiumAttack
 from moonlight.targeting.targeting import AreaRule, MonsterRow, TargetingConfig, target_slot
 
 #: The 8 slots around the player's (7, 5).
@@ -176,3 +176,42 @@ def test_a_press_the_rate_limit_drops_starts_no_cooldown() -> None:
     keys.send("F6", Busy(), 0.0)
     press = keys.decide(state, MonsterRow(name="witch"), 0.1)
     assert press is not None and press.hotkey == "F6"  # tried again at once
+
+
+def test_a_premium_character_attacks_with_its_own_key_and_mana() -> None:
+    now, playing = [0.0], ["Rich Knight"]
+    premium = PremiumAttack(
+        lambda: playing[0], "Rich Knight, Other One", "F5", 115, clock=lambda: now[0]
+    )
+    rules = (
+        AreaRule("F6", minimum_mana=40, cooldown_ms=6000),
+        AreaRule("F9", kind="wave", minimum_mana=300),
+    )
+    config = TargetingConfig(area_rules=rules, attack_cooldown_ms=0)
+    attack = AttackHotkeys(config, premium=premium)
+    row = MonsterRow(name="rat")
+    assert attack.decide(state(AROUND[:1], mana=114), row, 0.0) is None
+    assert attack.decide(state(AROUND[:1], mana=115), row, 0.0) == AttackPress("F5")
+    attack.send("F5", FakeInput(), 0.0)
+    assert attack.decide(state(AROUND[:1], mana=200), row, 5.9) is None  # the rule's cooldown
+    playing[0], now[0] = "Free Knight", 6.0  # the next account of the rotation
+    assert attack.decide(state(AROUND[:1], mana=40), row, 20.0) == AttackPress("F6")
+
+
+def test_without_a_premium_key_or_name_nothing_changes() -> None:
+    rule = AreaRule("F6", minimum_mana=40)
+    for names, key in (("", "F5"), ("Rich Knight", "")):
+        assert PremiumAttack(lambda: "Rich Knight", names, key, 115).rule(rule) == rule
+
+
+def test_hurt_an_attack_leaves_the_heal_spell_its_mana_and_none_goes_at_half_hp() -> None:
+    rule = AreaRule(hotkey="F5", minimum_monsters=1, minimum_mana=115)
+    attack = AttackHotkeys(TargetingConfig(area_rules=(rule,)), heal_mana=60)
+    s = state(((8, 5),), mana=150)
+    for hp, goes in ((95.0, True), (80.0, False), (0.0, True)):  # 0: HP not read
+        s.hp_percent = hp
+        assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp
+    s.mp_points = 300
+    for hp, goes in ((80.0, True), (50.0, False), (19.0, False)):
+        s.hp_percent = hp
+        assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp

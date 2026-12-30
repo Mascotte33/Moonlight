@@ -828,3 +828,20 @@ def test_follow_walks_at_once_when_one_creature_shows_the_hp() -> None:
     s.creature_hp_percents = (60.0, 100.0)
     action = targeting.decide(s, 0.0)
     assert action is not None and action.step == (1, 0)
+
+
+def test_a_new_target_past_the_chase_steps_is_left_and_the_fought_one_followed() -> None:
+    # 2026-12-30: a 10-step chase off the route ended among ten monsters.
+    far = Monster("Wolf", 100.0, name_hash="w", battle_list_row=0)
+    config = TargetingConfig(monsters=(MonsterRow(name="Wolf"),), chase_steps=4)
+    targeting = TargetingDecision(config, wall=lambda _x, _y, _z: False)
+    s = WorldState(monsters=[far], position=Position(100, 100, 7))
+    s.creature_slots, s.creature_hp_percents = ((13, 5),), (100.0,)  # 6 tiles away: 5 steps
+    assert targeting.decide(s, 0.0) is None
+    assert not targeting.fight_in_range(s, 0.0)  # the route goes on
+    s.creature_slots = ((12, 5),)  # 4 steps
+    action = targeting.decide(s, 0.1)
+    assert action is not None and action.kind == "select"
+    s.selected_target, s.creature_slots = far, ((13, 5),)  # it runs
+    targeting.decide(s, 0.2)
+    assert targeting.fight_in_range(s, 0.2) and not targeting.is_unreachable(far)

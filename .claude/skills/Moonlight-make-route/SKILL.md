@@ -9,6 +9,13 @@ Make the route `"<HuntName> <min>-<max>"` (the name carries the level range that
 `cavebot_rotate` reads). The order of its parts is `data/waypoints/route_steps.txt`:
 0 point 0, 1 hunt, 2 check, 3 to town, 4 refill, 5 back, 6 before use.
 
+**Rule: stairs, ladder or rope is looked up, never guessed and never asked.** The world map knows it:
+`python tools/world_map.py fix "<Name> <min>-<max>"` after every change to a route sets each one right,
+and `python tools/map.py check` fails on one that is not. A spot confirmed in the game
+(`data/floor_changes.csv`) wins over the map. Look at a place with the game's own pictures:
+`python tools/world_map.py open --at x,y,z`. Ask the owner only where the map knows nothing, or a
+route goes down on a ladder or rope spot with no hole beside it.
+
 ## 0. Fast path: a first draft from the spawn data
 
 For a hunt that is a known spawn (`python tools/map.py monsters <Monster>` names its place),
@@ -19,7 +26,8 @@ python tools/make_hunt.py hunt.json --report made.json
 python tools/floor_pictures.py show "<Name> <min>-<max>"    # numbered pictures in logs/floors/
 ```
 
-Send the pictures with `SendUserFile` and ask per picture "stairs, ladder, rope or step?" (the
+Run `python tools/world_map.py fix "<Name> <min>-<max>"` first; only for what it cannot settle, send
+the pictures with `SendUserFile` and ask per picture "stairs, ladder, rope or step?" (the
 owner answers "picture 3: ladder"); apply with `python tools/floor_pictures.py set ROUTE N KIND
 [KEY]`. Then step 4 (check). The route's Works mark stays `?` until the owner ran it; they set it
 in the Rotation tab or `python tools/route_status.py set "<Profile>" works`. Use steps 1-3 when
@@ -77,7 +85,7 @@ map-sized), show the owner the route:
 
 - the whole route: `python tools/map.py show "<Name> <min>-<max>" --floor Z`, one picture per
   floor it uses (`--out logs/grill/route_<Z>.png`), sent with `SendUserFile`;
-- each `# guess` floor change: an `area` picture of its sqm and the question "stairs, ladder,
+- each `# guess` floor change the world map does not know (rule at the top): an `area` picture of its sqm and the question "stairs, ladder,
   rope, shovel or step on it?" with your guess as the recommended answer.
 
 Fix what the owner says with `route.py insert|move|delete` and show the changed floor again.

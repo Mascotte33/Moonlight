@@ -157,6 +157,13 @@ names; other items on the list stay as they are. The level is read from the open
 Skills window at each refill check and before buying; unread before buying means
 normal potions. With the two keys empty nothing changes.
 
+Premium characters can attack with their own key (spells a free account cannot cast):
+in the Settings tab name them in "Premium characters" (`Name, Other Name`) and fill in
+"Premium attack hotkey" and "Premium attack needs mana" (config keys
+`premium_characters`, `premium_attack_hotkey`, `premium_attack_mana`). They press it in
+place of the key of every "around me" area rule, in every profile; the others keep the
+rule's key. Who plays is read from the Tibia window's title.
+
 To play several accounts in turn (stamina switch): write a text file with
 one account per line, `login password` (an email login is fine: letters,
 digits and `@ . - _`, US keyboard layout in Windows; blank lines
@@ -237,6 +244,28 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 4. **Refill trip**: `label GoToRefill`, `script ring_off`, `script targeting_off`, the walk to town.
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
+
+### Blessing tour: only what was lost, then the old profile again
+
+Three scripts for a blessing route run from its own profile:
+
+- `script blessings_check` at point 0 reads Tibia's Blessings window. Nothing missing: `goto Done`.
+  Only Twist of Fate missing (killed by players) in the Thais temple: `goto TwistOfFate`. Anything
+  else (killed by monsters), or not readable: the whole tour.
+- `script blessing_potions` where the tour leaves town: with under 80 health or 80 mana potions
+  (strong ones from level 50) it jumps to `label BuyPotions`, the walk to a shop and back to the
+  script. Still too few after two trips: the character stays in town.
+- `script blessings_done` at the end reads the window again. All there: back to the profile the
+  character last died on (noted in `data/died_on.txt`), from point 0. One missing: an alert, and
+  the character waits there.
+
+### Staying alive in a fight
+
+- While a health potion is due, mana potions wait: the client takes one potion a second. One mana
+  potion goes after two health potions when there is too little mana for the heal spell.
+- At 50 % HP or less no attack key is pressed; below 90 % an attack leaves the heal spell's mana.
+- **Walk at most N steps to a new target** (Targeting tab, per profile, 0 = any distance): a monster
+  further off is left until the route comes near it. The one being fought is still followed.
 
 ### After a death: blessings, then the hunt again
 
@@ -373,6 +402,11 @@ otherwise it is a guess (down = stairs, up = ladder), marked `# guess`, so
 check those by hand. `block refill` prints `check GoToRefill`,
 `goto StartHunt`, the walk to the depot, bank and shop, and back; the hunt
 starts with `label StartHunt` and the route needs a buy list for `trade`.
+
+A `trade` or `bank` waypoint may have the NPC's name as its label
+(`32629 31918 5 trade Etzel`): the bot then finds that NPC on screen and walks up to
+it, as near as it can get, before it talks, and again when the NPC walks off. Without
+a name it talks from the waypoint's own sqm.
 
 On Linux, also:
 

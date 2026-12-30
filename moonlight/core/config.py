@@ -264,6 +264,12 @@ class BotConfig:
     strong_health_hotkey: str = field(default="", metadata=_MACHINE)
     strong_mana_hotkey: str = field(default="", metadata=_MACHINE)
     strong_potion_level: int = field(default=50, metadata=_MACHINE)
+    #: The premium characters, "Name, Other Name": they press this key in place of
+    #: every "around me" area rule's own, for spells a free account cannot cast.
+    premium_characters: str = field(default="", metadata=_MACHINE)
+    premium_attack_hotkey: str = field(default="", metadata=_MACHINE)
+    #: Mana points it needs, in place of the rule's own.
+    premium_attack_mana: int = field(default=115, metadata=_MACHINE)
     #: Kept values of modules that are off, by module name (T0.F1.K4).
     off: dict[str, Any] = field(default_factory=dict)
 
@@ -477,8 +483,10 @@ class BotConfig:
             raise ConfigError(f"route_status: {self.route_status!r} is not one of {ROUTE_STATUSES}")
         if isinstance(self.strong_potion_level, bool) or self.strong_potion_level < 1:
             raise ConfigError("strong_potion_level must be 1 or more")
+        if isinstance(self.premium_attack_mana, bool) or self.premium_attack_mana < 0:
+            raise ConfigError("premium_attack_mana must be 0 or more mana points")
         try:
-            for name in ("strong_health_hotkey", "strong_mana_hotkey"):
+            for name in ("strong_health_hotkey", "strong_mana_hotkey", "premium_attack_hotkey"):
                 if getattr(self, name):
                     check_hotkey(getattr(self, name), name)
             GameLoop._validate_config(self.loop)

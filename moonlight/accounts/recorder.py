@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +29,7 @@ __all__ = [
     "login_watchers",
     "playing_login",
     "record_characters",
+    "record_rewards",
     "stamina_recorder",
 ]
 
@@ -50,6 +51,20 @@ def playing_login(path: Path | None) -> str | None:
     except ValueError:
         return None
     return accounts[load_playing(len(accounts))].login
+
+
+def record_rewards(login: str, claimed: int, info_file: Path = INFO_FILE) -> None:
+    """Save that the account *login* took *claimed* calendar rewards today."""
+    try:
+        update_info(
+            login,
+            info_file,
+            last_reward=date.today(),
+            last_result=f"ok, {claimed} claimed",
+            seen_at=datetime.now(UTC),
+        )
+    except OSError as exc:
+        log.warning("accounts: the reward was not saved: %s", exc)
 
 
 def stamina_recorder(

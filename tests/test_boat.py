@@ -302,6 +302,51 @@ def test_npc_waypoint_says_its_lines_to_the_npc_and_goes_on(
     assert sim.route.current == 1 and sim.bot.alarm is None
 
 
+def _typed(sim: Sim) -> str:
+    keys = [line[2:] for line in sim.fake.sent_lines if line.startswith("K ")]
+    return "".join(k for k in keys if len(k) == 1)
+
+
+def test_an_npc_behind_a_counter_is_talked_to_over_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Lokur, Kazordoon 2026-12-30: no sqm next to him can be walked to.
+    npc = Waypoint(100, 100, 7, "npc", "Captain Bluebear: ticket, yes")
+    sim, seen, _ = _boat_sim(monkeypatch, tmp_path, Position(100, 100, 7), npc)
+    seen["captain"] = (97, 100, 7)
+    far = 100.0
+    for y in range(90, 111):  # the counter
+        sim.bot._blocked[98, y, 7] = sim.bot._blocked[99, y, 7] = far
+    run_until(sim, 12)
+    assert _typed(sim) == "hiticketyes" and sim.route.current == 1
+
+
+def test_a_trade_with_a_name_walks_up_to_the_npc_wherever_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Etzel, Kazordoon 2026-12-30: 5 sqm from the waypoint's sqm he never answered.
+    shop = Waypoint(100, 100, 7, "trade", "Captain Bluebear")
+    sim, seen, clicker = _boat_sim(monkeypatch, tmp_path, Position(100, 100, 7), shop)
+    window: list[tuple[int, int] | None] = [None]
+    monkeypatch.setattr(cb, "find_picture", lambda frame, path: window[0])
+    seen["captain"] = (95, 100, 7)
+    run_until(sim, 1.5)
+    assert clicker.clicks and _typed(sim) == ""  # on the waypoint, too far to talk
+    sim.pos = Position(96, 100, 7)
+    run_until(sim, 6)
+    assert _typed(sim).startswith("hitrade")
+    seen["captain"] = (92, 100, 7)  # he walks off before he opens the shop
+    run_until(sim, 25)
+    talked = _typed(sim).count("trade")
+    run_until(sim, 32)
+    assert _typed(sim).count("trade") == talked  # he is walked after, not talked to from afar
+    sim.pos = Position(93, 100, 7)
+    window[0] = (700, 400)
+    run_until(sim, 50)
+    assert _typed(sim).count("trade") == talked + 1
+    assert sim.route.current == 1 and sim.bot.alarm is None
+
+
 @pytest.mark.parametrize(
     ("label", "talk"),
     [

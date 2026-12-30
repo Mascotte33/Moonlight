@@ -409,7 +409,8 @@ def test_reconfigure_swaps_only_changed_modules() -> None:
     assert loop.reconfigure(new)
     assert loop.modules.healing is not old.healing
     assert loop.modules.targeting is old.targeting
-    assert loop.modules.attack_hotkeys is old.attack_hotkeys
+    # Attacks leave the heal spell its mana: they take the new healing rules too.
+    assert loop.modules.attack_hotkeys is not old.attack_hotkeys
     assert loop.modules.alarms is old.alarms
 
 

@@ -48,6 +48,9 @@ _SEARCH_TIMEOUT = 30.0
 _NEAR_HOME = 2
 #: Sqm from the captain's home sqm that count as sailed, wherever the trip landed.
 _SAILED_SQM = 30
+#: An NPC hears a talk from this many sqm: one behind a counter is talked to from
+#: the nearest sqm the player can get to (Etzel and Lokur, Kazordoon 2026-12-30).
+_HEARS = 3
 #: Seconds between two reads of the names on screen while a boat waypoint runs.
 _RELOOK = 0.5
 #: Screenshots of a failed boat trip (bot.log names each).
@@ -185,14 +188,17 @@ class BoatTrip:
                 return BoatStep(failed=f"{self.captain.name} not found on screen", busy=True)
             return BoatStep(busy=True)  # looking around is not being stuck
         cx, cy, cz = self._captain_tile
-        if cz == pos.z and max(abs(cx - pos.x), abs(cy - pos.y)) <= 1:
+        away = max(abs(cx - pos.x), abs(cy - pos.y))
+        stand = self._stand(pos, free) if away > 1 and cz == pos.z else None
+        if cz == pos.z and (
+            away <= 1 or (stand is None and away <= _HEARS)
+        ):  # no nearer sqm to walk to
             logger.info("cavebot: boat: next to %s at %s,%s, talking", self.captain.name, cx, cy)
             answers = ("yes", "yes") if self.captain.name in _ASKS_TWICE else ("yes",)
             return BoatStep(talk=self.lines or ("hi", self.destination, *answers))
         assert self._found_at is not None
         if now - self._found_at >= BOAT_TIMEOUT:
             return BoatStep(failed=f"could not get next to {self.captain.name}")
-        stand = self._stand(pos, free)
         if stand is None:
             return BoatStep()  # every sqm around him taken: look again
         return BoatStep(walk=Waypoint(*stand, "boat", self.destination))
@@ -234,15 +240,39 @@ class BoatTrip:
     def _stand(
         self, pos: Position, free: Callable[[int, int, int], bool]
     ) -> tuple[int, int, int] | None:
-        """The free sqm next to the captain nearest to the player."""
+        """The sqm the player can walk to that is nearest to the captain, then to
+        the player; None: the player stands on it, or none is near enough to talk."""
         assert self._captain_tile is not None
         cx, cy, cz = self._captain_tile
-        spots = [
-            (cx + dx, cy + dy, cz)
-            for dx in (-1, 0, 1)
-            for dy in (-1, 0, 1)
-            if (dx, dy) != (0, 0) and free(cx + dx, cy + dy, cz)
-        ]
-        if not spots:
+        near = {
+            s: max(abs(s[0] - cx), abs(s[1] - cy))
+            for s in _walkable_in_view(pos, free)
+            if s != self._captain_tile
+        }
+        here = (pos.x, pos.y, pos.z)
+        best = min(near.values(), default=_HEARS + 1)
+        if best > _HEARS or near.get(here) == best:
             return None
-        return min(spots, key=lambda s: (max(abs(s[0] - pos.x), abs(s[1] - pos.y)), s))
+        return min(
+            (s for s, away in near.items() if away == best),
+            key=lambda s: (max(abs(s[0] - pos.x), abs(s[1] - pos.y)), s),
+        )
+
+
+def _walkable_in_view(
+    pos: Position, free: Callable[[int, int, int], bool]
+) -> set[tuple[int, int, int]]:
+    """The sqm on screen the player can walk to, its own included (a sqm behind a
+    counter is free but out of reach)."""
+    start = (pos.x, pos.y, pos.z)
+    seen, todo = {start}, [start]
+    while todo:
+        x, y, z = todo.pop()
+        for spot in ((x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z)):
+            on_screen = (
+                abs(spot[0] - pos.x) <= PLAYER_SLOT[0] and abs(spot[1] - pos.y) <= PLAYER_SLOT[1]
+            )
+            if on_screen and spot not in seen and free(*spot):
+                seen.add(spot)
+                todo.append(spot)
+    return seen

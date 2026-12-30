@@ -54,6 +54,7 @@ from moonlight.cavebot.route_plan import (
     route_places,
     route_warnings,
 )
+from moonlight.cavebot.world_map import load_world_kinds
 from moonlight.core.wiring import CLIENT_MINIMAP_DIR, MAP_DIR, walk_map_walkable
 from moonlight.gui.loop_factory import load_real_config
 
@@ -142,7 +143,8 @@ def _check(name: str) -> bool:
     for i, j in bad:
         a, b = route.waypoints[i], route.waypoints[j]
         print(f"leg {i + 1} -> {j + 1}: ({a.x}, {a.y}, {a.z}) -> ({b.x}, {b.y}, {b.z}) no path")
-    warnings = route_warnings(route, CostMap(MAP_DIR / "cost"), load_confirmed())
+    cost = CostMap(MAP_DIR / "cost")
+    warnings = route_warnings(route, cost, load_confirmed(), load_world_kinds())
     for warning in warnings:
         print(warning)
     print(f"{len(bad)} bad legs, {len(warnings)} warnings, one round {loop_sqm(route)} sqm")
