@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -43,6 +44,9 @@ class RefillConfig:
 # doc: docs/prs/potion-count.md#last-read
 #: Potions a count may grow by between two checks with no refill (loot).
 LOOT_MARGIN = 10
+#: A count that does not read is looked at again this often, this many seconds apart.
+LOOKS_AGAIN = 3
+LOOK_AGAIN_WAIT = 0.7
 
 
 def supplies_low(
@@ -50,6 +54,7 @@ def supplies_low(
     grab: Callable[[], np.ndarray] | None,
     pressed: Callable[[], dict[str, int]] | None = None,
     tier: PotionTier | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Callable[..., bool] | None:
     """The cavebot's cap and potion refill trigger, or None when all are off.
 
@@ -117,6 +122,16 @@ def supplies_low(
             if tier is not None:
                 tier.refresh()
             counts = counter.counts()
+            needed = [_kind(field) for field, name, _ in checks if name != "cap"]
+            # On the cavebot's worker only (a frame was given): one look that
+            # did not read sent the bot to town in the middle of a hunt
+            # (2026-12-30 03:03).
+            for _ in range(LOOKS_AGAIN if getattr(given, "frame", None) is not None else 0):
+                if all(counts[kind] is not None for kind in needed):
+                    break
+                sleep(LOOK_AGAIN_WAIT)
+                given.frame = grab()
+                counts = counter.counts()
             for kind in ("health", "mana"):
                 got[f"refill.{kind}_potions_below"] = (counts[kind], counter.crops.get(kind))
         presses = pressed()

@@ -248,3 +248,44 @@ def test_a_count_that_grew_with_no_refill_is_a_misread(
     presses["mana"] = 30
     counts[0] = 270
     assert not low()
+
+
+def test_a_slot_two_pictures_know_counts_once(tmp_path: Path) -> None:
+    # 2026-12-29 23:30: no mana potions, 180 bought, "mana 360": the slot's
+    # "empty" picture, found before the shop, read the new count a second time.
+    empty, full = slot(1, ""), slot(2, "105")
+    for name, pic in (("p", full), ("p_empty", empty)):
+        save(tmp_path, "mana", pic)
+        (tmp_path / "mana" / "p.png").rename(tmp_path / "mana" / f"{name}.tmp")
+    for name in ("p", "p_empty"):
+        (tmp_path / "mana" / f"{name}.tmp").rename(tmp_path / "mana" / f"{name}.png")
+    frame = np.zeros((300, 400, 3), np.uint8)
+    h, w = empty.shape[:2]
+    frame[200 : 200 + h, 50 : 50 + w] = empty
+    counter = PotionCounter(lambda: frame, tmp_path)
+    assert counter.counts()["mana"] == 0
+    frame[200 : 200 + h, 50 : 50 + w] = full
+    assert counter.counts()["mana"] == 105
+    frame[200 : 200 + h, 50 : 50 + w] = empty
+    assert counter.counts()["mana"] == 0
+
+
+def test_a_check_on_the_worker_looks_again_before_it_goes_to_town(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-30 03:03: one unreadable look, "MP pots ? | refill".
+    from moonlight.perception import potions
+    from moonlight.refill.refill import LOOKS_AGAIN, RefillConfig, supplies_low
+
+    reads: list[int | None] = [None, None, 80]
+    monkeypatch.setattr(
+        potions.PotionCounter, "counts", lambda self: {"health": None, "mana": reads.pop(0)}
+    )
+    waits: list[float] = []
+    shot = np.zeros((10, 10, 3), np.uint8)
+    low = supplies_low(RefillConfig(mana_potions_below=60), lambda: shot, dict, sleep=waits.append)
+    assert low is not None
+    assert not low(shot) and len(waits) == 2
+    reads[:] = [None] * (1 + LOOKS_AGAIN)
+    low = supplies_low(RefillConfig(mana_potions_below=60), lambda: shot, dict, sleep=waits.append)
+    assert low is not None and low(shot) and not reads

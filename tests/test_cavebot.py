@@ -3076,6 +3076,32 @@ def test_a_blocked_way_past_a_door_script_runs_the_script_again(
     assert sim.bot._redo_script(here)
 
 
+def test_a_blocked_way_after_the_depot_break_waits_and_never_breaks_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 2026-12-29 23:22: a player stood next to the locker, the 7 minute break ran twice.
+    route = [
+        Waypoint(100, 100, 7, "deposit"),
+        Waypoint(0, 0, 0, "script", label="cavebot_rotate"),
+        Waypoint(0, 0, 0, "script", label="Depo_Break"),
+        walk(100, 104),
+        walk(100, 110),
+    ]
+    sim = Sim(route, Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    here = Position(100, 100, 7)
+    sim.route.current = 3
+    sim.bot._blocked = {(100, 101, 7): sim.now + 12.0}
+    assert not sim.bot._redo_script(here)
+    with caplog.at_level("INFO", logger="moonlight.cavebot.cavebot"):
+        sim.bot._skip_unreachable(here, lambda x, y, z: True)
+        assert sim.route.current == 3 and "after the break is blocked, waiting" in caplog.text
+        assert sim.bot._blocked[(100, 101, 7)] < sim.now + 12.0  # tried again soon
+        sim.now += 31.0
+        sim.bot._skip_unreachable(here, lambda x, y, z: True)
+    assert sim.route.current == 4  # waited long enough
+
+
 def test_a_blocked_way_far_from_the_script_stand_does_not_run_it_again() -> None:
     route = [
         Waypoint(100, 100, 7, "stand"),

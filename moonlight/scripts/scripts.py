@@ -233,6 +233,18 @@ class Bot:
         send = self._runner.input
         return [functools.partial(send.mouse_to, *point), functools.partial(send.click, side)]
 
+    @property
+    def sees_screen(self) -> bool:
+        """The bot can capture the client and click in it (:meth:`grab`, :meth:`click`)."""
+        clicker = self._runner.clicker
+        return self._runner.grab is not None and clicker is not None and clicker.absolute
+
+    def grab(self) -> np.ndarray:
+        """The client window now, RGB."""
+        if self._runner.grab is None:
+            raise RuntimeError("bot.grab needs a screen capture")
+        return np.ascontiguousarray(self._runner.grab())
+
     # doc: docs/prs/near-targeting.md#door-scripts
     def use_tile_next_to_player(self, direction: str, right: bool = True) -> list[Command]:
         """Right-click (use) the tile next to the player: "up", "down", "left", "right"

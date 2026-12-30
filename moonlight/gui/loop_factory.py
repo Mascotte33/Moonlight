@@ -840,6 +840,38 @@ def _login_first(cfg: BotConfig, capture: Any, backend: Any, log: Callable[[str]
         _login_failed = False
         raise
     _login_failed = False
+    _take_rewards(cfg, backend, log)
+
+
+def _take_rewards(cfg: BotConfig, backend: Any, log: Callable[[str], None]) -> None:
+    """Take the reward of the calendar the login opened, and close it. A failure
+    is only logged: the character is in the game."""
+    import mss
+    import numpy as np
+
+    from moonlight.accounts.recorder import record_rewards
+    from moonlight.core.wiring import _absolute_screen
+    from moonlight.perception.cursor import screen_cursor
+    from moonlight.scripts.login_calendar import run_now, take_rewards
+    from moonlight.scripts.rotation import load_accounts, load_playing
+
+    screen = _absolute_screen()
+    click = verified_click(backend, screen_cursor, screen)
+    region = dict(zip(("left", "top", "width", "height"), screen, strict=True))
+    try:
+        with mss.MSS() as sct:
+            claimed = run_now(
+                take_rewards(
+                    lambda: np.asarray(sct.grab(region))[..., 2::-1].copy(),  # BGRA to RGB
+                    lambda x, y: [lambda: click(x, y)],
+                    lambda key: [lambda: backend.press_combo(key)],
+                )
+            )
+        if claimed and cfg.rotation is not None and cfg.rotation.accounts_file is not None:
+            accounts = load_accounts(cfg.rotation.accounts_file, at_least=1)
+            record_rewards(accounts[load_playing(len(accounts))].login, claimed)
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        log(f"rewards: the calendar after the login failed: {exc!r}")
 
 
 #: A Start login that failed; the retries do not type the password again.

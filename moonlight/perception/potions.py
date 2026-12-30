@@ -311,25 +311,34 @@ class PotionCounter:
         unknown: set[str] = set()
         self.crops = {}
         strong = self._strong is not None and self._strong()
+        #: (kind, name, slot picture, matched)
+        found: list[tuple[str, str, tuple[int, int], np.ndarray, bool]] = []
         for kind, name, rgb, mask, weight in self._kinds:
             if kind != "spirit" and name.startswith(f"{kind}/strong_") != strong:
                 continue
             h, w = rgb.shape[:2]
             spot = self._find(frame, name, rgb, mask, weight)
-            if spot is not None:
-                x, y = spot
-                pic = frame[y : y + h, x : x + w].copy()
-                n = 0 if name.endswith("_empty") else read_count(pic)
-            elif name in self._slots:  # seen before: the stack changed its picture
+            matched = spot is not None
+            if spot is None:  # seen before: the stack changed its picture
                 # ponytail: trusts the slot still holds this potion; an item
                 # moved into it is read as the potion until the bot restarts.
-                x, y = self._slots[name]
-                pic = frame[y : y + h, x : x + w].copy()
-                n = read_count(pic)
-                if n is None:
-                    continue
-            else:
+                spot = self._slots.get(name)
+            if spot is not None:
+                x, y = spot
+                found.append((kind, name, spot, frame[y : y + h, x : x + w].copy(), matched))
+        # A slot counts once: with no potions before the shop its "empty" picture
+        # was found there, and after it both pictures read the new count (180
+        # bought read 360, 2026-12-29). The picture that matches now goes first.
+        found.sort(key=lambda f: (not f[4], f[1].endswith("_empty")))
+        read: list[tuple[int, int]] = []
+        for kind, name, (x, y), pic, matched in found:
+            h, w = pic.shape[:2]
+            if any(abs(x - rx) < w // 2 and abs(y - ry) < h // 2 for rx, ry in read):
                 continue
+            n = 0 if matched and name.endswith("_empty") else read_count(pic)
+            if n is None and not matched:
+                continue
+            read.append((x, y))
             if n is None:
                 _save_unknown(pic)
             for t in ("health", "mana") if kind == "spirit" else (kind,):

@@ -932,9 +932,10 @@ def build_modules(
             config.rotation, clock=clock or time.monotonic, window_title=config.window_title
         )
         if screen_grab is not None:
-            from moonlight.accounts.recorder import login_watchers
+            from moonlight.accounts.recorder import login_watchers, record_rewards
 
             rotation = m.scripts.rotation
+            rotation.on_rewards = record_rewards
             rotation.waiting_list, rotation.on_character_list = login_watchers(screen_grab)
     from moonlight.extras.extras import Extras, forget_ring, remembered_ring
 

@@ -342,6 +342,18 @@ _KEY_RETRY = 0.7
 _BLOCK_TTL = 12.0
 #: Times a script is run again in a minute when the way past it is blocked.
 _SCRIPT_REDOS = 3
+#: Scripts that open no way: a blocked way past them is not theirs to fix.
+_NO_WAY_SCRIPTS = frozenset(
+    {
+        "targeting_off", "targeting_on", "ring_off", "ring_on", "account_rotate",
+        "cavebot_rotate", "Depo_Break", "Rest_Break",
+    }
+)  # fmt: skip
+#: Breaks (minutes long): someone may stand in the way after one. The blocked
+#: tiles are tried again for this many seconds before the route goes elsewhere,
+#: which could lead back through the break.
+_BREAK_SCRIPTS = frozenset({"Depo_Break", "Rest_Break"})
+_BREAK_WAIT = 30.0
 #: Times a ``trade`` is done again when the potions are still at the refill trigger.
 _SHOP_REDOS = 2
 #: Reads of the potion counts after a ``trade`` (one a second) before it goes on unread.
@@ -643,6 +655,8 @@ class Cavebot:
         self._unreachable_skips: dict[int, list[float]] = {}
         #: Waypoint index of a script -> when it was run again after a block.
         self._script_redos: dict[int, list[float]] = {}
+        #: The waypoint blocked right after a break script, and since when.
+        self._break_blocked: tuple[int, float] = (-1, float("-inf"))
         self._resyncs: dict[int, list[float]] = {}
         #: The last floor resync: (waypoint before it, its floor, when, where).
         self._last_resync: tuple[int, int, float, Position] | None = None
@@ -2174,7 +2188,7 @@ class Cavebot:
         now = self._clock()
         for index in range(self.route.current - 1, max(self.route.current - 3, -1), -1):
             wp = wps[index]
-            if wp.action != "script" or wp.label in ("targeting_off", "targeting_on"):
+            if wp.action != "script" or wp.label in _NO_WAY_SCRIPTS:
                 continue
             stand = next((w for w in reversed(wps[:index]) if has_tile(w)), None)
             if stand is None or stand.z != pos.z:
@@ -2194,6 +2208,32 @@ class Cavebot:
             self._target = self._retried_target = None
             return True
         return False
+
+    def _wait_after_break(self) -> bool:
+        """Just past a break script and the way is blocked (a player at the depot):
+        wait for it, ``_BREAK_WAIT`` seconds at most.
+
+        The break was run again instead, as a door script is: 7 more minutes
+        in the depot (2026-12-29 23:22).
+        """
+        wps, current = self.route.waypoints, self.route.current
+        if not any(
+            wp.action == "script" and wp.label in _BREAK_SCRIPTS
+            for wp in wps[max(current - 2, 0) : current]
+        ):
+            return False
+        now = self._clock()
+        index, since = self._break_blocked
+        if index != current or now - since > 2 * _BREAK_WAIT:  # a new one
+            self._break_blocked = (current, now)
+            logger.info(
+                "cavebot: [stuck: blocked-tile] the way out after the break is blocked, waiting"
+            )
+        elif now - since > _BREAK_WAIT:
+            return False
+        retry = now + random_delay(_BLOCKED_RETRY)
+        self._blocked = {t: min(end, retry) for t, end in self._blocked.items()}
+        return True
 
     def _stand_of_talk(self) -> int | None:
         """The tile waypoint before the ``say`` waypoints just passed, else None."""
@@ -2246,7 +2286,7 @@ class Cavebot:
 
         # doc: docs/prs/client-hotkeys.md#next-waypoint-when-stuck
         """
-        if self._redo_script(pos) or self._redo_talk(pos, walkable):
+        if self._wait_after_break() or self._redo_script(pos) or self._redo_talk(pos, walkable):
             return
         start, index = (pos.x, pos.y, pos.z), self.route.current
         same_floor: int | None = None
