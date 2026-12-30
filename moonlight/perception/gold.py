@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["DIGITS", "read_gold"]
+__all__ = ["DIGITS", "read_gold", "read_price"]
 
 #: The number from the centre of ``npc_trade.png``: rows, then columns.
 ROWS, COLS = (325, 334), (-5, 94)
@@ -29,9 +29,24 @@ DIGITS = {
 }
 
 
+#: The "Price:" line is this far above the gold, in the same digits and columns.
+PRICE_ABOVE = 16
+#: Its label is longer: this many columns more belong to it.
+PRICE_LABEL = 6
+
+
+def read_price(frame: np.ndarray, trade_at: tuple[int, int]) -> int | None:
+    """The price of the amount the slider stands at (0: nothing to buy)."""
+    return _number(frame, (trade_at[0], trade_at[1] - PRICE_ABOVE), COLS[0] + PRICE_LABEL)
+
+
 def read_gold(frame: np.ndarray, trade_at: tuple[int, int]) -> int | None:
     """The gold in *frame* (RGB) with the trade window's picture centred at *trade_at*."""
-    (top, bottom), (left, right) = ROWS, COLS
+    return _number(frame, trade_at, COLS[0])
+
+
+def _number(frame: np.ndarray, trade_at: tuple[int, int], left: int) -> int | None:
+    (top, bottom), right = ROWS, COLS[1]
     x, y = trade_at
     if x + left < 0:
         return None

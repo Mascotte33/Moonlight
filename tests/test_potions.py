@@ -176,6 +176,7 @@ def test_an_unreadable_potion_count_refills_once_until_it_reads(
     low = supplies_low(RefillConfig(mana_potions_below=60), lambda: np.zeros((9, 9, 3), np.uint8))
     assert low is not None
     caplog.set_level(logging.INFO)
+    assert not low(unread_low=False)  # after a fight: hunts on, the next check decides
     assert low()  # unreadable: to town
     assert "check: MP pots ? (does not read) | refill" in caplog.text
     assert not low()  # still unreadable after that trip: no town loop
@@ -289,3 +290,33 @@ def test_a_check_on_the_worker_looks_again_before_it_goes_to_town(
     reads[:] = [None] * (1 + LOOKS_AGAIN)
     low = supplies_low(RefillConfig(mana_potions_below=60), lambda: shot, dict, sleep=waits.append)
     assert low is not None and low(shot) and not reads
+
+
+def test_a_count_that_dropped_by_more_than_was_drunk_is_looked_at_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-30 22:13: 322 mana potions, 15 s later "MP pots 18 < 180 | refill".
+    from moonlight.perception import potions
+    from moonlight.refill.refill import LOOKS_AGAIN, RefillConfig, supplies_low
+
+    reads: list[int | None] = [322, 18, 318]
+    monkeypatch.setattr(
+        potions.PotionCounter, "counts", lambda self: {"health": None, "mana": reads.pop(0)}
+    )
+    presses = {"mana": 0}
+    shot = np.zeros((10, 10, 3), np.uint8)
+    low = supplies_low(
+        RefillConfig(mana_potions_below=180),
+        lambda: shot,
+        lambda: dict(presses),
+        sleep=lambda _s: None,
+    )
+    assert low is not None
+    assert not low(shot)
+    presses["mana"] = 4
+    assert not low(shot) and not reads  # looked again: 318
+    presses["mana"] = 100
+    reads[:] = [215]
+    assert not low(shot) and not reads  # drunk: one look is enough
+    reads[:] = [18] * (1 + LOOKS_AGAIN)
+    assert low(shot) and not reads  # stays that low: to town

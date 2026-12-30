@@ -420,6 +420,43 @@ def test_a_check_read_in_the_background_waits_on_its_tile_with_the_same_answer(
     assert sim.route.current == after and seen == [shot]
 
 
+@pytest.mark.parametrize("low", [True, False])
+def test_potions_are_counted_after_a_fight_and_the_bot_leaves_when_low(low: bool) -> None:
+    """151 mana potions at one check, none left before the next one (2026-12-30)."""
+    wps = [
+        walk(150, 100),
+        Waypoint(0, 0, 0, "check", "town"),
+        walk(110, 100),
+        Waypoint(0, 0, 0, "label", "town"),
+        walk(120, 100),
+    ]
+    counts: list[int] = []
+
+    def supplies(frame: np.ndarray | None = None, unread_low: bool = True) -> bool:
+        counts.append(1)
+        assert unread_low is (len(counts) > 1)  # after a fight "does not read" is not low
+        return low
+
+    scripts = SimpleNamespace(targeting_turned_off=False)
+    shot = np.zeros((4, 4, 3), np.uint8)
+    sim = Sim(
+        wps, Position(100, 100, 7), supplies_low=supplies, screen=lambda: shot,
+        background=True, scripts=scripts,
+    )  # fmt: skip
+    sim.bot.start()
+    sim.step()
+    assert not counts  # no fight yet
+    sim.bot.resume(after_fight=True)
+    _step_until(sim, lambda: bool(counts) and sim.bot._count_job is None)
+    assert (sim.bot.refill_now, scripts.targeting_turned_off) == (low, False)
+    sim.bot.resume(after_fight=True)
+    sim.step()
+    assert len(counts) == 1  # leaving already, or counted less than 10 s ago
+    sim.pos = Position(150, 100, 7)
+    _step_until(sim, lambda: sim.route.current > 1)
+    assert sim.route.current == (4 if low else 2)
+
+
 def test_label_goto_and_say_with_a_tile_wait_for_the_bot_to_stand_there() -> None:
     wps = [
         Waypoint(100, 100, 7, "label", "top"),
@@ -2178,7 +2215,8 @@ def test_trade_buys_each_row_and_buys_a_potion_again_when_its_total_did_not_go_u
     last_key = [line for line in sim.fake.sent_lines if line.startswith("K ")][-1]
     assert last_key == "K esc"  # closes the trade window before walking on
     a, b = clicker.to_wire((680, 683)), clicker.to_wire((680 + 46, 683))
-    drag = [f"A {a[0]} {a[1]}", "H L", f"A {b[0]} {b[1]}", "R L"]
+    full = clicker.to_wire((680 + 93, 683))  # its price is read there
+    drag = [f"A {a[0]} {a[1]}", "H L", f"A {full[0]} {full[1]}", f"A {b[0]} {b[1]}", "R L"]
     mouse = [line for line in sim.fake.sent_lines if line[0] in "AHR"]
     assert mouse == drag * 2  # the rope's 0 % leaves the slider at 1
 
@@ -2275,7 +2313,7 @@ def test_no_potions_to_be_had_leaves_the_game(monkeypatch: pytest.MonkeyPatch) -
 def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> None:
     def slider(sim: Sim) -> int:
         moves = [line for line in sim.fake.sent_lines if line[0] == "A"]
-        return int(moves[1].split()[1]) - int(moves[0].split()[1])
+        return int(moves[2].split()[1]) - int(moves[0].split()[1])
 
     full = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
     run_until(full, 30)
@@ -2290,6 +2328,76 @@ def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     run_until(few, 30)
     assert slider(few) == slider(full)
+    # with plenty of room the loot keeps its 100 oz all the same (2026-12-30: 1 oz left)
+    empty = _shop(
+        monkeypatch, lambda buys: 1 + 100 * buys, potions_needed={"mana": 60}, free_cap=lambda: 800
+    )
+    run_until(empty, 30)
+    assert slider(empty) == pytest.approx(slider(full) * 7 / 8, abs=slider(full) * 0.03)
+
+
+def test_the_slider_moves_on_until_the_price_is_the_rows_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-30: it stood at 31 % instead of 60 %, unseen: 90 mana potions of 288.
+    import moonlight.cavebot.cavebot as cb
+
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
+    left = sim.bot._clicker.to_wire((680, 683))[0]
+    right = sim.bot._clicker.to_wire((680 + 93, 683))[0]
+
+    def at() -> float:
+        moves = [line for line in sim.fake.sent_lines if line[0] == "A"]
+        return (int(moves[-1].split()[1]) - left) / (right - left)
+
+    def price(frame: object, trade_at: object) -> int:
+        share = at()
+        return round(10_000 * (1.0 if share > 0.99 else max(0.0, share - 0.3)))  # falls short
+
+    monkeypatch.setattr(cb, "read_price", price)
+    let_go: list[float] = []
+    up = sim.fake.mouse_up
+
+    def mouse_up(side: ClickSide) -> None:
+        let_go.append(price(None, (0, 0)))
+        up(side)
+
+    monkeypatch.setattr(sim.fake, "mouse_up", mouse_up)
+    sim.route.buy = [("mana potion", 60)]
+    run_until(sim, 40)
+    assert sim.route.current == 1
+    assert let_go == [pytest.approx(6000, abs=250)]
+
+
+def test_a_slider_that_swings_past_the_amount_still_ends_near_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-30 22:38: 87 % instead of 69 % after five moves, 45 health potions.
+    import moonlight.cavebot.cavebot as cb
+
+    sim = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
+    left = sim.bot._clicker.to_wire((680, 683))[0]
+    right = sim.bot._clicker.to_wire((680 + 93, 683))[0]
+
+    def price(frame: object, trade_at: object) -> int:
+        moves = [line for line in sim.fake.sent_lines if line[0] == "A"]
+        share = (int(moves[-1].split()[1]) - left) / (right - left)
+        # Three times as steep around the wanted amount.
+        return round(10_000 * min(1.0, max(0.0, 0.69 + 3 * (share - 0.61))))
+
+    monkeypatch.setattr(cb, "read_price", price)
+    let_go: list[float] = []
+    up = sim.fake.mouse_up
+
+    def mouse_up(side: ClickSide) -> None:
+        let_go.append(price(None, (0, 0)))
+        up(side)
+
+    monkeypatch.setattr(sim.fake, "mouse_up", mouse_up)
+    sim.route.buy = [("mana potion", 69)]
+    run_until(sim, 40)
+    assert sim.route.current == 1
+    assert let_go == [pytest.approx(6900, abs=350)]
 
 
 @pytest.mark.parametrize(
