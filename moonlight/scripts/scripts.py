@@ -277,6 +277,17 @@ class Bot:
         recovery = self._runner.death_recovery
         return recovery is not None and recovery.back_to_hunt()
 
+    def notice(self, text: str) -> None:
+        """Alert the owner once; the bot goes on."""
+        cavebot = self._runner.cavebot
+        if cavebot is not None:
+            cavebot.notice = text
+
+    @property
+    def memory(self) -> dict[str, int]:
+        """Small numbers a script keeps from one run to the next, until the bot restarts."""
+        return self._runner.memory
+
     def back_to_died_profile(self) -> str | None:
         """Run the whole profile the character last died on again; its name, or None
         when no death is noted. The note is used up."""
@@ -474,6 +485,8 @@ class ScriptRunner:
         self.switch_profile: Callable[[str], None] | None = None
         #: After a death: the route to go back to (``bot.back_to_hunt``); set by ``build_loop``.
         self.death_recovery: DeathRecovery | None = None
+        #: ``bot.memory``.
+        self.memory: dict[str, int] = {}
         #: The profile the character last died on (:meth:`note_death`).
         self.died_on_file = Path(DIED_ON_FILE)
         self._stamina_logged_at: float | None = None

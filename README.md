@@ -245,11 +245,19 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
 
-### Blessings by hand, then the old profile again
+### Blessing tour: only what was lost, then the old profile again
 
-Put `script blessings_done` at the end of a blessing route run from its own profile. Every death
-notes the profile it happened on (`data/died_on.txt`); the script switches back to that profile,
-and its route starts from point 0. No death noted: the character waits there.
+Three scripts for a blessing route run from its own profile:
+
+- `script blessings_check` at point 0 reads Tibia's Blessings window. Nothing missing: `goto Done`.
+  Only Twist of Fate missing (killed by players) in the Thais temple: `goto TwistOfFate`. Anything
+  else (killed by monsters), or not readable: the whole tour.
+- `script blessing_potions` where the tour leaves town: with under 80 health or 80 mana potions
+  (strong ones from level 50) it jumps to `label BuyPotions`, the walk to a shop and back to the
+  script. Still too few after two trips: the character stays in town.
+- `script blessings_done` at the end reads the window again. All there: back to the profile the
+  character last died on (noted in `data/died_on.txt`), from point 0. One missing: an alert, and
+  the character waits there.
 
 ### Staying alive in a fight
 
