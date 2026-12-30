@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from moonlight.cavebot.route import RouteError, RouteFileLoader, Waypoint
 from moonlight.cavebot.route_map import legs
 from moonlight.cavebot.travel import TravelNpc
 from moonlight.core.state import Position
+from moonlight.perception.creatures import PLAYER_SLOT
 from moonlight.perception.npc_names import find_named, name_likeness, name_lines
 from tests.test_cavebot import Sim, SteppedClicker, run_until, walk
 
@@ -364,3 +366,72 @@ def test_npc_label_is_a_name_and_its_words(
 
     assert npc_talk(label) == talk
     assert (label_error("npc", label) is None) == (talk is not None)
+
+
+#: Norf's house, floor 6 (the walk map, 2026-12-30): x from 32336, y from 32358; the
+#: south door is blocked, so the only way to him is out of the north door and round.
+_NORF_HOUSE = """
+#####...........###
+#####.##.###.#..###
+#####.#...##.#..###
+#####.#......#..###
+#####.###...##..###
+#####.###...##..###
+#####.##.....#..###
+#####.##.....#..###
+#####.######.#..###
+#####.....#.....###
+#####...........###
+""".split()
+
+
+def test_an_npc_on_the_other_side_of_a_wall_is_walked_round_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Norf 2026-12-30: one sqm out of the north door the tiles near him were off the
+    # screen, so none counted as reachable and the bot stood there until it gave up.
+    norf = (32342, 32367, 6)
+
+    def free(x: int, y: int, z: int) -> bool:
+        row, col = y - 32358, x - 32336
+        return z == 6 and 0 <= row < 11 and 0 <= col < 19 and _NORF_HOUSE[row][col] == "."
+
+    at = [Position(32345, 32362, 6)]
+
+    def read(*_: object) -> Future[boat.NameRead | None]:
+        slot = (norf[0] - at[0].x + PLAYER_SLOT[0], norf[1] - at[0].y + PLAYER_SLOT[1])
+        seen = 0 <= slot[0] <= 2 * PLAYER_SLOT[0] and 0 <= slot[1] <= 2 * PLAYER_SLOT[1]
+        done: Future[boat.NameRead | None] = Future()
+        done.set_result((slot, "Norf", 1.0) if seen else None)
+        return done
+
+    monkeypatch.setattr(boat, "read_names_later", read)
+    wp = Waypoint(32345, 32362, 6, "npc", "Norf: spiritual, yes")
+    trip = boat.BoatTrip(TravelNpc("npc", "", "Norf", wp.x, wp.y, wp.z), "", lines=("hi",))
+    for tick in range(60):  # 0.25 s a sqm: the 15 s it has
+        step = trip.step(
+            wp, at[0], tick * 0.25,
+            settled=True, screen=lambda: np.zeros((1, 1, 3), np.uint8),
+            region=(0, 0, 1, 1), free=free,
+        )  # fmt: skip
+        assert not step.failed
+        if step.talk:
+            assert max(abs(at[0].x - norf[0]), abs(at[0].y - norf[1])) <= 1
+            return
+        if step.walk is not None:
+            at[0] = _one_step(at[0], step.walk, free)
+    pytest.fail("never got next to Norf")
+
+
+def _one_step(pos: Position, to: Waypoint, free: Callable[[int, int, int], bool]) -> Position:
+    """The first sqm of the shortest way from *pos* to *to*."""
+    ways = [((to.x, to.y), (to.x, to.y))]
+    seen = {(to.x, to.y)}
+    for (x, y), _ in ways:
+        for spot in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if spot == (pos.x, pos.y):
+                return Position(x, y, pos.z)
+            if spot not in seen and free(*spot, pos.z):
+                seen.add(spot)
+                ways.append((spot, (x, y)))
+    return pos
