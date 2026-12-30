@@ -26,7 +26,7 @@ const cv=$('c'), g=cv.getContext('2d'), pieces=new Set(D.pieces), imgs={}, at={}
 for(const z in D.marks) for(const m of D.marks[z]) at[m[0]+','+m[1]+','+z]=m;
 let v={x:32661,y:31908,z:8,s:6}, mouse=null, drag=null, queued=false;
 const draw=()=>{if(!queued){queued=true;requestAnimationFrame(paint)}};
-function img(k){if(!imgs[k]){const i=imgs[k]=new Image();i.onload=draw;i.src='../tibia/'+k+'.png'}return imgs[k]}
+function img(k){if(!imgs[k]){const i=imgs[k]=new Image();i.onload=paint;i.src='../tibia/'+k+'.png'}return imgs[k]}
 function paint(){queued=false;
  const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
  if(cv.width!==Math.round(W*r)||cv.height!==Math.round(H*r)){cv.width=Math.round(W*r);cv.height=Math.round(H*r)}
