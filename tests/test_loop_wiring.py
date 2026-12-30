@@ -71,6 +71,7 @@ def idle_module(**overrides: object) -> mock.Mock:
     m.alarm = None
     m.route.current = 0
     m.config.next_target_hotkey = ""
+    m.config.lure_monsters = 0
     m.configure_mock(**overrides)
     return m
 

@@ -100,6 +100,9 @@ PRESS_GAP = 2.0  # s between two presses of one key: the icon takes a moment to 
 PZ_HOLD_SECONDS = 3.0
 #: Food presses with the hungry icon still shown before food pauses (out of food).
 FOOD_TRIES = 3
+#: No haste under this HP percent: its mana is a heal's. Paralysing monsters took it
+#: off again and again, and 5 casts went in the 20 s before a death (2026-12-30).
+HASTE_MIN_HP = 60.0
 #: The buff potion (berserk, 10 min) is drunk in a fight only, once its icon has
 #: been gone this long: one misread of the icon row would waste a potion.
 BUFF_GONE_SECONDS = 5.0
@@ -429,7 +432,7 @@ class Extras:
         player chases. *only_haste*: in a fight, between heals and attacks.
         *mana*: mana points now (0 when unknown, under any haste minimum).
         *fighting*: a monster is being attacked (the buff potion waits for one).
-        *hp*: HP percent now."""
+        *hp*: HP percent now; low, haste leaves its mana to the heals."""
         c, icons, seen = self.config, self.icons, self._pictures
         if self._ring_off_key:
             key = self._ring_off_key
@@ -458,7 +461,8 @@ class Extras:
                 and "haste" in seen
                 and "haste" not in icons
                 and not in_pz
-                and mana >= c.haste_min_mana,
+                and mana >= c.haste_min_mana
+                and not 0.0 < hp < HASTE_MIN_HP,  # 0: HP not read
             ),
             (c.buff, c.buff_hotkey, c.buff and self._buff_due(fighting, hp)),
             (

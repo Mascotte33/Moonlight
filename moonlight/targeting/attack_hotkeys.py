@@ -15,13 +15,14 @@ slots and MP is at least ``minimum_mana``:
 Else the target row's ``hotkey`` fires, with its own mana minimum.
 
 Every key shares one ``attack_cooldown_ms``; a new target starts it fresh, so
-its first spell goes out at once (``new_target``). A rule or row may also set
+its first spell goes out as soon as the game takes one (``new_target``). A rule or row may also set
 its own ``cooldown_ms`` (spells differ): that key waits it out, new target or not,
 and the next rule that can fire goes instead. Mana is in points
 (``mp_points``); unknown MP (0) is below any mana minimum.
 
-Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes, and
-below ``HURT_HP`` an attack must leave the heal spell's mana (``heal_mana``).
+Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes unless
+``SURROUNDED`` creatures stand next to the player (left alive they kill). Below
+``HURT_HP`` an attack must leave the heal spell's mana (``heal_mana``).
 
 The loop calls this only while the selection matches targeting's choice and
 never while a lure pulls; focus gating and the rate limit are its job too.
@@ -46,6 +47,7 @@ from moonlight.targeting.targeting import (
     TargetingConfig,
     Walkable,
     screen_slots,
+    target_slot,
     wall_slots,
 )
 
@@ -58,8 +60,18 @@ Slot = tuple[int, int]
 #: HP percent at or below which no attack key goes (2026-12-30: exori went at 19 %
 #: and took the mana of the next heal; the character died).
 NO_ATTACK_HP = 50.0
+#: Creatures next to the player from which it attacks at any HP: 8 to 10 of them did more
+#: damage than the heals, with 3 killed in the last 40 s (2026-12-30, twice).
+SURROUNDED = 3
 #: HP percent below which an attack leaves the heal spell's mana.
 HURT_HP = 90.0
+
+#: Seconds the game refuses any attack spell after one, with a little for the way there.
+GROUP_SECONDS = 2.05
+#: Mana points of "exeta res" (tibia.com spell library, 2026-12-30).
+CHALLENGE_MANA = 40
+#: Seconds between two of them: it holds a monster for at least 6 s (players' reports).
+CHALLENGE_SECONDS = 5.0
 
 #: Ctrl+arrow to face up, then each quarter turn clockwise.
 WAVE_TURN_KEYS = ("ctrl+up", "ctrl+right", "ctrl+down", "ctrl+left")
@@ -161,8 +173,11 @@ class AttackHotkeys:
         self._heal_mana = heal_mana
         #: When the shared cooldown (randomly longer, picked at each press) ends.
         self._ready_at = float("-inf")
+        self._sent_at = float("-inf")
         #: When each hotkey's own cooldown ends (``cooldown_ms``).
         self._key_ready: dict[str, float] = {}
+        #: When "exeta res" may go again: a support spell, not on the attack cooldown.
+        self._challenge_at = float("-inf")
 
     def _area_press(self, rule: AreaRule, state: WorldState) -> AttackPress | None:
         """*rule*'s press when its best placement hits enough creatures, else None."""
@@ -197,7 +212,8 @@ class AttackHotkeys:
         if now < self._ready_at:
             return None
         hp = state.hp_percent
-        if 0.0 < hp <= NO_ATTACK_HP:
+        next_to_me = sum(_distance(PLAYER_SLOT, slot) == 1 for slot in state.creature_slots)
+        if 0.0 < hp <= NO_ATTACK_HP and next_to_me < SURROUNDED:
             return None
         mana = state.mp_points - (self._heal_mana if 0.0 < hp < HURT_HP else 0)
         for own in self.config.area_rules:
@@ -208,7 +224,43 @@ class AttackHotkeys:
                     return press
         if not row.hotkey or mana < row.minimum_mana or not self._key_free(row.hotkey, now):
             return None
+        at = target_slot(state) if row.movement == "follow" else None
+        if at is not None and _distance(PLAYER_SLOT, at) > 1:
+            return None  # still walking up to it: a melee spell would be wasted
         return AttackPress(row.hotkey)
+
+    def challenge_due(self, state: WorldState, now: float) -> bool:
+        """The challenge monster stands next to the player, hurt enough to run soon.
+
+        Not only the target: an area spell hurts the others too. The heal
+        spell's mana is always left. The battle list has the name, the screen
+        the tile: they are matched by HP.
+        """
+        c = self.config
+        if not c.challenge_hotkey or now < self._challenge_at:
+            return False
+        if state.mp_points < CHALLENGE_MANA + self._heal_mana:
+            return False
+        name = c.challenge_monster.strip().lower()
+        hurt = [
+            m.hp_percent
+            for m in state.monsters
+            if m.name.lower() == name and 0 < m.hp_percent <= c.challenge_below_hp_percent
+        ]
+        return any(
+            _distance(PLAYER_SLOT, slot) == 1 and abs(bar - hp) <= 5
+            for slot, bar in zip(state.creature_slots, state.creature_hp_percents, strict=False)
+            for hp in hurt
+        )
+
+    def send_challenge(self, backend: InputBackend, now: float) -> None:
+        """Press the challenge key; the attack cooldown is left alone."""
+        dropped = getattr(backend, "dropped", 0)
+        backend.press_combo(self.config.challenge_hotkey)
+        if getattr(backend, "dropped", 0) != dropped:
+            return  # held back by the rate limit: again next tick
+        self._challenge_at = now + random_delay(CHALLENGE_SECONDS, only_longer=True)
+        logger.info("challenge: %s", self.config.challenge_hotkey)
 
     def _key_free(self, hotkey: str, now: float) -> bool:
         return now >= self._key_ready.get(hotkey.lower(), float("-inf"))
@@ -224,12 +276,14 @@ class AttackHotkeys:
 
     # doc: docs/prs/first-spell.md#fresh-cooldown
     def new_target(self) -> None:
-        """A new target: its first spell need not wait for the last one's cooldown.
+        """A new target: its first spell waits only as long as the game makes it.
 
         The cooldown carried over from a quick kill made the next monster wait
         up to 2 s for its first spell (bot.log 2026-10-31: 1.1 s twice in 5 s).
+        Sooner than ``GROUP_SECONDS`` the game refuses it, and the key then waited
+        out its own 6 s for nothing (F6, 2 of 6 presses, 2026-12-30).
         """
-        self._ready_at = float("-inf")
+        self._ready_at = min(self._ready_at, self._sent_at + GROUP_SECONDS)
 
     def send(self, hotkey: str, backend: InputBackend, now: float) -> None:
         """Press *hotkey* and start the shared cooldown."""
@@ -242,7 +296,7 @@ class AttackHotkeys:
             return
         # doc: docs/prs/random-delays.md#spread
         cooldown_ms = random_delay(self.config.attack_cooldown_ms, only_longer=True)
-        self._ready_at = now + cooldown_ms / 1000
+        self._ready_at, self._sent_at = now + cooldown_ms / 1000, now
         own = self._own_cooldown_ms(hotkey)
         if own:
             self._key_ready[hotkey.lower()] = now + random_delay(own, only_longer=True) / 1000

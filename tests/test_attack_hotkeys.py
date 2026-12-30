@@ -88,12 +88,23 @@ def test_a_turned_off_area_rule_is_skipped() -> None:
 
 
 # doc: docs/prs/first-spell.md#fresh-cooldown
-def test_a_new_target_gets_its_first_spell_at_once() -> None:
-    keys = hotkeys()
-    keys.send("F6", FakeInput(), 0.0)  # the last spell on the old target
-    assert keys.decide(state(), ROW, 0.5) is None  # same target: wait the 2 s
+def test_a_new_target_gets_its_first_spell_as_soon_as_the_game_takes_one() -> None:
+    keys = AttackHotkeys(TargetingConfig(attack_cooldown_ms=4000))
+    keys.send("F5", FakeInput(), 0.0)  # the last spell on the old target
+    assert keys.decide(state(), ROW, 2.1) is None  # same target: wait the 4 s
     keys.new_target()  # it died, the next one is selected
-    assert keys.decide(state(), ROW, 0.5) == AttackPress("F6")
+    # 2026-12-30: pressed 0.8 s after exori the game refused F6, and it then waited 6 s
+    assert keys.decide(state(), ROW, 0.8) is None
+    assert keys.decide(state(), ROW, 2.1) == AttackPress("F6")
+
+
+def test_a_followed_target_gets_its_spell_only_next_to_the_player() -> None:
+    ws = state(((10, 5),))
+    ws.selected_target = Monster("cyclops", 100.0)
+    ws.creature_hp_percents = (100.0,)
+    assert hotkeys().decide(ws, ROW, 0.0) is None
+    ws.creature_slots = ((8, 5),)
+    assert hotkeys().decide(ws, ROW, 0.0) == AttackPress("F6")
 
 
 # doc: docs/prs/attack-types.md#area-kinds
@@ -215,3 +226,55 @@ def test_hurt_an_attack_leaves_the_heal_spell_its_mana_and_none_goes_at_half_hp(
     for hp, goes in ((80.0, True), (50.0, False), (19.0, False)):
         s.hp_percent = hp
         assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp
+
+
+def test_surrounded_it_attacks_at_low_hp_and_still_leaves_the_heal_its_mana() -> None:
+    rule = AreaRule(hotkey="F5", minimum_monsters=1, minimum_mana=115)
+    attack = AttackHotkeys(TargetingConfig(area_rules=(rule,)), heal_mana=60)
+    around = ((6, 4), (8, 5), (7, 6))
+    s = state(around, mana=175)
+    s.hp_percent = 20.0
+    assert attack.decide(s, MonsterRow(), 0.0) is not None
+    s.mp_points = 174
+    assert attack.decide(s, MonsterRow(), 0.0) is None  # the next heal's mana stays
+    s.mp_points = 300
+    s.creature_slots = (*around[:2], (7, 8), (3, 3))  # two next to it, two further off
+    assert attack.decide(s, MonsterRow(), 0.0) is None
+
+
+def _bat(hp: float = 50.0, slot: tuple[int, int] = (8, 5), name: str = "Mutated Bat") -> WorldState:
+    ws = state((slot, (6, 5)), mana=100)
+    ws.creature_hp_percents = (hp, 100.0)
+    ws.monsters = [Monster(name, hp), Monster("Clay Guardian", 100.0)]
+    return ws
+
+
+def _challenger() -> AttackHotkeys:
+    return AttackHotkeys(TargetingConfig(challenge_hotkey="ctrl+F7"), heal_mana=60)
+
+
+def test_a_bat_next_to_the_player_is_challenged_from_half_hp() -> None:
+    # 2026-12-30: a fleeing Mutated Bat led the bot 25 tiles off its route to its death.
+    assert _challenger().challenge_due(_bat(50.0), 0.0)
+    assert _challenger().challenge_due(_bat(12.0), 0.0)
+    assert not _challenger().challenge_due(_bat(51.0), 0.0)
+
+
+def test_no_challenge_for_another_monster_or_a_bat_out_of_reach() -> None:
+    assert not _challenger().challenge_due(_bat(name="Mutated Rat"), 0.0)
+    assert not _challenger().challenge_due(_bat(slot=(10, 5)), 0.0)
+    assert not AttackHotkeys(TargetingConfig()).challenge_due(_bat(), 0.0)  # no key set
+
+
+def test_a_challenge_leaves_the_heal_spells_mana() -> None:
+    ws = _bat()
+    ws.mp_points = 99  # 40 for the challenge, 60 for the heal
+    assert not _challenger().challenge_due(ws, 0.0)
+
+
+def test_a_challenge_waits_its_own_time_and_does_not_hold_the_attack() -> None:
+    attack, backend = _challenger(), FakeInput()
+    attack.send_challenge(backend, 0.0)
+    assert not attack.challenge_due(_bat(), 4.9)
+    assert attack.challenge_due(_bat(), 10.0)
+    assert attack.decide(_bat(), ROW, 0.1) == AttackPress("F6")

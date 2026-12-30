@@ -193,7 +193,7 @@ from moonlight.hardware.clicker import ClickController
 from moonlight.hardware.input import ClickSide, InputBackend
 from moonlight.perception.creatures import PLAYER_SLOT, find_creatures
 from moonlight.perception.gear import MUST_WEAR
-from moonlight.perception.gold import read_gold
+from moonlight.perception.gold import read_gold, read_price
 from moonlight.perception.minimap import Rect
 
 if TYPE_CHECKING:
@@ -319,6 +319,8 @@ _RESYNC_AHEAD = 15
 _EARLY_WAYPOINTS = 4
 #: Seconds a refill check read on the worker still counts for its waypoint.
 _CHECK_FRESH = 10.0
+#: Seconds between two counts of the potions after a fight.
+_COUNT_EVERY = 10.0
 _EARLY_TILES = 2
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
@@ -439,6 +441,8 @@ _SEARCH, _SEARCH_CLEAR = (38, 264), (129, 265)
 _FIRST_ROW, _BUY = (53, 44), (116, 325)
 #: The amount slider's thumb at amount 1, and how far right it goes.
 _SLIDER_MIN, _SLIDER_SPAN = (-20, 283), 93
+#: How near (percent of the full amount) the slider must come, and the moves it gets.
+_SLIDER_NEAR, _SLIDER_MOVES = 2.0, 10
 
 
 # doc: docs/prs/depot.md#npc-pacing
@@ -459,7 +463,9 @@ def trade_steps(buy: list[tuple[str, int]], npc_tab_hotkey: str) -> list[TalkSte
     """The ``trade`` talk, then the buy list in the trade window. Tuples are
     ``(op, a, b)``: ``win`` waits for the window, ``click`` / ``to`` click /
     move the mouse at (a, b) from the window's ``npc_trade.png``, ``down`` /
-    ``up`` the left button, ``slide`` moves to the row's percent (given by its
+    ``up`` the left button, ``full`` drags the slider to its end, ``slide`` reads the
+    price there and moves to the row's percent, ``fit`` moves it on until the price is
+    that share of the full one (the percent is given by the row's
     ``count``, less when the loot needs the room), ``row`` clicks the item's row (found by its
     icon: the search also lists stronger potions), ``count`` reads the
     potions, ``health`` / ``mana``
@@ -476,7 +482,8 @@ def trade_steps(buy: list[tuple[str, int]], npc_tab_hotkey: str) -> list[TalkSte
         steps += [0.8, ("row", len(steps), 0), 0.3]
         if percent:
             x, y = _SLIDER_MIN
-            steps += [("to", x, y), ("down", 0, 0), ("slide", 0, 0), ("up", 0, 0), 0.3]
+            steps += [("to", x, y), ("down", 0, 0), ("full", 0, 0), 0.3]
+            steps += [("slide", 0, 0), 0.3, ("fit", 0, 0), ("up", 0, 0), 0.3]
         steps += [("click", *_BUY), 1.0]
         steps += [(kind, row, 0) for kind in ("health", "mana") if kind in item.lower()]
     return [*steps, ("gold", 1, 0), False, "esc"]
@@ -692,6 +699,10 @@ class Cavebot:
         self._check_pool = ThreadPoolExecutor(1, "refill-check") if background else None
         self._check_job: tuple[int, float, Future[bool]] | None = None
         self._check_answer: bool | None = None
+        #: A fight ended: count the potions; when they were last counted, the count under way.
+        self._count_wanted = False
+        self._counted_at = float("-inf")
+        self._count_job: Future[bool] | None = None
         self._locker_clicked = float("-inf")
         #: The NPC talk under way (talk_steps), when it started, and no step before.
         self._talk: list[TalkStep] | None = None
@@ -713,6 +724,10 @@ class Cavebot:
         self.notice: str | None = None
         self._free_cap, self._empty_slots = free_cap, empty_slots
         self._row_percent = 0.0
+        self._full_price: int | None = None  # with the slider at its end
+        self._slider_at, self._slider_moves = 0.0, 0
+        #: (where the slider was put, its share of the full price) of this row
+        self._slider_seen: list[tuple[float, float]] = []
         #: The gold before and after the ``trade``.
         self._gold: list[int | None] = [None, None]
         #: After a ``trade``: the potions are enough; looks at a slot that seems empty.
@@ -888,6 +903,7 @@ class Cavebot:
 
         *after_fight*: back from ATTACK or LOOT, skip waypoints the chase passed.
         """
+        self._count_wanted = self._count_wanted or after_fight
         if after_fight and self._skip_waypoints_passed_in_fight:
             self._skip_waypoints_covered_in_fight()
             self._skip_waypoints_passed_in_fight_now()
@@ -1143,11 +1159,12 @@ class Cavebot:
 
     def holds_attacks(self) -> bool:
         """True while the loop must not attack: walking to a ``lure`` waypoint, or
-        with targeting turned off by a script (:attr:`walk_past_monsters`) unless
-        creatures block the only way (:attr:`stuck_on_creatures`)."""
+        with targeting turned off by a script (:attr:`walk_past_monsters`) or too few
+        monsters lured yet, unless creatures block the only way (:attr:`stuck_on_creatures`)."""
         if not self._active:
             return False
-        return self.luring() or (self.walk_past_monsters and not self.stuck_on_creatures)
+        past = self.walk_past_monsters or self.inputs.luring_monsters
+        return self.luring() or (past and not self.stuck_on_creatures)
 
     def luring(self) -> bool:
         """True while walking to a ``lure`` waypoint: the loop holds attacks."""
@@ -1211,6 +1228,7 @@ class Cavebot:
         if pos is None or not self._resolve_jumps():
             self.release_walk_key()
             return
+        self._count_after_fight(now)
 
         wp = self.route.waypoints[self.route.current]
         if wp.action != "deposit":
@@ -1668,6 +1686,42 @@ class Cavebot:
             return answer
         return self._supplies_low is not None and self._supplies_low()
 
+    def _count_after_fight(self, now: float) -> None:
+        """Count cap and potions after a fight, not only at the ``check`` waypoints.
+
+        2026-12-30: a check passed with 151 mana potions, the next was 100 steps
+        on, and nine minutes of fights on the way drank them all. Low: the next
+        check jumps. Targeting stays on: walking past them, three monsters held the
+        knight in a corner while he hardly hit back (owner, 2026-12-30 20:07).
+        """
+        job = self._count_job
+        if job is not None:
+            if not job.done():
+                return
+            self._count_job = None
+            try:
+                low = job.result()
+            except Exception:  # noqa: BLE001 - the next fight counts again
+                logger.exception("cavebot: potion count after a fight failed")
+                return
+            if low and self._hunting():
+                logger.info("cavebot: supplies low after a fight, leaving at the next check")
+                self.refill_now = True
+            return
+        if not self._count_wanted or now - self._counted_at < _COUNT_EVERY:
+            return
+        self._count_wanted = False
+        if self._check_pool is None or self._supplies_low is None or not self._hunting():
+            return
+        if (frame := self._screen()) is not None:
+            self._counted_at = now
+            self._count_job = self._check_pool.submit(self._supplies_low, frame, unread_low=False)
+
+    def _hunting(self) -> bool:
+        """Fighting on the way to a refill ``check``, with no refill asked for yet."""
+        off = self._scripts is not None and self._scripts.targeting_turned_off
+        return not off and not self.refill_now and self.check_ahead()
+
     def _check_pending(self) -> bool:
         """True while the refill check of the reached ``check`` waypoint is read on
         the worker: the bot waits on it (its potion search held the tick ~1 s,
@@ -1951,14 +2005,14 @@ class Cavebot:
 
         Buying 80 % and then 50 % of the rest left 30 oz: the bot turned back
         after one round (Forest Fury 2026-12-29 11:32). With too few potions
-        to hunt the row's own percent stands.
+        to hunt and little room the row's own percent stands.
         """
         few = any(
             (n := counts.get(kind)) is None or n <= need
             for kind, need in self._potions_needed.items()
         )
-        cap = self._free_cap() if percent and self._free_cap is not None and not few else None
-        if not cap:
+        cap = self._free_cap() if percent and self._free_cap is not None else None
+        if not cap or (few and cap <= 2 * LOOT_ROOM):
             return percent
         room = percent * max(0, cap - LOOT_ROOM) / cap
         if round(room) < percent:
@@ -2021,9 +2075,19 @@ class Cavebot:
                 self._gold[a] = gold
             self._sends_done += 1
             return
+        if op == "full":
+            op, a, b = "to", _SLIDER_MIN[0] + _SLIDER_SPAN, _SLIDER_MIN[1]
         if op == "slide":
-            x, y = _SLIDER_MIN
-            op, a, b = "to", x + round(self._row_percent * _SLIDER_SPAN / 100), y
+            self._full_price, self._slider_moves = self._price(), 0
+            self._slider_at, self._slider_seen = self._row_percent, []
+            op, a, b = "to", *self._slider_spot()
+        if op == "fit":
+            if not self._slider_off():
+                self._sends_done += 1
+                return
+            self._sends_done -= 1  # "to" adds it back: this step looks again
+            self._talk_wait = now + 0.5
+            op, a, b = "to", *self._slider_spot()
         if op in ("count", "health", "mana"):
             counts = self._potion_counts() if self._potion_counts is not None else {}
             if op == "count":
@@ -2084,6 +2148,60 @@ class Cavebot:
             send.mouse_up(ClickSide.LEFT)
         if getattr(send, "dropped", 0) == dropped:
             self._sends_done += 1
+
+    def _price(self) -> int | None:
+        frame = self._screen()
+        return None if frame is None or not self._trade_at else read_price(frame, self._trade_at)
+
+    def _slider_spot(self) -> tuple[int, int]:
+        x, y = _SLIDER_MIN
+        return x + round(self._slider_at * _SLIDER_SPAN / 100), y
+
+    def _slider_off(self) -> bool:
+        """True when the slider must move on; ``_slider_at`` then holds where to.
+
+        2026-12-30: it stood at 31 % instead of 60 %, unseen: 90 mana potions, and
+        the health row then took the rest of the backpack.
+        """
+        price, full = self._price(), self._full_price
+        if price is None or not full:
+            logger.info("cavebot: trade: the price does not read, the amount is not checked")
+            return False
+        share = 100 * price / full
+        off = self._row_percent - share
+        self._slider_seen.append((self._slider_at, share))
+        if abs(off) > _SLIDER_NEAR and self._slider_moves <= _SLIDER_MOVES:
+            to = self._slider_next(off)
+            self._slider_moves += 1
+            logger.info(
+                "cavebot: trade: slider put at %.0f%% stands at %.0f%% (wanted %.0f%%), to %.0f%%",
+                self._slider_at, share, self._row_percent, to,
+            )  # fmt: skip
+            self._slider_at = to
+            return True
+        logger.info(
+            "cavebot: trade: slider at %.0f%% (wanted %.0f%%), price %d of %d, %d corrections",
+            share, self._row_percent, price, full, self._slider_moves,
+        )  # fmt: skip
+        return False
+
+    def _slider_next(self, off: float) -> float:
+        """Where to put the slider next, *off* percent short of the row's share.
+
+        Between the nearest spots that gave too little and too much: moving by
+        *off* alone swung past the amount, and after five moves it stood at 87 %
+        instead of 69 % (2026-12-30 22:38: 422 mana potions, room for 45 health).
+        The last move goes to the best spot seen.
+        """
+        want, seen = self._row_percent, self._slider_seen
+        if self._slider_moves == _SLIDER_MOVES:
+            return min(seen, key=lambda s: abs(s[1] - want))[0]
+        under = max((at for at, share in seen if share < want), default=0.0)
+        over = min((at for at, share in seen if share > want), default=100.0)
+        to = min(100.0, max(0.0, self._slider_at + off))
+        if under < over and not under < to < over:
+            to = (under + over) / 2
+        return to
 
     def _trade_item(self, step: int) -> str:
         """The item whose search was typed before *step* of the trade."""

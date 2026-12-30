@@ -157,6 +157,21 @@ names; other items on the list stay as they are. The level is read from the open
 Skills window at each refill check and before buying; unread before buying means
 normal potions. With the two keys empty nothing changes.
 
+Potions and free cap are counted at every `check` waypoint and after a fight (at most
+every 10 s). Under the limits after a fight, the next `check` sends the bot to town; it
+fights on until there. A count that does not read after a fight is left to the next `check`.
+A count more than 30 under what can have been drunk since the last one is read again, up to
+three times, and believed when it stays that low.
+
+When buying, the bot reads the price to see where the amount slider landed and moves it, up to
+10 times, between the nearest spots that gave too little and too much, until it is within 2 % of
+the wanted amount; else it takes the nearest spot it saw. 100 oz stay free for loot, except with
+too few potions to hunt and under 200 oz free: then the row's own percent is bought.
+
+The potion pictures in `data/templates/potions` must not reach into the next action bar button:
+its picture changes when another spell is put there, and the bot then does not start
+("Potions on the action bar not found").
+
 Premium characters can attack with their own key (spells a free account cannot cast):
 in the Settings tab name them in "Premium characters" (`Name, Other Name`) and fill in
 "Premium attack hotkey" and "Premium attack needs mana" (config keys
@@ -263,9 +278,20 @@ Three scripts for a blessing route run from its own profile:
 
 - While a health potion is due, mana potions wait: the client takes one potion a second. One mana
   potion goes after two health potions when there is too little mana for the heal spell.
-- At 50 % HP or less no attack key is pressed; below 90 % an attack leaves the heal spell's mana.
+- At 50 % HP or less no attack key is pressed, unless 3 or more creatures stand next to the
+  character. Below 90 % an attack always leaves the heal spell's mana.
+- Below 60 % HP haste is not cast: its mana goes to the heals.
 - **Walk at most N steps to a new target** (Targeting tab, per profile, 0 = any distance): a monster
   further off is left until the route comes near it. The one being fought is still followed.
+- **Chase only with fewer than N monsters on screen** (Targeting tab, per profile, 0 = always): with
+  N or more the bot walks to no target, new or running away. It fights where it stands and leaves a
+  runner for a monster next to it.
+- **Exeta res key** (Targeting tab, per profile, empty = never; premium, level 20): cast when the
+  named monster (Mutated Bat) stands next to the character at the set HP (50 %) or less, so it does
+  not run. Again every 5 s, always leaving the heal spell's mana. `exori` is not delayed by it.
+- **Walk on until N monsters are near** (Targeting tab, per profile, 0 = attack at once): fewer are
+  lured along. Once a fight starts, all of them are killed before the walk goes on. It fights with
+  fewer when HP falls under the set percent or when they block the way.
 
 ### After a death: blessings, then the hunt again
 

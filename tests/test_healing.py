@@ -179,6 +179,33 @@ def test_health_potions_go_before_mana_while_hp_is_low() -> None:
     assert tick(7.0, hp=95, mana=10) == ["K F4"]  # healed: mana as always
 
 
+def test_no_mana_potion_within_the_cooldown_of_a_health_potion() -> None:
+    # 2026-12-30: pressed right behind, it cost the health potion: 18 pressed, 12 drunk.
+    clock = FakeClock()
+    rules = (
+        HealingRule("spell", "F1", hp_below_percent=90.0, minimum_mana=60),
+        HealingRule("potion", "F3", hp_below_percent=80.0),
+        HealingRule("potion", "F4", mp_below_percent=60.0),
+    )
+    healer = HealingDecision(HealingConfig(rules=rules), clock=clock)
+    backend = FakeInput()
+
+    def tick(now: float, hp: float, mana: int) -> list[str]:
+        clock.now = now
+        s = state(hp=hp, mp=mana / 3.6)
+        s.mp_points = mana
+        before = len(backend.sent_lines)
+        for action in healer.decide(s):
+            healer.send(action, backend)
+        return backend.sent_lines[before:]
+
+    assert tick(0.0, hp=35, mana=10) == ["K F3"]
+    assert tick(1.0, hp=35, mana=10) == ["K F3"]
+    assert tick(1.05, hp=35, mana=10) == []  # mana's turn, but the potion second is not over
+    assert tick(1.6, hp=95, mana=10) == []  # healed meanwhile: it waits all the same
+    assert tick(2.0, hp=95, mana=10) == ["K F4"]
+
+
 def test_cures_go_with_the_heals() -> None:
     healer = HealingDecision(HealingConfig(cures=cures_on("poison", "paralyse")))
     poisoned = ("paralyse", "poison")

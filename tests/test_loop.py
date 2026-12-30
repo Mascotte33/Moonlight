@@ -1265,7 +1265,7 @@ class TestAttackHotkeys:
         assert inp.sent_lines == ["K F6"]
 
     # doc: docs/prs/first-spell.md#fresh-cooldown
-    def test_the_next_target_after_a_kill_is_attacked_at_once(self) -> None:
+    def test_the_next_target_after_a_kill_is_attacked_once_the_game_allows(self) -> None:
         inp = FakeInput()
         ws = self._wolf_selected()
         gl, clock = make_targeting_loop(ws, inp, F6_ROWS)
@@ -1278,7 +1278,9 @@ class TestAttackHotkeys:
         ticks(gl, clock, 1)
         with ws.lock():
             ws.selected_target = wolf2  # the select click shows
-        ticks(gl, clock, 6)  # 0.35 s later, well inside the old 2 s cooldown
+        ticks(gl, clock, 6)  # 0.35 s later: the game still refuses (2 of 6, 2026-12-30)
+        assert inp.sent_lines.count("K F6") == 1
+        ticks(gl, clock, 40)  # past its 2 s
         assert inp.sent_lines.count("K F6") == 2
 
     def test_area_rule_before_the_row_hotkey(self) -> None:

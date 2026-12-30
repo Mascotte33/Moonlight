@@ -217,6 +217,19 @@ class TargetingConfig:
     #: Steps a new target may be away; one further off is left until the route comes
     #: near it, the target being fought is still followed. 0: any distance.
     chase_steps: int = 0
+    #: Walk to a target only with fewer monsters than this on screen, a new one or one
+    #: that runs; with more the bot fights where it stands. 0: always.
+    chase_below_monsters: int = 0
+    #: "exeta res" (Challenge): it holds a monster that would run; "" = never.
+    challenge_hotkey: str = ""
+    #: Cast only for this monster, standing next to the character...
+    challenge_monster: str = "Mutated Bat"
+    #: ...at this HP percent or less.
+    challenge_below_hp_percent: int = 50
+    #: Walk on until this many monsters are near, then kill them all; 0 or 1: attack at once.
+    lure_monsters: int = 0
+    #: While luring, HP percent at which it fights with fewer.
+    lure_until_hp_percent: int = 70
     # doc: docs/prs/attack-types.md#keep-distance
     #: Tiles a "keep distance" row stays away from its target.
     keep_distance_tiles: int = 3
@@ -259,6 +272,20 @@ class TargetingConfig:
             raise ValueError("targeting.attack_range_tiles must be 1 or more")
         if isinstance(self.chase_steps, bool) or self.chase_steps < 0:
             raise ValueError("targeting.chase_steps must be 0 or more")
+        if isinstance(self.chase_below_monsters, bool) or self.chase_below_monsters < 0:
+            raise ValueError("targeting.chase_below_monsters must be 0 or more")
+        if self.challenge_hotkey:
+            check_hotkey(self.challenge_hotkey, "targeting.challenge_hotkey")
+            if not self.challenge_monster.strip():
+                raise ValueError("targeting.challenge_monster: the challenge key needs a monster")
+        challenge_hp = self.challenge_below_hp_percent
+        if isinstance(challenge_hp, bool) or not 1 <= challenge_hp <= 100:
+            raise ValueError("targeting.challenge_below_hp_percent must be 1-100")
+        if isinstance(self.lure_monsters, bool) or not 0 <= self.lure_monsters <= 8:
+            raise ValueError("targeting.lure_monsters must be 0-8")
+        lure_hp = self.lure_until_hp_percent
+        if isinstance(lure_hp, bool) or not 1 <= lure_hp <= 99:
+            raise ValueError("targeting.lure_until_hp_percent must be 1-99")
         if isinstance(self.keep_distance_tiles, bool) or self.keep_distance_tiles < 1:
             raise ValueError("targeting.keep_distance_tiles must be 1 or more")
         monsters = self.kite_when_monsters_within_one_tile
@@ -570,7 +597,11 @@ class TargetingDecision:
             return None
         pc, pr = PLAYER_SLOT
         # Two next to the player: at least one is not the stuck target (one may be it).
-        next_to_me = sum(max(abs(c - pc), abs(r - pr)) <= 1 for c, r in state.creature_slots) >= 2
+        beside = sum(max(abs(c - pc), abs(r - pr)) <= 1 for c, r in state.creature_slots)
+        holding = self._holds_ground(state)
+        square = state.target_square_slot
+        ran = holding and square is not None and _distance(PLAYER_SLOT, square) > 1
+        next_to_me = beside >= (1 if ran else 2)  # the one that ran is not chased: fight this one
         stuck_for = now - self._watched_since
         if (
             next_to_me
@@ -597,7 +628,7 @@ class TargetingDecision:
             self._watched = None
             reason = f"{name} hp stuck at {selected.hp_percent:.0f}, nothing else to attack"
             return TargetingAction("pause", selected.battle_list_row, reason=reason)
-        if not self._stepped:
+        if not self._stepped and not holding:
             self._stepped = True
             step = _step_toward_creature(state.creature_slots, state.echo_raid_slots)
             if step is None:
@@ -753,6 +784,16 @@ class TargetingDecision:
         )
         return TargetingAction("step_away", selected.battle_list_row, step, reason)
 
+    def _holds_ground(self, state: WorldState) -> bool:
+        """``chase_below_monsters`` or more on screen: no step toward any target.
+
+        Those left alone as unreachable count too: they still bite.
+        2026-12-30: one fleeing bat led the bot 25 tiles off its route among ten.
+        """
+        limit = self.config.chase_below_monsters
+        dangerous = sum(not m.is_player and not self.row_for(m).ignore for m in state.monsters)
+        return 0 < limit <= dangerous
+
     def _walk_closer(
         self, state: WorldState, now: float, selected: Monster
     ) -> TargetingAction | None:
@@ -767,6 +808,9 @@ class TargetingDecision:
         can show a tile off: a fresh step straight back is not taken then,
         the old path goes on instead.
         """
+        if self._holds_ground(state):
+            self._walk = None
+            return None
         selection = (selected.battle_list_row, selected.name_hash)
         if selection != self._walk_selection:
             self._walk_selection = selection
@@ -971,6 +1015,26 @@ class TargetingDecision:
         return any(slot in at_its_hp for slot, _ in with_way)
 
     # doc: docs/prs/near-targeting.md#fight-in-range
+    def _attackable(self, state: WorldState) -> list[Monster]:
+        return [
+            m
+            for m in state.monsters
+            if not m.is_player and not self.row_for(m).ignore and not self.is_unreachable(m)
+        ]
+
+    def monsters_in_reach(self, state: WorldState) -> int:
+        """How many monsters to attack have a way to them within ``chase_steps``.
+
+        Creatures on screen can be players too, so the battle list caps the count.
+        """
+        with_way = self._creatures_with_way(state)
+        listed = len(self._attackable(state))
+        return listed if with_way is None else min(listed, len(with_way))
+
+    def wounded_left(self, state: WorldState) -> bool:
+        """A monster hit already is still on the battle list, however far it ran."""
+        return any(m.hp_percent < 100 for m in self._attackable(state))
+
     def fight_in_range(self, state: WorldState, now: float) -> bool:
         """True while a fight holds the cavebot: a selected target or a creature in range.
 

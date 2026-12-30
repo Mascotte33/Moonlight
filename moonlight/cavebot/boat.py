@@ -124,6 +124,10 @@ class BoatTrip:
         self._scan: Future[NameRead | None] | None = None
         self._scan_pos: Position | None = None
         self._captain_tile: tuple[int, int, int] | None = None
+        #: Where the player stood when he was read there. The way to him is looked for on
+        #: that view too: one sqm out of Norf's door the tiles near him were off the
+        #: screen, and the bot stood there until it gave up (2026-12-30).
+        self._seen_from: Position | None = None
         #: After the talk: give up waiting to land at this time.
         self._sail_until: float | None = None
 
@@ -230,7 +234,7 @@ class BoatTrip:
                     )  # fmt: skip
                 if self._found_at is None:
                     self._found_at = now
-                self._captain_tile = tile
+                self._captain_tile, self._seen_from = tile, base
         if self._scan is None and settled and now - self._looked >= _RELOOK:
             frame = screen()
             if frame is not None:
@@ -242,11 +246,11 @@ class BoatTrip:
     ) -> tuple[int, int, int] | None:
         """The sqm the player can walk to that is nearest to the captain, then to
         the player; None: the player stands on it, or none is near enough to talk."""
-        assert self._captain_tile is not None
+        assert self._captain_tile is not None and self._seen_from is not None
         cx, cy, cz = self._captain_tile
         near = {
             s: max(abs(s[0] - cx), abs(s[1] - cy))
-            for s in _walkable_in_view(pos, free)
+            for s in _walkable_in_view(pos, self._seen_from, free)
             if s != self._captain_tile
         }
         here = (pos.x, pos.y, pos.z)
@@ -260,17 +264,18 @@ class BoatTrip:
 
 
 def _walkable_in_view(
-    pos: Position, free: Callable[[int, int, int], bool]
+    pos: Position, seen_from: Position, free: Callable[[int, int, int], bool]
 ) -> set[tuple[int, int, int]]:
-    """The sqm on screen the player can walk to, its own included (a sqm behind a
-    counter is free but out of reach)."""
+    """The sqm the player can walk to, its own included, on the screen now or on the one
+    at *seen_from* (a sqm behind a counter is free but out of reach)."""
     start = (pos.x, pos.y, pos.z)
     seen, todo = {start}, [start]
     while todo:
         x, y, z = todo.pop()
         for spot in ((x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z)):
-            on_screen = (
-                abs(spot[0] - pos.x) <= PLAYER_SLOT[0] and abs(spot[1] - pos.y) <= PLAYER_SLOT[1]
+            on_screen = any(
+                abs(spot[0] - view.x) <= PLAYER_SLOT[0] and abs(spot[1] - view.y) <= PLAYER_SLOT[1]
+                for view in (pos, seen_from)
             )
             if on_screen and spot not in seen and free(*spot):
                 seen.add(spot)

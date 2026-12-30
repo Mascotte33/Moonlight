@@ -44,6 +44,8 @@ class RefillConfig:
 # doc: docs/prs/potion-count.md#last-read
 #: Potions a count may grow by between two checks with no refill (loot).
 LOOT_MARGIN = 10
+#: A count this far under the last one minus the potions drunk is looked at again.
+DROP_MARGIN = 30
 #: A count that does not read is looked at again this often, this many seconds apart.
 LOOKS_AGAIN = 3
 LOOK_AGAIN_WAIT = 0.7
@@ -67,7 +69,9 @@ def supplies_low(
     read (*pressed*, the healer's count by default): the last count minus them
     is the estimate. A count that does not read goes by the estimate; one that
     grew more than ``LOOT_MARGIN`` with no refill between is a misread and the
-    estimate stands. With no estimate yet, an unreadable count refills once.
+    estimate stands. One more than ``DROP_MARGIN`` under the estimate is looked
+    at again on the worker, and believed when it stays that low. With no
+    estimate yet, an unreadable count refills once.
     *tier* says whether the strong or the normal potions count; its level is
     read again at each check.
     """
@@ -106,15 +110,31 @@ def supplies_low(
     strong = None if tier is None else (lambda: tier.strong)
     counter = PotionCounter(frame, strong=strong) if len(checks) > (reader is not None) else None
 
-    def low(shot: np.ndarray | None = None) -> bool:
+    def low(shot: np.ndarray | None = None, unread_low: bool = True) -> bool:
         with one_at_a_time:
             given.frame = shot
             try:
-                return read()
+                return read(unread_low)
             finally:
                 given.frame = None
 
-    def read() -> bool:
+    def odd(kind: str, n: int | None) -> bool:
+        """True for a count that does not read, or dropped by more than was drunk."""
+        if n is None:
+            return True
+        last = known.get(f"refill.{kind}_potions_below")
+        if last is None or refilling[0]:
+            return False
+        drunk = max(0, pressed().get(kind, 0) - last[1])
+        if n >= last[0] - drunk - DROP_MARGIN:
+            return False
+        logger.warning(
+            "check: %s potions read %d, but %d were read and %d drunk since: looking again",
+            kind, n, last[0], drunk,
+        )  # fmt: skip
+        return True
+
+    def read(unread_low: bool) -> bool:
         got: dict[str, tuple[int | None, np.ndarray | None]] = {}
         if reader is not None:
             got["refill.cap_below"] = (reader.cap(), reader.crop)
@@ -125,9 +145,10 @@ def supplies_low(
             needed = [_kind(field) for field, name, _ in checks if name != "cap"]
             # On the cavebot's worker only (a frame was given): one look that
             # did not read sent the bot to town in the middle of a hunt
-            # (2026-12-30 03:03).
+            # (2026-12-30 03:03). So did one that read 18 with 322 counted 15 s
+            # before (2026-12-30 22:13).
             for _ in range(LOOKS_AGAIN if getattr(given, "frame", None) is not None else 0):
-                if all(counts[kind] is not None for kind in needed):
+                if not any(odd(kind, counts[kind]) for kind in needed):
                     break
                 sleep(LOOK_AGAIN_WAIT)
                 given.frame = grab()
@@ -143,6 +164,10 @@ def supplies_low(
                 n = _cross_check(field, name, n, presses, known, refilling[0])
             if n is None and field == "refill.cap_below":
                 logger.info("check: %s ? | continue", name)
+            elif n is None and not unread_low:
+                # The count after a fight: 332 potions did not read once and he
+                # turned back (2026-12-30 21:08). The next ``check`` decides.
+                logger.warning("check: %s ? (does not read) | counted again later", name)
             elif n is None and field in refilled_unread:
                 logger.warning("check: %s ? (does not read, refilled once) | continue", name)
             elif n is None:

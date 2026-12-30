@@ -6,8 +6,8 @@
 and the :class:`CureRule` per condition, and returns a
 :class:`HealingAction` for every one due now. Each rule and cure has its
 own cooldown (its hotkey's), so a rule that is cooling down never blocks another.
-Potions share one cooldown in the client: while a health potion is due it goes
-first (:meth:`HealingDecision._health_first`).
+Potions share one cooldown, as in the client: none is pressed within it of another,
+and while a health potion is due it goes first (:meth:`HealingDecision._health_first`).
 It never names a spell or a potion, only hotkeys.
 
 ``hp_percent`` / ``mp_percent`` of 0.0 mean "unknown": an unknown bar never
@@ -203,8 +203,9 @@ class HealingDecision:
         self._react_at: dict[str, float] = {}
         #: Health potions pressed in a row while HP is low, with no mana potion between.
         self._health_in_a_row = 0
-        #: The last mana potion's key: health waits out its cooldown.
-        self._mana_key: str | None = None
+        #: When the cooldown all potions share ends. A mana potion pressed within it
+        #: cost the health potion pressed before: 18 pressed, 12 drunk (2026-12-30).
+        self._potion_ready_at = float("-inf")
         hp_triggers = [r.hp_below_percent for r in self.config.rules if r.hp_below_percent > 0]
         #: At or below this HP (the lowest HP rule) a heal is pressed with no reaction wait.
         self._critical_hp = min(hp_triggers, default=0.0)
@@ -222,6 +223,8 @@ class HealingDecision:
         due["potion"] = self._health_first(due["potion"], hp, state.mp_points)
         critical = 0.0 < hp <= self._critical_hp
         now = self._clock()
+        if now < self._potion_ready_at:
+            due["potion"] = []
         actions = []
         for slot in _SLOTS:
             if not due[slot]:
@@ -252,8 +255,6 @@ class HealingDecision:
             turn = [a for a in due if _potion_kind(a.reason) == "mana"]
             if turn:
                 return turn
-        if self._mana_key is not None and self.on_cooldown(self._mana_key):
-            return []  # the client would refuse it, and its own cooldown would start
         return [a for a in due if _potion_kind(a.reason) == "health"]
 
     @property
@@ -321,5 +322,4 @@ class HealingDecision:
             kind = _potion_kind(action.reason)
             _POTIONS_PRESSED[kind] += 1
             self._health_in_a_row = self._health_in_a_row + 1 if kind == "health" else 0
-            if kind == "mana":
-                self._mana_key = action.hotkey
+            self._potion_ready_at = self._ready_at[action.hotkey]
