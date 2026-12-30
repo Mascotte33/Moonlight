@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tibia world map</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:#101418;color:#e7edf2;font:15px system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px 12px;background:#1a2027}
+select,input,button{font:inherit;color:inherit;background:#27303a;border:1px solid #46525f;border-radius:5px;padding:5px 8px}
+button{cursor:pointer;min-width:34px}:focus-visible{outline:2px solid #6ba4f8}
+#go{width:150px}#route{max-width:260px}#floor{display:inline-block;min-width:74px;text-align:center}
+main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#info{position:absolute;left:10px;bottom:10px;background:#101418e6;padding:7px 11px;border-radius:5px;pointer-events:none;font-variant-numeric:tabular-nums}
+.key i{display:inline-block;width:12px;height:12px;margin:0 5px 0 8px;vertical-align:-1px;border:1px solid #000}
+</style></head><body>
+<header>
+<span><button id="up" title="One floor up (Page Up)">▲</button> <span id="floor"></span> <button id="down" title="One floor down (Page Down)">▼</button></span>
+<label>City <select id="city"><option value="">go to…</option></select></label>
+<label>Route <select id="route"><option value="">none</option></select></label>
+<label>Position <input id="go" placeholder="32661,31908,8"></label>
+<span class="key"><i style="background:#ffd23f"></i>stairs<i style="background:#ff5da2"></i>ladder<i style="background:#4fd1ff"></i>rope spot<i style="background:#fff"></i>white frame: confirmed in the game</span>
+</header>
+<main><canvas id="c"></canvas><div id="info"></div></main>
+<script>
+const D=/*DATA*/null, COL=['#ffd23f','#ff5da2','#4fd1ff'], $=id=>document.getElementById(id);
+const cv=$('c'), g=cv.getContext('2d'), pieces=new Set(D.pieces), imgs={}, at={};
+for(const z in D.marks) for(const m of D.marks[z]) at[m[0]+','+m[1]+','+z]=m;
+let v={x:32661,y:31908,z:8,s:6}, mouse=null, drag=null, queued=false;
+const draw=()=>{if(!queued){queued=true;requestAnimationFrame(paint)}};
+function img(k){if(!imgs[k]){const i=imgs[k]=new Image();i.onload=draw;i.src='../tibia/'+k+'.png'}return imgs[k]}
+function paint(){queued=false;
+ const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+ if(cv.width!==Math.round(W*r)||cv.height!==Math.round(H*r)){cv.width=Math.round(W*r);cv.height=Math.round(H*r)}
+ g.setTransform(r,0,0,r,0,0);g.fillStyle='#000';g.fillRect(0,0,W,H);g.imageSmoothingEnabled=false;
+ const s=v.s,x0=v.x+.5-W/2/s,y0=v.y+.5-H/2/s,x1=x0+W/s,y1=y0+H/s,X=x=>(x-x0)*s,Y=y=>(y-y0)*s;
+ for(let x=Math.floor(x0/256)*256;x<x1;x+=256)for(let y=Math.floor(y0/256)*256;y<y1;y+=256){
+  const k=x+'_'+y+'_'+v.z;if(!pieces.has(k))continue;const i=img(k);if(i.complete&&i.naturalWidth)g.drawImage(i,X(x),Y(y),256*s,256*s)}
+ if(s>=2)for(const m of D.marks[v.z]||[]){if(m[0]<x0-1||m[0]>x1||m[1]<y0-1||m[1]>y1)continue;
+  g.fillStyle=COL[m[2]];g.fillRect(X(m[0]),Y(m[1]),s,s);
+  if(s>=6){g.strokeStyle=m[3]?'#fff':'#000';g.lineWidth=m[3]?2:1;g.strokeRect(X(m[0])+.5,Y(m[1])+.5,s-1,s-1)}}
+ const w=D.routes[$('route').value];
+ if(w){g.strokeStyle='#ffffffb0';g.lineWidth=2;g.beginPath();
+  for(let i=1;i<w.length;i++){const a=w[i-1],b=w[i];if(a[2]===v.z&&b[2]===v.z&&Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]))<=40){g.moveTo(X(a[0]+.5),Y(a[1]+.5));g.lineTo(X(b[0]+.5),Y(b[1]+.5))}}
+  g.stroke();for(const p of w)if(p[2]===v.z){g.fillStyle=p[3]==='walk'?'#fff':'#73c9a5';g.beginPath();g.arc(X(p[0]+.5),Y(p[1]+.5),Math.max(2,s/3),0,7);g.fill()}}
+ g.strokeStyle='#ff4040';g.lineWidth=2;g.strokeRect(X(v.x),Y(v.y),s,s);
+ $('floor').textContent='Floor '+(v.z===7?'0':v.z<7?'+'+(7-v.z):7-v.z);info()}
+function info(){const W=cv.clientWidth,H=cv.clientHeight,p=mouse?[Math.floor(v.x+.5+(mouse[0]-W/2)/v.s),Math.floor(v.y+.5+(mouse[1]-H/2)/v.s)]:[v.x,v.y];
+ const m=at[p+','+v.z],w=(D.routes[$('route').value]||[]).filter(q=>q[0]===p[0]&&q[1]===p[1]&&q[2]===v.z).map(q=>'waypoint '+q[4]+' '+q[3]).slice(0,4);
+ $('info').textContent=[p+','+v.z,m&&D.kinds[m[2]]+(m[3]?', confirmed in the game':', from the world map'),...w].filter(Boolean).join('  ·  ')}
+function go(t){const p=String(t).split(/[ ,]+/).map(Number);if(p.length===3&&p.every(Number.isInteger)&&p[2]>=0&&p[2]<=15){v={...v,x:p[0],y:p[1],z:p[2]};draw();return true}return false}
+const floor=d=>{v.z=Math.min(15,Math.max(0,v.z+d));draw()};
+const zoom=(f,mx,my)=>{const W=cv.clientWidth,H=cv.clientHeight,n=Math.min(32,Math.max(.25,v.s*f)),k=1/v.s-1/n;v.x+=(mx-W/2)*k;v.y+=(my-H/2)*k;v.x=Math.round(v.x);v.y=Math.round(v.y);v.s=n;draw()};
+for(const c in D.cities)$('city').add(new Option(c,D.cities[c]));
+for(const n in D.routes)$('route').add(new Option(n,n));
+$('city').onchange=e=>{go(e.target.value);e.target.value=''};
+$('route').onchange=e=>{const w=D.routes[e.target.value];if(w&&w.length)go(w[w.length-1].slice(0,3));draw()};
+$('go').onkeydown=e=>{if(e.key==='Enter'){e.target.style.borderColor=go(e.target.value.trim())?'':'#e55d51'}};
+$('up').onclick=()=>floor(-1);$('down').onclick=()=>floor(1);
+addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const n=Math.ceil(80/v.s),k={PageUp:()=>floor(-1),PageDown:()=>floor(1),ArrowLeft:()=>v.x-=n,ArrowRight:()=>v.x+=n,ArrowUp:()=>v.y-=n,ArrowDown:()=>v.y+=n,'+':()=>zoom(1.5,cv.clientWidth/2,cv.clientHeight/2),'-':()=>zoom(1/1.5,cv.clientWidth/2,cv.clientHeight/2)}[e.key];if(k){e.preventDefault();k();draw()}});
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.25:.8,e.offsetX,e.offsetY)};
+cv.onpointerdown=e=>{drag=[e.offsetX,e.offsetY,v.x,v.y];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{mouse=[e.offsetX,e.offsetY];if(drag){v.x=Math.round(drag[2]-(mouse[0]-drag[0])/v.s);v.y=Math.round(drag[3]-(mouse[1]-drag[1])/v.s);draw()}else info()};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;cv.onpointerleave=()=>{mouse=null;info()};
+addEventListener('resize',draw);addEventListener('hashchange',()=>go(location.hash.slice(1)));
+go(location.hash.slice(1));paint();
+</script></body></html>

@@ -23,6 +23,7 @@ from moonlight.cavebot.route_plan import (
     route_warnings,
     spawn_points,
 )
+from moonlight.cavebot.world_map import WorldKinds, item_kind, load_world_kinds, pack
 
 YELLOW = (0, 255, 255)
 
@@ -212,3 +213,26 @@ def test_ring_and_targeting_switches_follow_the_hunt_rule(tmp_path: Path) -> Non
     # a hunt that never goes to town needs no off on the way out
     no_town = _scripts("targeting_off", "ring_off", "|", "ring_on", "targeting_on", town=False)
     assert route_warnings(no_town, cost) == []
+
+
+def test_the_world_map_names_a_way_up_before_it_is_guessed(tmp_path: Path) -> None:
+    # Below the Kazordoon depot the stairs were guessed a ladder and clicked for 30 s.
+    cost = _map(tmp_path, {7: [(20, 20)], 8: [(20, 20)]})
+    world = WorldKinds(pack(np.array([20]), np.array([20]), np.array([8])), np.array([0]))
+    up = (20, 20, 8)
+
+    def kinds(floors: FloorMap) -> list[tuple[str, bool]]:
+        return [(c.kind, c.known) for c in floors.changes_at(*up) if c.to[2] == 7]
+
+    assert kinds(FloorMap(cost, {})) == [("ladder", False)]
+    assert kinds(FloorMap(cost, {}, world=world)) == [("stairs", False)]
+    assert kinds(FloorMap(cost, {up: "rope"}, world=world)) == [("rope", True)]
+
+
+def test_what_is_used_is_a_ladder_and_what_is_walked_onto_is_stairs(tmp_path: Path) -> None:
+    assert item_kind(1947, ["avoid", "unmovable"]) == "stairs"
+    assert item_kind(1948, ["unmovable", "usable"]) == "ladder"
+    assert item_kind(17238, ["unmovable", "usable"]) == "rope"
+    assert item_kind(386, ["light", "unmovable", "usable"]) == "rope"
+    assert item_kind(429, ["unmovable"]) is None
+    assert load_world_kinds(tmp_path / "none.npz") is None

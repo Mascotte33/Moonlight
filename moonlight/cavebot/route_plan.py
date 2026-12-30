@@ -30,6 +30,7 @@ from typing import Any
 from moonlight.cavebot.floor_changes import FLOOR_KIND_ACTIONS, load_confirmed
 from moonlight.cavebot.pathing import WALK_STEPS, CostMap
 from moonlight.cavebot.route import Route, RouteError, RouteFileLoader, Waypoint, has_tile
+from moonlight.cavebot.world_map import WorldKinds, load_world_kinds
 
 __all__ = [
     "CITY_DEPOTS", "FLOOR_KINDS", "PICTURES_DIR", "SPAWNS_FILE", "SPAWNS_URL", "FloorChange",
@@ -406,7 +407,7 @@ def load_floor_map(map_dir: Path, routes_dir: Path) -> FloorMap:
         for link in route_links(route.waypoints):
             if link not in links.setdefault(link.at, []):
                 links[link.at].append(link)
-    return FloorMap(cost, known_floor_kinds(), links, known_floor_targets())
+    return FloorMap(cost, known_floor_kinds(), links, known_floor_targets(), load_world_kinds())
 
 
 def parse_spot(text: str) -> Spot:
@@ -424,12 +425,15 @@ class FloorMap:
         known: dict[Spot, str],
         links: dict[Spot, list[Link]] | None = None,
         known_to: dict[Spot, int] | None = None,
+        world: WorldKinds | None = None,
     ) -> None:
         self.cost = cost
         self.known = known
         self.links = links or {}
         #: The floor a confirmed floor change leads to (data/floor_changes.csv).
         self.known_to = known_to or {}
+        #: What the world map says a floor change is, for one not confirmed yet.
+        self.world = world
         self.changes_at = cache(self._changes_at)
 
     def walkable(self, x: int, y: int, z: int) -> bool:
@@ -450,7 +454,8 @@ class FloorMap:
                 to = self._nearest_walkable(x, y, z + dz)  # a hole is yellow only once dug
             if to is None:
                 continue
-            guess = "stairs" if dz > 0 else "ladder"
+            # A ladder and a rope spot only go up; walked-onto stairs go both ways.
+            guess = "stairs" if dz > 0 else (self.world and self.world.get(x, y, z)) or "ladder"
             out.append(FloorChange((x, y, z), to, kind or guess, kind is not None))
         return tuple(out)
 

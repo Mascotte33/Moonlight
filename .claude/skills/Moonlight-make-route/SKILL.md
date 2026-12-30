@@ -9,6 +9,10 @@ Make the route `"<HuntName> <min>-<max>"` (the name carries the level range that
 `cavebot_rotate` reads). The order of its parts is `data/waypoints/route_steps.txt`:
 0 point 0, 1 hunt, 2 check, 3 to town, 4 refill, 5 back, 6 before use.
 
+**Stairs, ladder or rope?** Never guess it: `python tools/world_map.py open --at x,y,z` shows what the
+world map says (the route tools read it too, from `data/maps/world/kinds.npz`). A spot confirmed in the
+game (`data/floor_changes.csv`, white frame) wins over it.
+
 ## 0. Fast path: a first draft from the spawn data
 
 For a hunt that is a known spawn (`python tools/map.py monsters <Monster>` names its place),
