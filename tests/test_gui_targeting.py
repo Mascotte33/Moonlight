@@ -64,6 +64,24 @@ def test_target_order_is_saved() -> None:
 
 
 # doc: docs/prs/kiting.md#kiting
+def test_chase_limit_by_monsters_is_saved() -> None:
+    settings = TargetingSettings("1500", "6", chase_below_monsters="3")
+    cfg = apply_targeting(BotConfig.default(), [DEFAULT_ROW], [], settings)
+    assert cfg.targeting is not None and cfg.targeting.chase_below_monsters == 3
+
+
+def test_challenge_key_monster_and_hp_are_saved() -> None:
+    settings = TargetingSettings(
+        "1500", "6", challenge_hotkey="ctrl+F7", challenge_monster="Hydra",
+        challenge_below_hp_percent="30",
+    )  # fmt: skip
+    cfg = apply_targeting(BotConfig.default(), [DEFAULT_ROW], [], settings)
+    t = cfg.targeting
+    assert t is not None
+    assert (t.challenge_hotkey, t.challenge_monster) == ("ctrl+F7", "Hydra")
+    assert t.challenge_below_hp_percent == 30
+
+
 def test_lure_count_and_hp_limit_are_saved() -> None:
     settings = TargetingSettings("1500", "6", lure_monsters="3", lure_until_hp_percent="65")
     cfg = apply_targeting(BotConfig.default(), [DEFAULT_ROW], [], settings)

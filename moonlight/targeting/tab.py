@@ -101,6 +101,10 @@ class TargetingSettings(NamedTuple):
     chase_steps: str = "0"
     lure_monsters: str = "0"
     lure_until_hp_percent: str = "70"
+    chase_below_monsters: str = "0"
+    challenge_hotkey: str = ""
+    challenge_monster: str = "Mutated Bat"
+    challenge_below_hp_percent: str = "50"
 
 
 def _number(text: str, cast: Callable[[str], float], where: str) -> float:
@@ -180,6 +184,12 @@ def apply_targeting(
         chase_steps=_number(settings.chase_steps, int, "chase steps"),
         lure_monsters=_number(settings.lure_monsters, int, "lure monsters"),
         lure_until_hp_percent=_number(settings.lure_until_hp_percent, int, "lure HP %"),
+        chase_below_monsters=_number(settings.chase_below_monsters, int, "chase below monsters"),
+        challenge_hotkey=settings.challenge_hotkey.strip(),
+        challenge_monster=settings.challenge_monster.strip(),
+        challenge_below_hp_percent=_number(
+            settings.challenge_below_hp_percent, int, "challenge HP %"
+        ),
     )
     return BotConfig.from_dict(data)
 
@@ -451,6 +461,30 @@ class TargetingTab(Tab):
         Label(chase_line, text="steps to a new target (0: any)", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT, 0)
         )
+        below_line = Row(more)
+        below_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
+        Label(below_line, text="Chase only with fewer than", text_color=theme.TEXT_DIM).pack(
+            side="left"
+        )
+        self._chase_below_entry = row_entry(below_line, "", 32, self._save)
+        Label(below_line, text="monsters on screen (0: always)", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
+        challenge_line = Row(more)
+        challenge_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
+        Label(challenge_line, text="Exeta res key", text_color=theme.TEXT_DIM).pack(side="left")
+        self._challenge_key_entry = row_entry(challenge_line, "", 72, self._save)
+        Label(challenge_line, text="when next to me:", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
+        self._challenge_monster_entry = row_entry(challenge_line, "", 120, self._save)
+        Label(challenge_line, text="at", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
+        self._challenge_hp_entry = row_entry(challenge_line, "", 32, self._save)
+        Label(challenge_line, text="% HP or less", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
         lure_line = Row(more)
         lure_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(lure_line, text="Walk on until", text_color=theme.TEXT_DIM).pack(side="left")
@@ -578,6 +612,10 @@ class TargetingTab(Tab):
             (self._chase_steps_entry, str(targeting.chase_steps)),
             (self._lure_monsters_entry, str(targeting.lure_monsters)),
             (self._lure_hp_entry, str(targeting.lure_until_hp_percent)),
+            (self._chase_below_entry, str(targeting.chase_below_monsters)),
+            (self._challenge_key_entry, targeting.challenge_hotkey),
+            (self._challenge_monster_entry, targeting.challenge_monster),
+            (self._challenge_hp_entry, str(targeting.challenge_below_hp_percent)),
             (self._keep_distance_tiles_entry, str(targeting.keep_distance_tiles)),
             (self._kite_monsters_entry, str(targeting.kite_when_monsters_within_one_tile)),
             (self._kite_hp_entry, str(targeting.kite_when_hp_below_percent)),
@@ -757,6 +795,10 @@ class TargetingTab(Tab):
             self._chase_steps_entry.get(),
             self._lure_monsters_entry.get(),
             self._lure_hp_entry.get(),
+            self._chase_below_entry.get(),
+            self._challenge_key_entry.get(),
+            self._challenge_monster_entry.get(),
+            self._challenge_hp_entry.get(),
         )
 
     def _save(self) -> None:

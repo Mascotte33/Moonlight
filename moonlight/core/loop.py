@@ -1544,6 +1544,9 @@ class GameLoop:
                 self._warned_no_chase_toggle_key = True
         if attack_hotkeys is None:
             return
+        if attack_hotkeys.challenge_due(snap, now):
+            self._send(snap, lambda: attack_hotkeys.send_challenge(self.input, now))
+            return
         press = attack_hotkeys.decide(snap, row, now)
         if press is None:
             return

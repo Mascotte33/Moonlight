@@ -845,3 +845,46 @@ def test_a_new_target_past_the_chase_steps_is_left_and_the_fought_one_followed()
     s.selected_target, s.creature_slots = far, ((13, 5),)  # it runs
     targeting.decide(s, 0.2)
     assert targeting.fight_in_range(s, 0.2) and not targeting.is_unreachable(far)
+
+
+def _runner(others: int, *, adjacent: bool = True) -> tuple[TargetingDecision, WorldState]:
+    """A wolf at 40 % four tiles off is the target; *others* at full health beside it."""
+    config = TargetingConfig(monsters=(MonsterRow(name="Wolf"),), chase_below_monsters=3)
+    wolf = Monster("Wolf", 40.0, name_hash="w", battle_list_row=0)
+    rest = [Monster("Wolf", 100.0 - i, name_hash="w", battle_list_row=i + 1) for i in range(others)]
+    s = WorldState(monsters=[wolf, *rest], selected_target=wolf, position=Position(100, 100, 7))
+    beside = ((6, 5), (7, 4), (6, 4)) if adjacent else ((2, 2), (2, 5), (2, 8))
+    s.creature_slots = ((11, 5), *beside[:others])
+    s.creature_hp_percents = (40.0, *(m.hp_percent for m in rest))
+    s.target_square_slot = (11, 5)
+    return TargetingDecision(config, wall=lambda _x, _y, _z: False), s
+
+
+def test_a_runner_is_chased_only_with_fewer_monsters_than_the_limit() -> None:
+    # 2026-12-30: one fleeing bat led the bot 25 tiles off its route among ten monsters.
+    targeting, s = _runner(1)
+    action = targeting.decide(s, 0.0)
+    assert action is not None and action.kind == "step_closer"  # two on screen: safe
+    targeting, s = _runner(2)
+    assert targeting.decide(s, 0.0) is None  # three: it stays where it stands
+    assert targeting.fight_in_range(s, 0.0)  # and the route waits for the fight
+
+
+def test_a_chase_stops_when_more_monsters_come_on_screen() -> None:
+    targeting, s = _runner(1)
+    assert targeting.decide(s, 0.0) is not None
+    _, more = _runner(3)
+    more.position = Position(101, 100, 7)
+    assert all(targeting.decide(more, t / 10) is None for t in range(1, 8))
+
+
+def test_holding_its_ground_it_leaves_the_runner_for_one_next_to_it() -> None:
+    targeting, s = _runner(2)
+    kinds = [a.kind for t in range(40) if (a := targeting.decide(s, t / 10)) is not None]
+    assert kinds and set(kinds) == {"select"}
+
+
+def test_monsters_left_alone_still_count_against_the_chase() -> None:
+    targeting, s = _runner(2, adjacent=False)
+    kinds = [a.kind for t in range(95) if (a := targeting.decide(s, t / 10)) is not None]
+    assert "step_closer" not in kinds and "step_away" not in kinds

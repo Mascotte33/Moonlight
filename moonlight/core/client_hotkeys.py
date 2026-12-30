@@ -124,6 +124,8 @@ def bot_keys(cfg: BotConfig) -> list[BotKey]:
             )
             for rule in targeting.area_rules
         ]
+        if targeting.challenge_hotkey:
+            keys.append(BotKey(targeting.challenge_hotkey, "Challenge (exeta res)"))
         if targeting.toggle_chase_hotkey:
             chase = targeting.toggle_chase_hotkey
             keys.append(BotKey(chase, "Toggle chase", client_action="ToggleChaseOpponents"))
