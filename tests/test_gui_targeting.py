@@ -70,16 +70,40 @@ def test_chase_limit_by_monsters_is_saved() -> None:
     assert cfg.targeting is not None and cfg.targeting.chase_below_monsters == 3
 
 
-def test_challenge_key_monster_and_hp_are_saved() -> None:
+def test_challenge_key_hp_and_ticks_are_saved() -> None:
     settings = TargetingSettings(
-        "1500", "6", challenge_hotkey="ctrl+F7", challenge_monster="Hydra",
-        challenge_below_hp_percent="30",
-    )  # fmt: skip
-    cfg = apply_targeting(BotConfig.default(), [DEFAULT_ROW], [], settings)
-    t = cfg.targeting
+        "1500", "6", challenge_hotkey="ctrl+F7", challenge_below_hp_percent="30"
+    )
+    rows = [DEFAULT_ROW, NAMED_ROW._replace(challenge=True), NAMED_ROW._replace(name="b")]
+    t = apply_targeting(BotConfig.default(), rows, [], settings).targeting
     assert t is not None
-    assert (t.challenge_hotkey, t.challenge_monster) == ("ctrl+F7", "Hydra")
-    assert t.challenge_below_hp_percent == 30
+    assert (t.challenge_hotkey, t.challenge_below_hp_percent) == ("ctrl+F7", 30)
+    assert [row.challenge for row in (t.default_monster, *t.monsters)] == [False, True, False]
+
+
+@pytest.mark.parametrize(
+    ("key", "ticked"),
+    [("ctrl+F7", {"Rat": False, "mutated bat": True, "Hydra": True}),
+     ("", {"Rat": False, "mutated bat": True})],
+)  # fmt: skip
+def test_the_named_challenge_monster_of_an_old_file_is_a_tick(
+    key: str, ticked: dict[str, bool]
+) -> None:
+    cfg = apply_targeting(
+        BotConfig.default(),
+        [DEFAULT_ROW._replace(hotkey="F6"), NAMED_ROW._replace(name="Rat"),
+         NAMED_ROW._replace(name="mutated bat")],
+        [], SETTINGS,
+    )  # fmt: skip
+    data = cfg.to_dict()
+    old = data["modules"]["targeting"]
+    for row in (old["default_monster"], *old["monsters"]):
+        del row["challenge"]
+    old.update(challenge_hotkey=key, challenge_monster="Mutated Bat, Hydra")
+    t = BotConfig.from_dict(data).targeting
+    assert t is not None
+    assert {row.name: row.challenge for row in t.monsters} == ticked
+    assert all(row.hotkey == "F6" for row in t.monsters if row.name == "Hydra")
 
 
 def test_lure_count_and_hp_limit_are_saved() -> None:

@@ -250,7 +250,8 @@ def _bat(hp: float = 50.0, slot: tuple[int, int] = (8, 5), name: str = "Mutated 
 
 
 def _challenger() -> AttackHotkeys:
-    return AttackHotkeys(TargetingConfig(challenge_hotkey="ctrl+F7"), heal_mana=60)
+    rows = (MonsterRow(name="mutated bat", challenge=True), MonsterRow(name="Mutated Rat"))
+    return AttackHotkeys(TargetingConfig(challenge_hotkey="ctrl+F7", monsters=rows), heal_mana=60)
 
 
 def test_a_bat_next_to_the_player_is_challenged_from_half_hp() -> None:
@@ -264,6 +265,18 @@ def test_no_challenge_for_another_monster_or_a_bat_out_of_reach() -> None:
     assert not _challenger().challenge_due(_bat(name="Mutated Rat"), 0.0)
     assert not _challenger().challenge_due(_bat(slot=(10, 5)), 0.0)
     assert not AttackHotkeys(TargetingConfig()).challenge_due(_bat(), 0.0)  # no key set
+
+
+def test_the_default_rows_tick_challenges_every_monster_without_a_row() -> None:
+    config = TargetingConfig(
+        challenge_hotkey="ctrl+F7",
+        default_monster=MonsterRow(challenge=True),
+        monsters=(MonsterRow(name="Mutated Rat"), MonsterRow(name="Mutated Bat", challenge=True)),
+    )
+    attack = AttackHotkeys(config, heal_mana=60)
+    assert attack.challenge_due(_bat(), 0.0)
+    assert attack.challenge_due(_bat(name="Clay Guardian"), 0.0)
+    assert not attack.challenge_due(_bat(name="Mutated Rat"), 0.0)
 
 
 def test_a_challenge_leaves_the_heal_spells_mana() -> None:
