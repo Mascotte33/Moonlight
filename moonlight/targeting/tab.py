@@ -70,6 +70,7 @@ class MonsterRowFields(NamedTuple):
     minimum_mana: str
     movement: str
     cooldown_ms: str = ""
+    challenge: bool = False
 
 
 class AreaRuleFields(NamedTuple):
@@ -103,7 +104,6 @@ class TargetingSettings(NamedTuple):
     lure_until_hp_percent: str = "70"
     chase_below_monsters: str = "0"
     challenge_hotkey: str = ""
-    challenge_monster: str = "Mutated Bat"
     challenge_below_hp_percent: str = "50"
 
 
@@ -142,6 +142,7 @@ def apply_targeting(
             "minimum_mana": _number(row.minimum_mana, int, f"monster row {number} minimum mana"),
             "movement": row.movement,
             "cooldown_ms": _number(row.cooldown_ms, int, f"monster row {number} cooldown"),
+            "challenge": row.challenge,
         }
         for number, row in enumerate(monster_rows)
         if number == 0 or row.name.strip()
@@ -186,7 +187,6 @@ def apply_targeting(
         lure_until_hp_percent=_number(settings.lure_until_hp_percent, int, "lure HP %"),
         chase_below_monsters=_number(settings.chase_below_monsters, int, "chase below monsters"),
         challenge_hotkey=settings.challenge_hotkey.strip(),
-        challenge_monster=settings.challenge_monster.strip(),
         challenge_below_hp_percent=_number(
             settings.challenge_below_hp_percent, int, "challenge HP %"
         ),
@@ -256,6 +256,7 @@ class _MonsterLine:
     mana: ctk.CTkEntry
     movement: ctk.CTkOptionMenu
     cooldown: ctk.CTkEntry
+    challenge: ctk.CTkCheckBox
     widgets: list[Any]
 
     def fields(self) -> MonsterRowFields:
@@ -269,6 +270,7 @@ class _MonsterLine:
             self.mana.get(),
             movement,
             self.cooldown.get(),
+            bool(self.challenge.get()),
         )
 
 
@@ -474,13 +476,9 @@ class TargetingTab(Tab):
         challenge_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         Label(challenge_line, text="Exeta res key", text_color=theme.TEXT_DIM).pack(side="left")
         self._challenge_key_entry = row_entry(challenge_line, "", 72, self._save)
-        Label(challenge_line, text="when next to me:", text_color=theme.TEXT_DIM).pack(
-            side="left", padx=(theme.UNIT, 0)
-        )
-        self._challenge_monster_entry = row_entry(challenge_line, "", 120, self._save)
-        Label(challenge_line, text="at", text_color=theme.TEXT_DIM).pack(
-            side="left", padx=(theme.UNIT, 0)
-        )
+        Label(
+            challenge_line, text="for a ticked monster next to me at", text_color=theme.TEXT_DIM
+        ).pack(side="left", padx=(theme.UNIT, 0))
         self._challenge_hp_entry = row_entry(challenge_line, "", 32, self._save)
         Label(challenge_line, text="% HP or less", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT, 0)
@@ -535,7 +533,17 @@ class TargetingTab(Tab):
         self._monsters_frame.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
         _header(
             self._monsters_frame,
-            ["", "Monster", "Priority", "Attack key", "Min mana", "Cooldown ms", "Movement", ""],
+            [
+                "",
+                "Monster",
+                "Priority",
+                "Attack key",
+                "Min mana",
+                "Cooldown ms",
+                "Movement",
+                "Exeta res",
+                "",
+            ],
         )
         ignore_box = section(lists, "Ignore")
         ignore_box.pack(side="left", fill="both", padx=(10, 0), anchor="n")
@@ -590,6 +598,7 @@ class TargetingTab(Tab):
                     _blank_zero(row.minimum_mana),
                     row.movement,
                     _blank_zero(row.cooldown_ms),
+                    row.challenge,
                 )
             )
         for rule in targeting.area_rules:
@@ -614,7 +623,6 @@ class TargetingTab(Tab):
             (self._lure_hp_entry, str(targeting.lure_until_hp_percent)),
             (self._chase_below_entry, str(targeting.chase_below_monsters)),
             (self._challenge_key_entry, targeting.challenge_hotkey),
-            (self._challenge_monster_entry, targeting.challenge_monster),
             (self._challenge_hp_entry, str(targeting.challenge_below_hp_percent)),
             (self._keep_distance_tiles_entry, str(targeting.keep_distance_tiles)),
             (self._kite_monsters_entry, str(targeting.kite_when_monsters_within_one_tile)),
@@ -662,8 +670,15 @@ class TargetingTab(Tab):
         )
         movement.set(MOVEMENT_LABELS[row.movement])
         cooldown = row_entry(rows, row.cooldown_ms, 56, self._save, pack_left=False)
-        widgets: list[Any] = [picture, name_widget, priority, hotkey, mana, cooldown, movement]
-        line = _MonsterLine(row.name, priority, hotkey, mana, movement, cooldown, widgets)
+        challenge = ctk.CTkCheckBox(rows, text="", width=24, command=self._save)
+        if row.challenge:
+            challenge.select()
+        widgets: list[Any] = [
+            picture, name_widget, priority, hotkey, mana, cooldown, movement, challenge,
+        ]  # fmt: skip
+        line = _MonsterLine(
+            row.name, priority, hotkey, mana, movement, cooldown, challenge, widgets
+        )
         if not first:
             widgets.append(
                 row_button(rows, "✕", partial(self._delete_monster, line), pack_left=False)
@@ -797,7 +812,6 @@ class TargetingTab(Tab):
             self._lure_hp_entry.get(),
             self._chase_below_entry.get(),
             self._challenge_key_entry.get(),
-            self._challenge_monster_entry.get(),
             self._challenge_hp_entry.get(),
         )
 

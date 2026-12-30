@@ -230,7 +230,7 @@ class AttackHotkeys:
         return AttackPress(row.hotkey)
 
     def challenge_due(self, state: WorldState, now: float) -> bool:
-        """The challenge monster stands next to the player, hurt enough to run soon.
+        """A monster ticked for it stands next to the player, hurt enough to run soon.
 
         Not only the target: an area spell hurts the others too. The heal
         spell's mana is always left. The battle list has the name, the screen
@@ -241,11 +241,10 @@ class AttackHotkeys:
             return False
         if state.mp_points < CHALLENGE_MANA + self._heal_mana:
             return False
-        name = c.challenge_monster.strip().lower()
         hurt = [
             m.hp_percent
             for m in state.monsters
-            if m.name.lower() == name and 0 < m.hp_percent <= c.challenge_below_hp_percent
+            if 0 < m.hp_percent <= c.challenge_below_hp_percent and c.challenges(m.name)
         ]
         return any(
             _distance(PLAYER_SLOT, slot) == 1 and abs(bar - hp) <= 5

@@ -547,8 +547,18 @@ def _require_dict(value: object, where: str) -> dict[str, Any]:
 
 def _migrate_old_targeting_keys(targeting: dict[str, Any]) -> None:
     """Old files: a percent mana floor is dropped (with a warning);
-    minimum_adjacent_monsters is renamed minimum_monsters.
+    minimum_adjacent_monsters is renamed minimum_monsters; the monster named for
+    "exeta res" (challenge_monster) is a tick in its row.
     """
+    named = str(targeting.pop("challenge_monster", ""))
+    for name in filter(None, (part.strip() for part in named.split(","))):
+        monsters = [r for r in targeting.get("monsters", ()) if isinstance(r, dict)]
+        row = next((r for r in monsters if str(r.get("name", "")).lower() == name.lower()), None)
+        if row is None and targeting.get("challenge_hotkey"):
+            row = {**(targeting.get("default_monster") or {}), "name": name}
+            targeting.setdefault("monsters", []).append(row)
+        if row is not None:
+            row.setdefault("challenge", True)
     rows = [
         targeting.get("default_monster"),
         *targeting.get("monsters", ()),

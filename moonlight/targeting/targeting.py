@@ -142,6 +142,8 @@ class MonsterRow:
     movement: str = "follow"
     #: The hotkey's own cooldown (ms): the spell is not pressed again sooner; 0 = none.
     cooldown_ms: int = 0
+    #: Cast "exeta res" on it (``TargetingConfig.challenge_hotkey``).
+    challenge: bool = False
 
     def validate(self) -> None:
         """Raise ValueError on a bad priority, movement or hotkey."""
@@ -222,9 +224,8 @@ class TargetingConfig:
     chase_below_monsters: int = 0
     #: "exeta res" (Challenge): it holds a monster that would run; "" = never.
     challenge_hotkey: str = ""
-    #: Cast only for this monster, standing next to the character...
-    challenge_monster: str = "Mutated Bat"
-    #: ...at this HP percent or less.
+    #: Cast for the monsters ticked in their row, next to the character at this HP
+    #: percent or less.
     challenge_below_hp_percent: int = 50
     #: Walk on until this many monsters are near, then kill them all; 0 or 1: attack at once.
     lure_monsters: int = 0
@@ -276,8 +277,6 @@ class TargetingConfig:
             raise ValueError("targeting.chase_below_monsters must be 0 or more")
         if self.challenge_hotkey:
             check_hotkey(self.challenge_hotkey, "targeting.challenge_hotkey")
-            if not self.challenge_monster.strip():
-                raise ValueError("targeting.challenge_monster: the challenge key needs a monster")
         challenge_hp = self.challenge_below_hp_percent
         if isinstance(challenge_hp, bool) or not 1 <= challenge_hp <= 100:
             raise ValueError("targeting.challenge_below_hp_percent must be 1-100")
@@ -294,6 +293,11 @@ class TargetingConfig:
         hp = self.kite_when_hp_below_percent
         if isinstance(hp, bool) or not 1 <= hp <= 99:
             raise ValueError("targeting.kite_when_hp_below_percent must be 1-99")
+
+    def challenges(self, name: str) -> bool:
+        """True when "exeta res" is ticked for the monster *name* (its row, else the default)."""
+        rows = (row for row in self.monsters if row.name.lower() == name.lower())
+        return next(rows, self.default_monster).challenge
 
 
 @dataclass(frozen=True)
