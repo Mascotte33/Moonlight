@@ -30,7 +30,7 @@ from typing import Any
 from moonlight.cavebot.floor_changes import FLOOR_KIND_ACTIONS, load_confirmed
 from moonlight.cavebot.pathing import WALK_STEPS, CostMap
 from moonlight.cavebot.route import Route, RouteError, RouteFileLoader, Waypoint, has_tile
-from moonlight.cavebot.world_map import WorldKinds, load_world_kinds
+from moonlight.cavebot.world_map import WorldKinds, load_world_kinds, mismatches
 
 __all__ = [
     "CITY_DEPOTS", "FLOOR_KINDS", "PICTURES_DIR", "SPAWNS_FILE", "SPAWNS_URL", "FloorChange",
@@ -525,14 +525,31 @@ class FloorMap:
 
 # doc: docs/prs/route-tools.md#route-lint
 def route_warnings(
-    route: Route, cost: CostMap, confirmed: dict[tuple[Spot, str], int] | None = None
+    route: Route,
+    cost: CostMap,
+    confirmed: dict[tuple[Spot, str], int] | None = None,
+    world: WorldKinds | None = None,
 ) -> list[str]:
     """What a hand-built route gets wrong beyond the legs (the loader checks labels).
 
     With *confirmed* (``data/floor_changes.csv``) every floor change the bot has
-    not taken in the game yet is named: watch it on the route's first run.
+    not taken in the game yet is named: watch it on the route's first run. With
+    *world* a stairs, ladder or rope that is something else on the map is named.
     """
     out = []
+    if world is not None:
+        taken = {spot: kind for spot, kind in confirmed or {} if kind in FLOOR_KINDS}
+        for miss in mismatches(route.waypoints, world, taken):
+            wp = route.waypoints[miss.index]
+            hint = (
+                "no way down there, find the right sqm"
+                if miss.right is None
+                else 'run "tools/world_map.py fix"'
+            )
+            out.append(
+                f"waypoint {miss.index + 1}: {wp.action} at ({wp.x}, {wp.y}, {wp.z}) "
+                f"is {miss.kind} on the world map: {hint}"
+            )
     if confirmed is not None:
         for i, wp in enumerate(route.waypoints):
             if wp.action in FLOOR_KIND_ACTIONS and ((wp.x, wp.y, wp.z), wp.action) not in confirmed:

@@ -23,7 +23,14 @@ from moonlight.cavebot.route_plan import (
     route_warnings,
     spawn_points,
 )
-from moonlight.cavebot.world_map import WorldKinds, item_kind, load_world_kinds, pack
+from moonlight.cavebot.world_map import (
+    Mismatch,
+    WorldKinds,
+    item_kind,
+    load_world_kinds,
+    mismatches,
+    pack,
+)
 
 YELLOW = (0, 255, 255)
 
@@ -236,3 +243,24 @@ def test_what_is_used_is_a_ladder_and_what_is_walked_onto_is_stairs(tmp_path: Pa
     assert item_kind(386, ["light", "unmovable", "usable"]) == "rope"
     assert item_kind(429, ["unmovable"]) is None
     assert load_world_kinds(tmp_path / "none.npz") is None
+
+
+def test_stairs_ladder_and_rope_are_what_the_world_map_says(tmp_path: Path) -> None:
+    spots = [(20, 20, 0), (30, 20, 1), (31, 21, 0), (40, 20, 2)]  # x, y, kind on floor 8
+    x, y, kinds = (np.array(v) for v in zip(*spots, strict=True))
+    world = WorldKinds(pack(x, y, np.full(4, 8)), kinds)
+    route = [
+        Waypoint(20, 20, 8, "ladder"), Waypoint(20, 21, 7),  # stairs
+        Waypoint(30, 20, 8, "stairs"), Waypoint(0, 0, 0, "script", "ring_on"),
+        Waypoint(30, 21, 9),  # down on a ladder: the hole beside it
+        Waypoint(40, 20, 8, "stairs"), Waypoint(40, 21, 9),  # down on a rope spot, no hole
+        Waypoint(50, 20, 8, "ladder"), Waypoint(50, 21, 7),  # the map does not know it
+    ]  # fmt: skip
+    assert mismatches(route, world, {}) == [
+        Mismatch(0, "stairs", ((20, 20, 8), "stairs")),
+        Mismatch(2, "ladder", ((31, 21, 8), "stairs")),
+        Mismatch(5, "rope", None),
+    ]
+    assert mismatches(route[:2], world, {(20, 20, 8): "ladder"}) == []  # the game wins
+    warnings = route_warnings(Route("r", "", route), _map(tmp_path, {}), None, world)
+    assert sum("on the world map" in w for w in warnings) == 3

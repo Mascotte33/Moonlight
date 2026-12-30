@@ -10,13 +10,21 @@ tools guess as before.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
 import numpy as np
 
-__all__ = ["KINDS", "KINDS_FILE", "WorldKinds", "item_kind", "load_world_kinds", "pack"]
+from moonlight.cavebot.route import Waypoint
+
+__all__ = [
+    "KINDS", "KINDS_FILE", "Mismatch", "WorldKinds", "item_kind", "load_world_kinds",
+    "mismatches", "pack",
+]  # fmt: skip
+
+Spot = tuple[int, int, int]
 
 KINDS_FILE = Path("data") / "maps" / "world" / "kinds.npz"
 KINDS = ("stairs", "ladder", "rope")
@@ -69,3 +77,47 @@ def load_world_kinds(path: Path = KINDS_FILE) -> WorldKinds | None:
         return None
     with np.load(path) as data:
         return WorldKinds(data["spots"], data["kinds"])
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    """A waypoint that uses a floor change the wrong way, and what is right there."""
+
+    index: int
+    kind: str
+    #: Where and how to change the floor instead; None when the map shows no way there.
+    right: tuple[Spot, str] | None
+
+
+def mismatches(
+    waypoints: Sequence[Waypoint], world: WorldKinds, confirmed: Mapping[Spot, str]
+) -> list[Mismatch]:
+    """The rule for every route: stairs, ladder and rope are what the game or the map says.
+
+    *confirmed* (taken in the game) wins over the map. A ladder or rope spot
+    only goes up: a route going down on one means the hole beside it, when there
+    is exactly one.
+    """
+
+    def kind_at(x: int, y: int, z: int) -> str | None:
+        kind = confirmed.get((x, y, z)) or world.get(x, y, z)
+        return kind if kind in KINDS else None
+
+    out = []
+    for i, wp in enumerate(waypoints):
+        spot = (wp.x, wp.y, wp.z)
+        kind = kind_at(*spot) if wp.action in KINDS else None
+        if kind is None or kind == wp.action:
+            continue
+        after = next((w for w in waypoints[i + 1 :] if w.z), None)
+        if kind == "stairs" or after is None or after.z <= wp.z:
+            out.append(Mismatch(i, kind, (spot, kind)))
+            continue
+        beside = [
+            (wp.x + dx, wp.y + dy, wp.z)
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            if kind_at(wp.x + dx, wp.y + dy, wp.z) == "stairs"
+        ]
+        out.append(Mismatch(i, kind, (beside[0], "stairs") if len(beside) == 1 else None))
+    return out

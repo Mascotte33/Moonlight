@@ -5,6 +5,8 @@ Usage:
     python tools/world_map.py open            # refresh the routes on it and open it
     python tools/world_map.py open --at 32661,31908,8
     python tools/world_map.py build           # after a new data/maps/world/otservbr.otbm
+    python tools/world_map.py fix "MiddleSpike 50-79"   # stairs, ladders, ropes as on the map
+    python tools/world_map.py fix --all                 # every route (backup in logs/)
     python tools/world_map.py shortcut        # "Tibia world map" on the desktop
 """
 
@@ -13,8 +15,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import struct
 import subprocess
+import time
 from array import array
 from multiprocessing import Pool
 from pathlib import Path
@@ -24,8 +28,16 @@ import numpy as np
 from world_picture import write_world  # tools/world_picture.py
 
 from moonlight.cavebot.floor_changes import load_confirmed
-from moonlight.cavebot.route_plan import CITY_DEPOTS
-from moonlight.cavebot.world_map import KINDS, KINDS_FILE, item_kind, load_world_kinds, pack
+from moonlight.cavebot.route import RouteFileLoader
+from moonlight.cavebot.route_plan import CITY_DEPOTS, known_floor_kinds
+from moonlight.cavebot.world_map import (
+    KINDS,
+    KINDS_FILE,
+    item_kind,
+    load_world_kinds,
+    mismatches,
+    pack,
+)
 from moonlight.core.wiring import MAP_DIR
 
 WORLD_DIR = KINDS_FILE.parent
@@ -35,6 +47,7 @@ TEMPLATE = Path(__file__).with_name("world_map.html")
 ITEMS = Path("data/assets/index.json")
 PICTURES = Path("data/assets/objects")
 GAME_DIR = WORLD_DIR / "game"
+BACKUPS = Path("logs/route_backups")
 ROUTES = Path("data/waypoints")
 _NODE = re.compile(rb"\xfe((?:[^\xfd\xfe\xff]|\xfd.)*)", re.S)
 _ESCAPED = re.compile(rb"\xfd(.)", re.S)
@@ -175,6 +188,43 @@ def write_page() -> None:
     PAGE.write_text(page, encoding="utf-8")
 
 
+def fix(names: list[str]) -> None:
+    """Make every stairs, ladder and rope of the routes what the map says it is."""
+    world = load_world_kinds()
+    if world is None:
+        raise SystemExit("no world map yet: run build")
+    confirmed = known_floor_kinds()
+    backup = BACKUPS / time.strftime("world-map-%Y%m%d-%H%M%S")
+    changed = 0
+    for name in names:
+        path = ROUTES / f"{name}.json"
+        text = path.read_text(encoding="utf-8")
+        raw = json.loads(text)
+        route = RouteFileLoader.parse(raw)
+        left = 0
+        fixed = 0
+        for miss in mismatches(route.waypoints, world, confirmed):
+            if miss.right is None:
+                left += 1
+                wp = route.waypoints[miss.index]
+                print(f"{name}: waypoint {miss.index} goes down on a {miss.kind} "
+                      f"at {wp.x},{wp.y},{wp.z}: not fixed")  # fmt: skip
+                continue
+            (x, y, z), kind = miss.right
+            raw["waypoints"][miss.index].update(x=x, y=y, z=z, action=kind)
+            fixed += 1
+        if not fixed:
+            continue
+        RouteFileLoader.parse(raw)
+        backup.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, backup / path.name)
+        indent = 2 if "\n  " in text[:300] else None
+        path.write_text(json.dumps(raw, indent=indent), encoding="utf-8")
+        changed += 1
+        print(f"{name}: {fixed} fixed" + (f", {left} left" if left else ""))
+    print(f"{changed} routes changed" + (f", backup in {backup}" if changed else ""))
+
+
 def shortcut() -> None:
     root = Path.cwd()
     path = Path.home() / "Desktop" / "Tibia world map.desktop"
@@ -190,11 +240,17 @@ def shortcut() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("command", choices=("open", "page", "build", "shortcut"))
+    parser.add_argument("command", choices=("open", "page", "build", "fix", "shortcut"))
+    parser.add_argument("route", nargs="?", help="fix: file name in data/waypoints, without .json")
+    parser.add_argument("--all", action="store_true", help="fix: every route")
     parser.add_argument("--at", default="", help="open: x,y,z to start at")
     args = parser.parse_args()
     if args.command == "build":
         build()
+    elif args.command == "fix":
+        if not args.all and not args.route:
+            parser.error("fix needs a route or --all")
+        fix(sorted(p.stem for p in ROUTES.glob("*.json")) if args.all else [args.route])
     elif args.command == "shortcut":
         shortcut()
     else:
