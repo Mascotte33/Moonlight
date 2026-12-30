@@ -21,6 +21,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from world_picture import write_world  # tools/world_picture.py
 
 from moonlight.cavebot.floor_changes import load_confirmed
 from moonlight.cavebot.route_plan import CITY_DEPOTS
@@ -32,6 +33,8 @@ OTBM = WORLD_DIR / "otservbr.otbm"
 PAGE = WORLD_DIR / "map.html"
 TEMPLATE = Path(__file__).with_name("world_map.html")
 ITEMS = Path("data/assets/index.json")
+PICTURES = Path("data/assets/objects")
+GAME_DIR = WORLD_DIR / "game"
 ROUTES = Path("data/waypoints")
 _NODE = re.compile(rb"\xfe((?:[^\xfd\xfe\xff]|\xfd.)*)", re.S)
 _ESCAPED = re.compile(rb"\xfd(.)", re.S)
@@ -89,7 +92,7 @@ def _yellow_spots() -> np.ndarray:
 
 
 def build() -> None:
-    """Read the map file and keep every floor change's kind."""
+    """Read the map file: keep every floor change's kind and draw the world."""
     data = OTBM.read_bytes()
     starts = [m.start() for m in re.finditer(rb"(?<!\xfd)\xfe\x04", data)]
     cuts = [starts[i * len(starts) // _CUTS] for i in range(_CUTS)] + [len(data)]
@@ -117,6 +120,7 @@ def build() -> None:
     load_world_kinds.cache_clear()
     print(f"{len(spots)} floor changes in {KINDS_FILE}")
     _compare()
+    print(f"{write_world(x, y, z, item, PICTURES, GAME_DIR)} pictures in {GAME_DIR}")
 
 
 def _compare() -> None:
@@ -160,6 +164,7 @@ def _routes() -> dict[str, list[list[object]]]:
 def write_page() -> None:
     data = {
         "pieces": sorted(p.stem for p in MAP_DIR.glob("*.png") if _PIECE.fullmatch(p.stem)),
+        "game": sorted(p.stem for p in GAME_DIR.glob("*.jpg")),
         "kinds": KINDS,
         "marks": _marks(),
         "cities": CITY_DEPOTS,

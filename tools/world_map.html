@@ -14,27 +14,41 @@ main{flex:1;position:relative;min-height:0}canvas{position:absolute;inset:0;widt
 </style></head><body>
 <header>
 <span><button id="up" title="One floor up (Page Up)">▲</button> <span id="floor"></span> <button id="down" title="One floor down (Page Down)">▼</button></span>
+<label>View <select id="view"><option value="game">Game</option><option value="mini">Minimap</option></select></label>
 <label>City <select id="city"><option value="">go to…</option></select></label>
 <label>Route <select id="route"><option value="">none</option></select></label>
 <label>Position <input id="go" placeholder="32661,31908,8"></label>
+<label><input type="checkbox" id="marks" checked> Mark stairs, ladders, ropes</label>
 <span class="key"><i style="background:#ffd23f"></i>stairs<i style="background:#ff5da2"></i>ladder<i style="background:#4fd1ff"></i>rope spot<i style="background:#fff"></i>white frame: confirmed in the game</span>
 </header>
 <main><canvas id="c"></canvas><div id="info"></div></main>
 <script>
 const D=/*DATA*/null, COL=['#ffd23f','#ff5da2','#4fd1ff'], $=id=>document.getElementById(id);
-const cv=$('c'), g=cv.getContext('2d'), pieces=new Set(D.pieces), imgs={}, at={};
+const cv=$('c'), g=cv.getContext('2d'), mini=new Set(D.pieces), game=new Set(D.game), imgs={}, at={}, lists={}, LEVELS=[.25,.5,1,2,3,4,6,8,12,16,24,32,48,64];
 for(const z in D.marks) for(const m of D.marks[z]) at[m[0]+','+m[1]+','+z]=m;
-let v={x:32661,y:31908,z:8,s:6}, mouse=null, drag=null, queued=false;
+let v={x:32661,y:31908,z:8,s:32}, mouse=null, drag=null, queued=false;
 const draw=()=>{if(!queued){queued=true;requestAnimationFrame(paint)}};
-function img(k){if(!imgs[k]){const i=imgs[k]=new Image();i.onload=paint;i.src='../tibia/'+k+'.png'}return imgs[k]}
+function img(src){if(!imgs[src]){const i=imgs[src]=new Image();i.onload=src.startsWith('../../assets')?draw:paint;i.src=src}return imgs[src]}
+// A piece's items (16-bit numbers: sqm, how many, ids), loaded when zoomed in.
+function G(k,b){const t=atob(b),n=t.length/2,rows=Array.from({length:256},()=>[]);
+ const w=i=>t.charCodeAt(2*i)|t.charCodeAt(2*i+1)<<8;
+ for(let i=0;i<n;){const q=w(i),c=w(i+1),ids=[];for(let j=0;j<c;j++)ids.push(w(i+2+j));rows[q>>8][q&255]=ids;i+=2+c}
+ lists[k]=rows;draw()}
+function list(k){if(!(k in lists)){lists[k]=null;const e=document.createElement('script');e.src='game/i/'+k+'.js';document.head.append(e)}return lists[k]}
+function items(x0,y0,x1,y1,X,Y,s){const f=s/32;
+ for(let y=Math.floor(y0);y<=y1+1;y++)for(let x=Math.floor(x0);x<=x1+1;x++){
+  const px=x-(x&255),py=y-(y&255),k=px+'_'+py+'_'+v.z;if(!game.has(k))continue;const l=list(k),t=l&&l[y&255][x&255];if(!t)continue;
+  for(const id of t){const i=img('../../assets/objects/'+id+'.png');if(i.complete&&i.naturalWidth){const w=i.naturalWidth*f,h=i.naturalHeight*f;g.drawImage(i,X(x)+s-w,Y(y)+s-h,w,h)}}}}
 function paint(){queued=false;
  const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
  if(cv.width!==Math.round(W*r)||cv.height!==Math.round(H*r)){cv.width=Math.round(W*r);cv.height=Math.round(H*r)}
  g.setTransform(r,0,0,r,0,0);g.fillStyle='#000';g.fillRect(0,0,W,H);g.imageSmoothingEnabled=false;
- const s=v.s,x0=v.x+.5-W/2/s,y0=v.y+.5-H/2/s,x1=x0+W/s,y1=y0+H/s,X=x=>(x-x0)*s,Y=y=>(y-y0)*s;
+ const s=v.s,real=$('view').value==='game',x0=v.x+.5-Math.round(W/2)/s,y0=v.y+.5-Math.round(H/2)/s,x1=x0+W/s,y1=y0+H/s,X=x=>(x-x0)*s,Y=y=>(y-y0)*s;
  for(let x=Math.floor(x0/256)*256;x<x1;x+=256)for(let y=Math.floor(y0/256)*256;y<y1;y+=256){
-  const k=x+'_'+y+'_'+v.z;if(!pieces.has(k))continue;const i=img(k);if(i.complete&&i.naturalWidth)g.drawImage(i,X(x),Y(y),256*s,256*s)}
- if(s>=2)for(const m of D.marks[v.z]||[]){if(m[0]<x0-1||m[0]>x1||m[1]<y0-1||m[1]>y1)continue;
+  const k=x+'_'+y+'_'+v.z;if(!(real?game:mini).has(k))continue;const i=img(real?(s<=2?'game/s/'+k+'.jpg':'game/'+k+'.jpg'):'../tibia/'+k+'.png');if(i.complete&&i.naturalWidth)g.drawImage(i,X(x),Y(y),256*s,256*s)}
+ if(real&&s>=16)items(x0,y0,x1,y1,X,Y,s);
+ if(s>=2&&$('marks').checked)for(const m of D.marks[v.z]||[]){if(m[0]<x0-1||m[0]>x1||m[1]<y0-1||m[1]>y1)continue;
+  if(real&&s>=12){g.lineWidth=m[3]?6:4;if(m[3]){g.strokeStyle='#fff';g.strokeRect(X(m[0]),Y(m[1]),s,s);g.lineWidth=3}g.strokeStyle=COL[m[2]];g.strokeRect(X(m[0]),Y(m[1]),s,s);continue}
   g.fillStyle=COL[m[2]];g.fillRect(X(m[0]),Y(m[1]),s,s);
   if(s>=6){g.strokeStyle=m[3]?'#fff':'#000';g.lineWidth=m[3]?2:1;g.strokeRect(X(m[0])+.5,Y(m[1])+.5,s-1,s-1)}}
  const w=D.routes[$('route').value];
@@ -48,15 +62,16 @@ function info(){const W=cv.clientWidth,H=cv.clientHeight,p=mouse?[Math.floor(v.x
  $('info').textContent=[p+','+v.z,m&&D.kinds[m[2]]+(m[3]?', confirmed in the game':', from the world map'),...w].filter(Boolean).join('  ·  ')}
 function go(t){const p=String(t).split(/[ ,]+/).map(Number);if(p.length===3&&p.every(Number.isInteger)&&p[2]>=0&&p[2]<=15){v={...v,x:p[0],y:p[1],z:p[2]};draw();return true}return false}
 const floor=d=>{v.z=Math.min(15,Math.max(0,v.z+d));draw()};
-const zoom=(f,mx,my)=>{const W=cv.clientWidth,H=cv.clientHeight,n=Math.min(32,Math.max(.25,v.s*f)),k=1/v.s-1/n;v.x+=(mx-W/2)*k;v.y+=(my-H/2)*k;v.x=Math.round(v.x);v.y=Math.round(v.y);v.s=n;draw()};
+const zoom=(d,mx,my)=>{const W=cv.clientWidth,H=cv.clientHeight,n=LEVELS[Math.min(LEVELS.length-1,Math.max(0,LEVELS.indexOf(v.s)+d))],k=1/v.s-1/n;v.x=Math.round(v.x+(mx-W/2)*k);v.y=Math.round(v.y+(my-H/2)*k);v.s=n;draw()};
 for(const c in D.cities)$('city').add(new Option(c,D.cities[c]));
 for(const n in D.routes)$('route').add(new Option(n,n));
 $('city').onchange=e=>{go(e.target.value);e.target.value=''};
 $('route').onchange=e=>{const w=D.routes[e.target.value];if(w&&w.length)go(w[w.length-1].slice(0,3));draw()};
+$('view').onchange=$('marks').onchange=draw;
 $('go').onkeydown=e=>{if(e.key==='Enter'){e.target.style.borderColor=go(e.target.value.trim())?'':'#e55d51'}};
 $('up').onclick=()=>floor(-1);$('down').onclick=()=>floor(1);
-addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const n=Math.ceil(80/v.s),k={PageUp:()=>floor(-1),PageDown:()=>floor(1),ArrowLeft:()=>v.x-=n,ArrowRight:()=>v.x+=n,ArrowUp:()=>v.y-=n,ArrowDown:()=>v.y+=n,'+':()=>zoom(1.5,cv.clientWidth/2,cv.clientHeight/2),'-':()=>zoom(1/1.5,cv.clientWidth/2,cv.clientHeight/2)}[e.key];if(k){e.preventDefault();k();draw()}});
-cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.25:.8,e.offsetX,e.offsetY)};
+addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const n=Math.ceil(80/v.s),k={PageUp:()=>floor(-1),PageDown:()=>floor(1),ArrowLeft:()=>v.x-=n,ArrowRight:()=>v.x+=n,ArrowUp:()=>v.y-=n,ArrowDown:()=>v.y+=n,'+':()=>zoom(1,cv.clientWidth/2,cv.clientHeight/2),'-':()=>zoom(-1,cv.clientWidth/2,cv.clientHeight/2)}[e.key];if(k){e.preventDefault();k();draw()}});
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1:-1,e.offsetX,e.offsetY)};
 cv.onpointerdown=e=>{drag=[e.offsetX,e.offsetY,v.x,v.y];cv.setPointerCapture(e.pointerId)};
 cv.onpointermove=e=>{mouse=[e.offsetX,e.offsetY];if(drag){v.x=Math.round(drag[2]-(mouse[0]-drag[0])/v.s);v.y=Math.round(drag[3]-(mouse[1]-drag[1])/v.s);draw()}else info()};
 cv.onpointerup=cv.onpointercancel=()=>drag=null;cv.onpointerleave=()=>{mouse=null;info()};
