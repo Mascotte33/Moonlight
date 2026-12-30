@@ -71,7 +71,9 @@ def test_healing_presses_the_keys_of_the_level(level: int, health: str, mana: st
     healer = HealingDecision(HealingConfig(rules=rules), potion_key=tier(lambda: level).hotkey)
     state = WorldState(client_focused=True, screen_ok=True)
     state.hp_percent, state.mp_percent = 40.0, 40.0
-    assert [a.hotkey for a in healer.decide(state)] == ["F1", health, mana]
+    assert [a.hotkey for a in healer.decide(state)] == ["F1", health]
+    state.hp_percent = 90.0  # healed: now the mana potion's turn
+    assert [a.hotkey for a in healer.decide(state)] == [mana]
 
 
 def save_slot(folder: Path, name: str, pic: np.ndarray) -> None:

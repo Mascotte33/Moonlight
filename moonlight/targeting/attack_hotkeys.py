@@ -20,6 +20,9 @@ its own ``cooldown_ms`` (spells differ): that key waits it out, new target or no
 and the next rule that can fire goes instead. Mana is in points
 (``mp_points``); unknown MP (0) is below any mana minimum.
 
+Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes, and
+below ``HURT_HP`` an attack must leave the heal spell's mana (``heal_mana``).
+
 The loop calls this only while the selection matches targeting's choice and
 never while a lure pulls; focus gating and the rate limit are its job too.
 """
@@ -51,6 +54,12 @@ __all__ = ["WAVE_TURN_KEYS", "AttackHotkeys", "AttackPress", "PremiumAttack", "c
 logger = logging.getLogger("moonlight.targeting.attack_hotkeys")
 
 Slot = tuple[int, int]
+
+#: HP percent at or below which no attack key goes (2026-12-30: exori went at 19 %
+#: and took the mana of the next heal; the character died).
+NO_ATTACK_HP = 50.0
+#: HP percent below which an attack leaves the heal spell's mana.
+HURT_HP = 90.0
 
 #: Ctrl+arrow to face up, then each quarter turn clockwise.
 WAVE_TURN_KEYS = ("ctrl+up", "ctrl+right", "ctrl+down", "ctrl+left")
@@ -141,12 +150,15 @@ class AttackHotkeys:
         config: TargetingConfig,
         walkable: Walkable | None = None,
         premium: PremiumAttack | None = None,
+        heal_mana: int = 0,
     ) -> None:
         config.validate()
         self.config = config
         #: The walk map: "on a tile" attacks never aim at a wall. None: no walls known.
         self._walkable = walkable
         self._premium = premium or PremiumAttack(None)
+        #: Mana points the heal spell needs; 0: none.
+        self._heal_mana = heal_mana
         #: When the shared cooldown (randomly longer, picked at each press) ends.
         self._ready_at = float("-inf")
         #: When each hotkey's own cooldown ends (``cooldown_ms``).
@@ -184,7 +196,10 @@ class AttackHotkeys:
         """The attack to press now for target *row*, or ``None``."""
         if now < self._ready_at:
             return None
-        mana = state.mp_points
+        hp = state.hp_percent
+        if 0.0 < hp <= NO_ATTACK_HP:
+            return None
+        mana = state.mp_points - (self._heal_mana if 0.0 < hp < HURT_HP else 0)
         for own in self.config.area_rules:
             rule = self._premium.rule(own)
             if rule.enabled and mana >= rule.minimum_mana and self._key_free(rule.hotkey, now):

@@ -202,3 +202,16 @@ def test_without_a_premium_key_or_name_nothing_changes() -> None:
     rule = AreaRule("F6", minimum_mana=40)
     for names, key in (("", "F5"), ("Rich Knight", "")):
         assert PremiumAttack(lambda: "Rich Knight", names, key, 115).rule(rule) == rule
+
+
+def test_hurt_an_attack_leaves_the_heal_spell_its_mana_and_none_goes_at_half_hp() -> None:
+    rule = AreaRule(hotkey="F5", minimum_monsters=1, minimum_mana=115)
+    attack = AttackHotkeys(TargetingConfig(area_rules=(rule,)), heal_mana=60)
+    s = state(((8, 5),), mana=150)
+    for hp, goes in ((95.0, True), (80.0, False), (0.0, True)):  # 0: HP not read
+        s.hp_percent = hp
+        assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp
+    s.mp_points = 300
+    for hp, goes in ((80.0, True), (50.0, False), (19.0, False)):
+        s.hp_percent = hp
+        assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp

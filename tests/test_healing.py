@@ -88,12 +88,12 @@ def test_spell_and_potion_in_one_tick() -> None:
     healer = HealingDecision(clock=FakeClock())
     actions = healer.decide(state(hp=30, mp=20))
     assert [(a.slot, a.hotkey) for a in actions] == [
-        ("spell", "F2"), ("spell", "F1"), ("potion", "F3"), ("potion", "F4"),
+        ("spell", "F2"), ("spell", "F1"), ("potion", "F3"),
     ]  # fmt: skip
     backend = FakeInput()
     for action in actions:
         healer.send(action, backend)
-    assert backend.sent_lines == ["K F2", "K F1", "K F3", "K F4"]
+    assert backend.sent_lines == ["K F2", "K F1", "K F3"]
 
 
 # doc: docs/prs/human-timing.md#heal-reaction
@@ -112,11 +112,11 @@ def test_each_rule_has_its_own_cooldown() -> None:
     healer = HealingDecision(HealingConfig(potion_cooldown_ms=500), clock=clock)
     clock.now = 0.0
     for action in healer.decide(state(hp=30, mp=20)):
-        healer.send(action, FakeInput())  # F2, F1, F3, F4
+        healer.send(action, FakeInput())  # F2, F1, F3
     clock.now = 0.4
     assert keys(healer, state(hp=30, mp=20)) == []  # all cooling
     clock.now = 0.5
-    assert keys(healer, state(hp=30, mp=20)) == ["F3", "F4"]  # the potions cooled down
+    assert keys(healer, state(hp=30, mp=20)) == ["F3"]  # the potion cooled down
 
 
 def test_out_of_health_potions_the_mana_potion_brings_the_heal_spell_back() -> None:
@@ -141,11 +141,42 @@ def test_out_of_health_potions_the_mana_potion_brings_the_heal_spell_back() -> N
             healer.send(action, backend)
         return backend.sent_lines[before:]
 
-    assert tick(0.0, mp=14, mana=27) == ["K F3", "K F4"]  # the empty F3 blocks nothing
-    assert tick(0.5, mp=14, mana=27) == []  # both cooling down
-    assert tick(1.0, mp=14, mana=27) == ["K F3", "K F4"]  # still no mana for the spell
-    # The mana potions bring mana back over the spell's 60:
-    assert tick(2.0, mp=41, mana=80) == ["K F1", "K F3"]  # the heal spell goes
+    assert tick(0.0, mp=14, mana=27) == ["K F3"]
+    assert tick(0.5, mp=14, mana=27) == []  # cooling down
+    assert tick(1.0, mp=14, mana=27) == ["K F3"]  # still no mana for the spell
+    assert tick(2.0, mp=14, mana=27) == ["K F4"]  # the empty F3 does not hold it for good
+    # The mana potion brings mana back over the spell's 60:
+    assert tick(3.0, mp=41, mana=80) == ["K F1", "K F3"]  # the heal spell goes
+
+
+def test_health_potions_go_before_mana_while_hp_is_low() -> None:
+    # 2026-12-30: mana potions pressed next to the health potions took their one
+    # second, and the character died with 83 health potions left.
+    clock = FakeClock()
+    rules = (
+        HealingRule("spell", "F1", hp_below_percent=90.0, minimum_mana=60),
+        HealingRule("potion", "F3", hp_below_percent=80.0),
+        HealingRule("potion", "F4", mp_below_percent=60.0),
+    )
+    healer = HealingDecision(HealingConfig(rules=rules), clock=clock)
+    backend = FakeInput()
+
+    def tick(now: float, hp: float, mana: int) -> list[str]:
+        clock.now = now
+        s = state(hp=hp, mp=mana / 3.6)
+        s.mp_points = mana
+        before = len(backend.sent_lines)
+        for action in healer.decide(s):
+            healer.send(action, backend)
+        return backend.sent_lines[before:]
+
+    for second in range(4):  # mana for the heal spell: never a mana potion
+        assert tick(second, hp=35, mana=100) == ["K F1", "K F3"]
+    assert tick(4.0, hp=35, mana=10) == ["K F4"]  # none left for the spell: one in between
+    assert tick(4.5, hp=35, mana=10) == []  # the health potion waits the client's second
+    assert tick(5.0, hp=35, mana=10) == ["K F3"]
+    assert tick(6.0, hp=35, mana=10) == ["K F3"]
+    assert tick(7.0, hp=95, mana=10) == ["K F4"]  # healed: mana as always
 
 
 def test_cures_go_with_the_heals() -> None:

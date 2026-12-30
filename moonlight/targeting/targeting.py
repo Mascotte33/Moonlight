@@ -214,6 +214,9 @@ class TargetingConfig:
     only_attack_within_range: bool = False
     #: Tiles from the character in any direction (3 = a 7x7 box).
     attack_range_tiles: int = 3
+    #: Steps a new target may be away; one further off is left until the route comes
+    #: near it, the target being fought is still followed. 0: any distance.
+    chase_steps: int = 0
     # doc: docs/prs/attack-types.md#keep-distance
     #: Tiles a "keep distance" row stays away from its target.
     keep_distance_tiles: int = 3
@@ -254,6 +257,8 @@ class TargetingConfig:
             check_hotkey(self.next_target_hotkey, "targeting.next_target_hotkey")
         if isinstance(self.attack_range_tiles, bool) or self.attack_range_tiles < 1:
             raise ValueError("targeting.attack_range_tiles must be 1 or more")
+        if isinstance(self.chase_steps, bool) or self.chase_steps < 0:
+            raise ValueError("targeting.chase_steps must be 0 or more")
         if isinstance(self.keep_distance_tiles, bool) or self.keep_distance_tiles < 1:
             raise ValueError("targeting.keep_distance_tiles must be 1 or more")
         monsters = self.kite_when_monsters_within_one_tile
@@ -922,8 +927,24 @@ class TargetingDecision:
         return [
             (slot, hp)
             for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=True)
-            if self._has_way(state, slot, reached)
+            if self._has_way(state, slot, reached) and not self._too_far(state, slot, blocked)
         ]
+
+    def _too_far(
+        self, state: WorldState, slot: tuple[int, int], blocked: set[tuple[int, int]]
+    ) -> bool:
+        """True when *slot* is a walk of more than ``chase_steps`` and not the target's.
+
+        2026-12-30: a 10-step chase off the route ended among ten monsters.
+        """
+        steps = self.config.chase_steps
+        selected = state.selected_target
+        if not steps or _distance(PLAYER_SLOT, slot) <= 1:
+            return False
+        if selected is not None and slot == target_slot(state):
+            return False  # fought already: follow it when it runs
+        path = _walk_to_target(slot, blocked - {slot})
+        return path is not None and len(path) > steps
 
     @staticmethod
     def _target_has_way(

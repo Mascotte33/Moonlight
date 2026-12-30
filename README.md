@@ -245,6 +245,14 @@ route's bad legs when it has any; floor changes not confirmed in the game are wa
 5. **Depot**: `label Depot`, `finddepo`, `deposit`, `script account_rotate`, `script cavebot_rotate`,
    `script Depo_Break`, `bank`, `trade`, then the walk back and `goto StartHunt`.
 
+### Staying alive in a fight
+
+- While a health potion is due, mana potions wait: the client takes one potion a second. One mana
+  potion goes after two health potions when there is too little mana for the heal spell.
+- At 50 % HP or less no attack key is pressed; below 90 % an attack leaves the heal spell's mana.
+- **Walk at most N steps to a new target** (Targeting tab, per profile, 0 = any distance): a monster
+  further off is left until the route comes near it. The one being fought is still followed.
+
 ### After a death: blessings, then the hunt again
 
 With **After a death: blessing route** set in the Rotation tab (e.g. `BlessingsFACC`), a death

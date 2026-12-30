@@ -5,8 +5,9 @@
 :class:`HealingDecision` checks the owner's ordered :class:`HealingRule` list
 and the :class:`CureRule` per condition, and returns a
 :class:`HealingAction` for every one due now. Each rule and cure has its
-own cooldown (its hotkey's), so a rule that is cooling down, or whose key
-does nothing (an empty potion), never blocks another.
+own cooldown (its hotkey's), so a rule that is cooling down never blocks another.
+Potions share one cooldown in the client: while a health potion is due it goes
+first (:meth:`HealingDecision._health_first`).
 It never names a spell or a potion, only hotkeys.
 
 ``hp_percent`` / ``mp_percent`` of 0.0 mean "unknown": an unknown bar never
@@ -81,6 +82,9 @@ class CureRule:
     enabled: bool = False
     hotkey: str = ""
 
+
+#: Health potions in a row while HP is low before a mana potion may go in between.
+_HEALTH_POTIONS_FIRST = 2
 
 _DEFAULT_RULES = (
     HealingRule("spell", "F2", hp_below_percent=50.0),
@@ -197,6 +201,10 @@ class HealingDecision:
         # doc: docs/prs/human-timing.md#heal-reaction
         #: Slot -> when its due heal may be pressed (a short random reaction).
         self._react_at: dict[str, float] = {}
+        #: Health potions pressed in a row while HP is low, with no mana potion between.
+        self._health_in_a_row = 0
+        #: The last mana potion's key: health waits out its cooldown.
+        self._mana_key: str | None = None
         hp_triggers = [r.hp_below_percent for r in self.config.rules if r.hp_below_percent > 0]
         #: At or below this HP (the lowest HP rule) a heal is pressed with no reaction wait.
         self._critical_hp = min(hp_triggers, default=0.0)
@@ -211,6 +219,7 @@ class HealingDecision:
         hp, mp = state.hp_percent, state.mp_percent
         due = {slot: self._due_rules(slot, hp, mp, state.mp_points, ready=True) for slot in _SLOTS}
         due["spell"] += self._due_cures(state, ready=True)
+        due["potion"] = self._health_first(due["potion"], hp, state.mp_points)
         critical = 0.0 < hp <= self._critical_hp
         now = self._clock()
         actions = []
@@ -223,6 +232,35 @@ class HealingDecision:
                 continue
             actions += due[slot]
         return actions
+
+    def _health_first(self, due: list[HealingAction], hp: float, mana: int) -> list[HealingAction]:
+        """*due* potions with only one kind left while a health potion rule is due.
+
+        The client takes one potion a second, whichever kind: a mana potion pressed
+        first cost the health potion its turn, and the character died with 83 left
+        (2026-12-30). So mana waits, except after ``_HEALTH_POTIONS_FIRST`` health
+        potions with too little mana for the heal spell (or none left to drink:
+        2026-11-27).
+        """
+        health_rules = [r for r in self.config.rules if r.kind == "potion" and r.hp_below_percent]
+        if not any(0.0 < hp <= r.hp_below_percent for r in health_rules):
+            self._health_in_a_row = 0
+            return due
+        spell_mana = self.spell_mana
+        spell_ready = spell_mana > 0 and mana >= spell_mana
+        if self._health_in_a_row >= _HEALTH_POTIONS_FIRST and not spell_ready:
+            turn = [a for a in due if _potion_kind(a.reason) == "mana"]
+            if turn:
+                return turn
+        if self._mana_key is not None and self.on_cooldown(self._mana_key):
+            return []  # the client would refuse it, and its own cooldown would start
+        return [a for a in due if _potion_kind(a.reason) == "health"]
+
+    @property
+    def spell_mana(self) -> int:
+        """Mana points the dearest heal spell rule needs (0: none set)."""
+        spells = (r for r in self.config.rules if r.kind == "spell" and r.hp_below_percent)
+        return max((r.minimum_mana for r in spells), default=0)
 
     # doc: docs/prs/near-targeting.md#same-tick
     def heal_needed(self, state: WorldState) -> bool:
@@ -280,4 +318,8 @@ class HealingDecision:
         )
         logger.info("heal sent: %s %s -- %s", action.slot, action.hotkey, action.reason)
         if action.slot == "potion":
-            _POTIONS_PRESSED[_potion_kind(action.reason)] += 1
+            kind = _potion_kind(action.reason)
+            _POTIONS_PRESSED[kind] += 1
+            self._health_in_a_row = self._health_in_a_row + 1 if kind == "health" else 0
+            if kind == "mana":
+                self._mana_key = action.hotkey

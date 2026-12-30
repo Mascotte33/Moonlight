@@ -98,6 +98,7 @@ class TargetingSettings(NamedTuple):
     kite_when_monsters_within_one_tile: str = "3"
     kite_when_hp_below_percent: str = "20"
     next_target_hotkey: str = ""
+    chase_steps: str = "0"
 
 
 def _number(text: str, cast: Callable[[str], float], where: str) -> float:
@@ -174,6 +175,7 @@ def apply_targeting(
         ),
         kite_when_hp_below_percent=_number(settings.kite_when_hp_below_percent, int, "kite HP %"),
         next_target_hotkey=settings.next_target_hotkey.strip(),
+        chase_steps=_number(settings.chase_steps, int, "chase steps"),
     )
     return BotConfig.from_dict(data)
 
@@ -438,6 +440,13 @@ class TargetingTab(Tab):
         Label(range_line, text="tiles away", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT, 0)
         )
+        chase_line = Row(more)
+        chase_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
+        Label(chase_line, text="Walk at most", text_color=theme.TEXT_DIM).pack(side="left")
+        self._chase_steps_entry = row_entry(chase_line, "", 32, self._save)
+        Label(chase_line, text="steps to a new target (0: any)", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
         # doc: docs/prs/attack-types.md#keep-distance
         distance_line = Row(more)
         distance_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
@@ -550,6 +559,7 @@ class TargetingTab(Tab):
             (self._cooldown_entry, str(targeting.attack_cooldown_ms)),
             (self._unreachable_entry, f"{targeting.unreachable_after_seconds:g}"),
             (self._attack_range_tiles_entry, str(targeting.attack_range_tiles)),
+            (self._chase_steps_entry, str(targeting.chase_steps)),
             (self._keep_distance_tiles_entry, str(targeting.keep_distance_tiles)),
             (self._kite_monsters_entry, str(targeting.kite_when_monsters_within_one_tile)),
             (self._kite_hp_entry, str(targeting.kite_when_hp_below_percent)),
@@ -726,6 +736,7 @@ class TargetingTab(Tab):
             self._kite_monsters_entry.get(),
             self._kite_hp_entry.get(),
             self._next_target_hotkey.get(),
+            self._chase_steps_entry.get(),
         )
 
     def _save(self) -> None:

@@ -818,7 +818,7 @@ def build_modules(
             ("healing", ("healing", *tier_keys)),
             ("targeting", ("targeting", "alarms")),
             ("stuck_targeting", ("targeting", "off", "walk_keys", "cavebot", "alarms")),
-            ("attack_hotkeys", ("targeting", "off", *premium_keys)),
+            ("attack_hotkeys", ("targeting", "off", "healing", *premium_keys)),
             ("alarms", ("alarms",)),
         ):
             if same(*keys):
@@ -863,7 +863,9 @@ def build_modules(
             config.premium_attack_hotkey,
             config.premium_attack_mana,
         )
-        m.attack_hotkeys = AttackHotkeys(rows, walkable, premium)
+        m.attack_hotkeys = AttackHotkeys(
+            rows, walkable, premium, heal_mana=m.healing.spell_mana if m.healing else 0
+        )
     if m.alarms is None:
         m.alarms = AlarmDecision(config.alarms, clock=clock)
 
