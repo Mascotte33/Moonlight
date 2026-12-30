@@ -99,6 +99,8 @@ class TargetingSettings(NamedTuple):
     kite_when_hp_below_percent: str = "20"
     next_target_hotkey: str = ""
     chase_steps: str = "0"
+    lure_monsters: str = "0"
+    lure_until_hp_percent: str = "70"
 
 
 def _number(text: str, cast: Callable[[str], float], where: str) -> float:
@@ -176,6 +178,8 @@ def apply_targeting(
         kite_when_hp_below_percent=_number(settings.kite_when_hp_below_percent, int, "kite HP %"),
         next_target_hotkey=settings.next_target_hotkey.strip(),
         chase_steps=_number(settings.chase_steps, int, "chase steps"),
+        lure_monsters=_number(settings.lure_monsters, int, "lure monsters"),
+        lure_until_hp_percent=_number(settings.lure_until_hp_percent, int, "lure HP %"),
     )
     return BotConfig.from_dict(data)
 
@@ -447,6 +451,18 @@ class TargetingTab(Tab):
         Label(chase_line, text="steps to a new target (0: any)", text_color=theme.TEXT_DIM).pack(
             side="left", padx=(theme.UNIT, 0)
         )
+        lure_line = Row(more)
+        lure_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
+        Label(lure_line, text="Walk on until", text_color=theme.TEXT_DIM).pack(side="left")
+        self._lure_monsters_entry = row_entry(lure_line, "", 32, self._save)
+        Label(
+            lure_line, text="monsters are near (0: attack at once), or HP is under",
+            text_color=theme.TEXT_DIM,
+        ).pack(side="left", padx=(theme.UNIT, 0))  # fmt: skip
+        self._lure_hp_entry = row_entry(lure_line, "", 32, self._save)
+        Label(lure_line, text="%", text_color=theme.TEXT_DIM).pack(
+            side="left", padx=(theme.UNIT, 0)
+        )
         # doc: docs/prs/attack-types.md#keep-distance
         distance_line = Row(more)
         distance_line.pack(fill="x", padx=theme.PAD, pady=theme.UNIT)
@@ -560,6 +576,8 @@ class TargetingTab(Tab):
             (self._unreachable_entry, f"{targeting.unreachable_after_seconds:g}"),
             (self._attack_range_tiles_entry, str(targeting.attack_range_tiles)),
             (self._chase_steps_entry, str(targeting.chase_steps)),
+            (self._lure_monsters_entry, str(targeting.lure_monsters)),
+            (self._lure_hp_entry, str(targeting.lure_until_hp_percent)),
             (self._keep_distance_tiles_entry, str(targeting.keep_distance_tiles)),
             (self._kite_monsters_entry, str(targeting.kite_when_monsters_within_one_tile)),
             (self._kite_hp_entry, str(targeting.kite_when_hp_below_percent)),
@@ -737,6 +755,8 @@ class TargetingTab(Tab):
             self._kite_hp_entry.get(),
             self._next_target_hotkey.get(),
             self._chase_steps_entry.get(),
+            self._lure_monsters_entry.get(),
+            self._lure_hp_entry.get(),
         )
 
     def _save(self) -> None:

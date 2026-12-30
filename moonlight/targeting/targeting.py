@@ -217,6 +217,10 @@ class TargetingConfig:
     #: Steps a new target may be away; one further off is left until the route comes
     #: near it, the target being fought is still followed. 0: any distance.
     chase_steps: int = 0
+    #: Walk on until this many monsters are near, then kill them all; 0 or 1: attack at once.
+    lure_monsters: int = 0
+    #: While luring, HP percent at which it fights with fewer.
+    lure_until_hp_percent: int = 70
     # doc: docs/prs/attack-types.md#keep-distance
     #: Tiles a "keep distance" row stays away from its target.
     keep_distance_tiles: int = 3
@@ -259,6 +263,11 @@ class TargetingConfig:
             raise ValueError("targeting.attack_range_tiles must be 1 or more")
         if isinstance(self.chase_steps, bool) or self.chase_steps < 0:
             raise ValueError("targeting.chase_steps must be 0 or more")
+        if isinstance(self.lure_monsters, bool) or not 0 <= self.lure_monsters <= 8:
+            raise ValueError("targeting.lure_monsters must be 0-8")
+        lure_hp = self.lure_until_hp_percent
+        if isinstance(lure_hp, bool) or not 1 <= lure_hp <= 99:
+            raise ValueError("targeting.lure_until_hp_percent must be 1-99")
         if isinstance(self.keep_distance_tiles, bool) or self.keep_distance_tiles < 1:
             raise ValueError("targeting.keep_distance_tiles must be 1 or more")
         monsters = self.kite_when_monsters_within_one_tile
@@ -971,6 +980,26 @@ class TargetingDecision:
         return any(slot in at_its_hp for slot, _ in with_way)
 
     # doc: docs/prs/near-targeting.md#fight-in-range
+    def _attackable(self, state: WorldState) -> list[Monster]:
+        return [
+            m
+            for m in state.monsters
+            if not m.is_player and not self.row_for(m).ignore and not self.is_unreachable(m)
+        ]
+
+    def monsters_in_reach(self, state: WorldState) -> int:
+        """How many monsters to attack have a way to them within ``chase_steps``.
+
+        Creatures on screen can be players too, so the battle list caps the count.
+        """
+        with_way = self._creatures_with_way(state)
+        listed = len(self._attackable(state))
+        return listed if with_way is None else min(listed, len(with_way))
+
+    def wounded_left(self, state: WorldState) -> bool:
+        """A monster hit already is still on the battle list, however far it ran."""
+        return any(m.hp_percent < 100 for m in self._attackable(state))
+
     def fight_in_range(self, state: WorldState, now: float) -> bool:
         """True while a fight holds the cavebot: a selected target or a creature in range.
 

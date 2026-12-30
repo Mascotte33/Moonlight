@@ -31,6 +31,8 @@ class TickInputs:
     targeting_paused: bool = False
     #: Targeting turned off by a script: walk past monsters.
     walk_past_monsters: bool = False
+    #: Too few monsters near to fight yet: walk on with them behind.
+    luring_monsters: bool = False
     #: Targeting's "a fight is on in range"; None: any battle-list monster.
     fight_in_range: bool | None = None
 

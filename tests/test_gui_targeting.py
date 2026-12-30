@@ -64,6 +64,13 @@ def test_target_order_is_saved() -> None:
 
 
 # doc: docs/prs/kiting.md#kiting
+def test_lure_count_and_hp_limit_are_saved() -> None:
+    settings = TargetingSettings("1500", "6", lure_monsters="3", lure_until_hp_percent="65")
+    cfg = apply_targeting(BotConfig.default(), [DEFAULT_ROW], [], settings)
+    assert cfg.targeting is not None
+    assert (cfg.targeting.lure_monsters, cfg.targeting.lure_until_hp_percent) == (3, 65)
+
+
 def test_kite_switch_and_limits_are_saved() -> None:
     settings = SETTINGS._replace(
         kite_when_in_danger=True,

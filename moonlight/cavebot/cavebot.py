@@ -1143,11 +1143,12 @@ class Cavebot:
 
     def holds_attacks(self) -> bool:
         """True while the loop must not attack: walking to a ``lure`` waypoint, or
-        with targeting turned off by a script (:attr:`walk_past_monsters`) unless
-        creatures block the only way (:attr:`stuck_on_creatures`)."""
+        with targeting turned off by a script (:attr:`walk_past_monsters`) or too few
+        monsters lured yet, unless creatures block the only way (:attr:`stuck_on_creatures`)."""
         if not self._active:
             return False
-        return self.luring() or (self.walk_past_monsters and not self.stuck_on_creatures)
+        past = self.walk_past_monsters or self.inputs.luring_monsters
+        return self.luring() or (past and not self.stuck_on_creatures)
 
     def luring(self) -> bool:
         """True while walking to a ``lure`` waypoint: the loop holds attacks."""

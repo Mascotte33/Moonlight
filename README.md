@@ -268,6 +268,9 @@ Three scripts for a blessing route run from its own profile:
 - Below 60 % HP haste is not cast: its mana goes to the heals.
 - **Walk at most N steps to a new target** (Targeting tab, per profile, 0 = any distance): a monster
   further off is left until the route comes near it. The one being fought is still followed.
+- **Walk on until N monsters are near** (Targeting tab, per profile, 0 = attack at once): fewer are
+  lured along. Once a fight starts, all of them are killed before the walk goes on. It fights with
+  fewer when HP falls under the set percent or when they block the way.
 
 ### After a death: blessings, then the hunt again
 

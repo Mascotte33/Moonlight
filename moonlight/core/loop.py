@@ -123,6 +123,7 @@ from moonlight.core.safety import F12Monitor, RateLimitedInput
 from moonlight.core.state import Monster, WorldState
 from moonlight.core.stuck_watch import STUCK_SECONDS, StuckWatch
 from moonlight.hardware.input import ClickSide, InputBackend
+from moonlight.targeting.lure import Lure
 from moonlight.targeting.targeting import PAUSE_SECONDS, RUNNING_HP
 
 if TYPE_CHECKING:
@@ -384,6 +385,7 @@ class GameLoop:
         # Per-tick module decisions (refreshed by _observe each tick).
         self._target: TargetingAction | None = None
         self._targeting_paused_until = 0.0  # a lone unreachable target: walk on
+        self._lure = Lure()
         self._last_target: Monster | None = None
         self._last_names: Counter[str] = Counter()
         self._had_selection = False
@@ -1010,6 +1012,14 @@ class GameLoop:
             inputs.fight_in_range = (
                 judge.fight_in_range(snap, now) if judge is not None else bool(snap.monsters)
             )
+            lures = targeting is not None and targeting.config.lure_monsters > 1
+            if targeting is None or not lures or inputs.walk_past_monsters:
+                self._lure.reset()
+                inputs.luring_monsters = False
+            else:
+                inputs.luring_monsters = self._lure.holds(
+                    targeting, snap, now, blocked=self.hand.stuck_on_creatures
+                )
         names = Counter(mon.name for mon in snap.monsters)
         if m.attack_hotkeys is not None:
             # ponytail: one fewer monster named like the target while the
