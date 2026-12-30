@@ -263,7 +263,9 @@ Three scripts for a blessing route run from its own profile:
 
 - While a health potion is due, mana potions wait: the client takes one potion a second. One mana
   potion goes after two health potions when there is too little mana for the heal spell.
-- At 50 % HP or less no attack key is pressed; below 90 % an attack leaves the heal spell's mana.
+- At 50 % HP or less no attack key is pressed, unless 3 or more creatures stand next to the
+  character. Below 90 % an attack always leaves the heal spell's mana.
+- Below 60 % HP haste is not cast: its mana goes to the heals.
 - **Walk at most N steps to a new target** (Targeting tab, per profile, 0 = any distance): a monster
   further off is left until the route comes near it. The one being fought is still followed.
 

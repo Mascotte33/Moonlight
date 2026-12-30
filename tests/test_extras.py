@@ -331,6 +331,13 @@ def test_haste_waits_for_its_mana() -> None:
     assert e.due(walking=True, mana=60) == "F7"
 
 
+def test_no_haste_at_low_hp() -> None:
+    # 2026-12-30: five casts in the 20 s before a death took the heals' mana.
+    e = extras(ExtrasConfig(haste=True, haste_hotkey="F7", haste_min_mana=60), Clock())
+    for hp, key in ((59.0, None), (6.0, None), (60.0, "F7"), (0.0, "F7")):  # 0: not read
+        assert e.due(walking=True, only_haste=True, mana=200, fighting=True, hp=hp) == key, hp
+
+
 def test_a_ring_switched_off_is_pressed_until_the_slot_shows_empty() -> None:
     # owner 2026-11-28: one press left the ring on.
     from moonlight.extras.extras import PRESS_GAP, Extras, ExtrasConfig

@@ -20,8 +20,9 @@ its own ``cooldown_ms`` (spells differ): that key waits it out, new target or no
 and the next rule that can fire goes instead. Mana is in points
 (``mp_points``); unknown MP (0) is below any mana minimum.
 
-Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes, and
-below ``HURT_HP`` an attack must leave the heal spell's mana (``heal_mana``).
+Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes unless
+``SURROUNDED`` creatures stand next to the player (left alive they kill). Below
+``HURT_HP`` an attack must leave the heal spell's mana (``heal_mana``).
 
 The loop calls this only while the selection matches targeting's choice and
 never while a lure pulls; focus gating and the rate limit are its job too.
@@ -58,6 +59,9 @@ Slot = tuple[int, int]
 #: HP percent at or below which no attack key goes (2026-12-30: exori went at 19 %
 #: and took the mana of the next heal; the character died).
 NO_ATTACK_HP = 50.0
+#: Creatures next to the player from which it attacks at any HP: 8 to 10 of them did more
+#: damage than the heals, with 3 killed in the last 40 s (2026-12-30, twice).
+SURROUNDED = 3
 #: HP percent below which an attack leaves the heal spell's mana.
 HURT_HP = 90.0
 
@@ -197,7 +201,8 @@ class AttackHotkeys:
         if now < self._ready_at:
             return None
         hp = state.hp_percent
-        if 0.0 < hp <= NO_ATTACK_HP:
+        next_to_me = sum(_distance(PLAYER_SLOT, slot) == 1 for slot in state.creature_slots)
+        if 0.0 < hp <= NO_ATTACK_HP and next_to_me < SURROUNDED:
             return None
         mana = state.mp_points - (self._heal_mana if 0.0 < hp < HURT_HP else 0)
         for own in self.config.area_rules:

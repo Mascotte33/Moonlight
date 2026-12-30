@@ -215,3 +215,17 @@ def test_hurt_an_attack_leaves_the_heal_spell_its_mana_and_none_goes_at_half_hp(
     for hp, goes in ((80.0, True), (50.0, False), (19.0, False)):
         s.hp_percent = hp
         assert (attack.decide(s, MonsterRow(), 0.0) is not None) is goes, hp
+
+
+def test_surrounded_it_attacks_at_low_hp_and_still_leaves_the_heal_its_mana() -> None:
+    rule = AreaRule(hotkey="F5", minimum_monsters=1, minimum_mana=115)
+    attack = AttackHotkeys(TargetingConfig(area_rules=(rule,)), heal_mana=60)
+    around = ((6, 4), (8, 5), (7, 6))
+    s = state(around, mana=175)
+    s.hp_percent = 20.0
+    assert attack.decide(s, MonsterRow(), 0.0) is not None
+    s.mp_points = 174
+    assert attack.decide(s, MonsterRow(), 0.0) is None  # the next heal's mana stays
+    s.mp_points = 300
+    s.creature_slots = (*around[:2], (7, 8), (3, 3))  # two next to it, two further off
+    assert attack.decide(s, MonsterRow(), 0.0) is None
