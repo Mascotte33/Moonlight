@@ -2017,17 +2017,27 @@ class Cavebot:
         logger.info("cavebot: potions before the hunt: %s: go", text)
         return True
 
-    def _with_loot_room(self, percent: int, counts: dict[str, int | None]) -> float:
+    def _row_kind(self) -> str | None:
+        """``health`` or ``mana``: what the buy-list row under way counts; else None."""
+        steps = (self._talk or [])[self._sends_done + 1 :]
+        ops = [s[0] for s in steps if isinstance(s, tuple)]
+        return next((op for op in ops if op in ("health", "mana", "count")), None)
+
+    def _with_loot_room(
+        self, percent: int, counts: dict[str, int | None], row: str | None = None
+    ) -> float:
         """*percent* of the free capacity above ``LOOT_ROOM``, as a percent of all of it.
 
         Buying 80 % and then 50 % of the rest left 30 oz: the bot turned back
         after one round (Forest Fury 2026-12-29 11:32). With too few potions
         to hunt and little room the row's own percent stands. 100 oz were full
-        after the first fights (Yalahar Arena 2026-12-31: 6 oz left).
+        after the first fights (Yalahar Arena 2026-12-31: 6 oz left). Only the
+        kind the *row* buys counts: more mana is no help with too few health potions.
         """
         few = any(
             (n := counts.get(kind)) is None or n <= need
             for kind, need in self._potions_needed.items()
+            if row not in self._potions_needed or kind == row
         )
         cap = self._free_cap() if percent and self._free_cap is not None else None
         if not cap or (few and cap <= 2 * _LOOT_ROOM_FEW):
@@ -2110,7 +2120,7 @@ class Cavebot:
             counts = self._potion_counts() if self._potion_counts is not None else {}
             if op == "count":
                 self._potions_before = counts
-                self._row_percent = self._with_loot_room(a, counts)
+                self._row_percent = self._with_loot_room(a, counts, self._row_kind())
             else:
                 before, after = self._potions_before.get(op), counts.get(op)
                 if before is not None and after is not None and after <= before:

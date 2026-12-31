@@ -2372,6 +2372,28 @@ def test_potions_bought_again_for_the_hunt_take_the_loots_room(
     assert sim.bot._with_loot_room(60, counts) == pytest.approx(10)  # 50 of 300 oz to spend
     sim.bot._shop_redos = 1
     assert sim.bot._with_loot_room(60, counts) == pytest.approx(40)  # 200 of 300 oz
+    # enough mana: only the health row may take the room
+    sim.bot._potions_needed = {"health": 60, "mana": 60}
+    counts = {"health": 40, "mana": 200}
+    assert sim.bot._with_loot_room(60, counts, "mana") == pytest.approx(10)
+    assert sim.bot._with_loot_room(60, counts, "health") == pytest.approx(40)
+
+
+def test_a_buy_row_knows_its_potion_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 100, potions_needed={"mana": 60})
+    sim.bot._talk = [
+        ("count", 80, 0),
+        "enter",
+        ("mana", 0, 0),
+        ("count", 80, 0),
+        ("health", 3, 0),
+        False,
+    ]
+    kinds = []
+    for step in (0, 3):
+        sim.bot._sends_done = step
+        kinds.append(sim.bot._row_kind())
+    assert kinds == ["mana", "health"]
 
 
 def test_the_slider_moves_on_until_the_price_is_the_rows_share(
