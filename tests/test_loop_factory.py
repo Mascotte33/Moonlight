@@ -625,6 +625,7 @@ def test_the_side_panel_readers_are_required(
 ) -> None:
     from moonlight.refill.refill import RefillConfig
 
+    loop_factory._panel_misses = 0
     cfg = replace(BotConfig.default(), refill=RefillConfig(mana_potions_below=10))
     with (
         mock.patch("moonlight.perception.cap.CapReader.__init__", return_value=None),
@@ -646,6 +647,22 @@ def test_the_side_panel_readers_are_required(
 
 
 _real_require_side_panel = loop_factory.require_side_panel
+
+
+def test_without_potions_on_the_bar_the_third_start_goes_on_with_an_alert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-31: a bot that does not start does not heal."""
+    from moonlight.refill.refill import RefillConfig
+
+    monkeypatch.setattr(loop_factory, "_panel_misses", 0)
+    cfg = replace(BotConfig.default(), refill=RefillConfig(mana_potions_below=10))
+    empty = lambda: np.zeros((978, 1680, 3), np.uint8)  # noqa: E731
+    for _ in range(loop_factory.PANEL_TRIES - 1):
+        with pytest.raises(ValueError, match="Potions on the action bar not found"):
+            _real_require_side_panel(empty, cfg)
+    said = _real_require_side_panel(empty, cfg)
+    assert said is not None and "Started without them" in said
 
 
 def test_a_potion_on_the_bar_whose_count_does_not_read_still_starts() -> None:

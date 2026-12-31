@@ -457,6 +457,48 @@ def test_potions_are_counted_after_a_fight_and_the_bot_leaves_when_low(low: bool
     assert sim.route.current == (4 if low else 2)
 
 
+def test_low_potions_in_an_endless_fight_send_the_bot_past_the_monsters() -> None:
+    """2026-12-31: 81 health potions down to 6 in one fight, no check on the way."""
+    wps = [
+        walk(150, 100),
+        Waypoint(0, 0, 0, "check", "town"),
+        walk(110, 100),
+        Waypoint(0, 0, 0, "label", "town"),
+        walk(120, 100),
+        Waypoint(130, 100, 7, "deposit"),
+    ]
+    low = [False]
+    sim = Sim(
+        wps, Position(100, 100, 7), supplies_low=lambda *_a, **_k: low[0],
+        screen=lambda: np.zeros((4, 4, 3), np.uint8), background=True,
+        scripts=SimpleNamespace(targeting_turned_off=False),
+    )  # fmt: skip
+    sim.bot.start()
+    sim.step()
+
+    def fight(seconds: int) -> None:  # the loop never walks: no step()
+        for _ in range(seconds * 10):
+            sim.now += 0.1
+            sim.bot.count_in_fight()
+            time.sleep(0.0005)  # the count runs on its worker
+
+    fight(30)
+    assert not sim.bot.leaving
+    low[0] = True
+    fight(45)
+    assert sim.bot.leaving and sim.bot.refill_now
+    sim.bot.walk_past_monsters = sim.bot.leaving  # as the loop does
+    assert sim.bot.holds_attacks()
+    sim.bot.stuck_on_creatures = True
+    assert not sim.bot.holds_attacks()  # what blocks the way is fought
+    sim.bot.stuck_on_creatures = False
+    sim.pos = Position(150, 100, 7)
+    _step_until(sim, lambda: sim.route.current == 4)
+    assert sim.bot.leaving  # past the check too, all the way through the spawn
+    sim.route.current = 5
+    assert not sim.bot.leaving  # the depot
+
+
 def test_label_goto_and_say_with_a_tile_wait_for_the_bot_to_stand_there() -> None:
     wps = [
         Waypoint(100, 100, 7, "label", "top"),

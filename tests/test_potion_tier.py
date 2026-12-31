@@ -128,6 +128,34 @@ def test_a_start_picks_the_potions_he_carries(
     assert t.hotkey("mana", "F4") == "ctrl+F4"
 
 
+def test_with_an_unread_level_he_drinks_what_he_carries() -> None:
+    """2026-12-31: the Skills window scrolled down, only strong potions on him."""
+    now, counted = [0.0], []
+    carried: dict[bool, dict[str, int | None]] = {
+        True: {"health": None, "mana": 0},
+        False: {"health": 5, "mana": 0},
+    }
+
+    def stock(strong: bool) -> dict[str, int | None]:
+        counted.append(strong)
+        return carried[strong]
+
+    levels: list[int | None] = [None]
+    t = PotionTier(lambda: levels[0], "ctrl+F3", "ctrl+F4", 50, clock=lambda: now[0], stock=stock)
+    assert t.hotkey("mana", "F4") == "F4"
+    carried[True] = {"health": 5, "mana": 30}
+    now[0] = 30.0
+    assert t.hotkey("mana", "F4") == "F4" and len(counted) == 2  # a count holds the tick
+    now[0] = 61.0
+    assert t.hotkey("mana", "F4") == "ctrl+F4" and t.hotkey("health", "F3") == "F3"
+    carried[False] = {"health": 5, "mana": 90}
+    now[0] = 200.0
+    assert t.hotkey("mana", "F4") == "ctrl+F4"  # never another kind in a hunt
+    levels[0] = 46
+    now[0] = 206.0
+    assert t.hotkey("mana", "F4") == "F4"  # the level reads again: it decides
+
+
 def test_another_account_is_picked_again() -> None:
     level = [49]
     t = tier(lambda: level[0])

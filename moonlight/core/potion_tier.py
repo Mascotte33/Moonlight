@@ -12,8 +12,10 @@ mana potions he had none of, and he fought on with no mana and 70 normal ones in
 backpack. Picked outside the depot, a kind he carries more normal than strong
 potions of stays normal.
 
-The level comes from the open Skills window. Unknown (never read) counts as low:
-every level may drink a normal potion.
+The level comes from the open Skills window. While it does not read, a kind he
+carries more strong than normal potions of is strong, else normal: every level may
+drink a normal potion. 2026-12-31: the window was scrolled down, a level 50 knight
+with only strong potions counted as low, and the bot refused to start.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ _NORMAL = {"health": "health potion", "mana": "mana potion"}
 _ITEM_KIND = {f"{word}{item}": kind for kind, item in _NORMAL.items() for word in ("", "strong ")}
 #: Seconds between tries while the level is unknown (a look at the whole window).
 _RETRY = 5.0
+#: Seconds between counts of what he carries meanwhile (each one holds the tick).
+_STOCK_AGAIN = 60.0
 
 
 class PotionTier:
@@ -53,6 +57,9 @@ class PotionTier:
         self._stock = stock
         #: Kinds he drinks normal potions of until the depot, whatever his level.
         self._only_normal: frozenset[str] = frozenset()
+        #: Kinds he carries more strong than normal potions of, while the level is unknown.
+        self._only_strong: frozenset[str] = frozenset()
+        self._stock_at = float("-inf")
         self._level: int | None = None
         self._retry_at = float("-inf")
 
@@ -72,12 +79,15 @@ class PotionTier:
 
     def strong_for(self, kind: str) -> bool:
         """True when the character drinks strong *kind* (``health`` / ``mana``) potions now."""
-        return self.strong and kind not in self._only_normal
+        strong = self.strong  # reads the level while it is unknown
+        if self._level is None:
+            return kind in self._only_strong
+        return strong and kind not in self._only_normal
 
     def forget(self) -> None:
         """Another account logged in: pick again at the next look."""
-        self._level, self._only_normal = None, frozenset()
-        self._retry_at = float("-inf")
+        self._level, self._only_normal, self._only_strong = None, frozenset(), frozenset()
+        self._retry_at = self._stock_at = float("-inf")
 
     def pick_in_depot(self) -> list[str]:
         """Pick by the level alone (the shop comes next); the potions he has no use for
@@ -99,7 +109,10 @@ class PotionTier:
     def _pick(self) -> None:
         """Pick by the level and by the potions he carries."""
         self._read()
-        if self._stock is None or self._level is None or self._level < self._strong_from:
+        if self._level is None:
+            self._pick_unread()
+            return
+        if self._stock is None or self._level < self._strong_from:
             return
         strong, normal = self._stock(True), self._stock(False)
         self._only_normal = frozenset(
@@ -110,6 +123,22 @@ class PotionTier:
             logger.info(
                 "potions: more normal than strong %s potions, normal ones until the depot",
                 " and ".join(sorted(self._only_normal)),
+            )
+
+    def _pick_unread(self) -> None:
+        """The level does not read: go by the potions he carries."""
+        now = self._clock()
+        if self._stock is None or self._only_strong or now - self._stock_at < _STOCK_AGAIN:
+            return  # picked once it stays: never another kind in a hunt
+        self._stock_at = now
+        strong, normal = self._stock(True), self._stock(False)
+        self._only_strong = frozenset(
+            k for k in _NORMAL if (strong.get(k) or 0) > (normal.get(k) or 0)
+        )
+        if self._only_strong:
+            logger.warning(
+                "potions: level not read, strong %s potions as carried",
+                " and ".join(sorted(self._only_strong)),
             )
 
     def _read(self) -> None:

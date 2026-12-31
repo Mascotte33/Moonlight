@@ -321,6 +321,8 @@ _EARLY_WAYPOINTS = 4
 _CHECK_FRESH = 10.0
 #: Seconds between two counts of the potions after a fight.
 _COUNT_EVERY = 10.0
+#: The same during a fight that does not end.
+_COUNT_EVERY_FIGHTING = 20.0
 _EARLY_TILES = 2
 # doc: docs/prs/steps.md#rope-settle
 #: Seconds a rope waits standing on its tile before the rope is used.
@@ -686,6 +688,7 @@ class Cavebot:
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
         self._refill_now = False
+        self._leaving = False
         self._scripts = scripts
         self._sends_done = 0  # of the current hand action
         self._hand_done_at: float | None = None
@@ -1697,17 +1700,39 @@ class Cavebot:
             logger.info("check: Refill now | refill")
             return True
         answer, self._check_answer = self._check_answer, None
-        if answer is not None:
-            return answer
-        return self._supplies_low is not None and self._supplies_low()
+        if answer is None:
+            answer = self._supplies_low is not None and self._supplies_low()
+        self._leaving = self._leaving or answer
+        return answer
+
+    @property
+    def leaving(self) -> bool:
+        """The potions or the cap are low: straight to the depot, past the monsters.
+
+        Only what blocks the way is fought. Ends at the depot, or once the route
+        turns targeting off itself. Owner 2026-12-31: monsters came back as fast as
+        they died, and one fight without an end went from 81 health potions to 6.
+        """
+        if self._leaving:
+            wps, off = self.route.waypoints, self._scripts and self._scripts.targeting_turned_off
+            at = wps[self.route.current].action if self.route.current < len(wps) else ""
+            if off or at in TOWN_ACTIONS:
+                self._leaving = False
+        return self._leaving
+
+    def count_in_fight(self) -> None:
+        """Count the potions while a fight goes on too: the loop calls it every tick."""
+        now = self._clock()
+        if self._active and now - self._counted_at >= _COUNT_EVERY_FIGHTING:
+            self._count_wanted = True
+        self._count_after_fight(now)
 
     def _count_after_fight(self, now: float) -> None:
         """Count cap and potions after a fight, not only at the ``check`` waypoints.
 
         2026-12-30: a check passed with 151 mana potions, the next was 100 steps
         on, and nine minutes of fights on the way drank them all. Low: the next
-        check jumps. Targeting stays on: walking past them, three monsters held the
-        knight in a corner while he hardly hit back (owner, 2026-12-30 20:07).
+        check jumps, and the way there goes past the monsters (:attr:`leaving`).
         """
         job = self._count_job
         if job is not None:
@@ -1720,8 +1745,8 @@ class Cavebot:
                 logger.exception("cavebot: potion count after a fight failed")
                 return
             if low and self._hunting():
-                logger.info("cavebot: supplies low after a fight, leaving at the next check")
-                self.refill_now = True
+                logger.info("cavebot: supplies low, leaving past the monsters")
+                self.refill_now = self._leaving = True
             return
         if not self._count_wanted or now - self._counted_at < _COUNT_EVERY:
             return
@@ -2269,7 +2294,7 @@ class Cavebot:
         if (
             old is None
             or target is None
-            or wp.action in ("step", "boat", "npc", *_DANGER_ACTIONS, *_FLOOR_DELTA)
+            or wp.action in ("step", "boat", "npc", "say", *_DANGER_ACTIONS, *_FLOOR_DELTA)
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
