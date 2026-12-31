@@ -8,13 +8,14 @@ from the "Cap:" label under them.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 import numpy as np
 
 from moonlight.perception.cap import CapReader
 
-__all__ = ["MUST_WEAR", "SHOULD_WEAR", "GearReader"]
+__all__ = ["MUST_WEAR", "SHOULD_WEAR", "GearReader", "hide_worn"]
 
 #: No hunt without these / only a warning without these.
 MUST_WEAR = ("weapon", "armor", "backpack")
@@ -33,6 +34,40 @@ SIZE, FRAME = 34, 2
 COLOUR, BRIGHT = 12, 170
 #: So many coloured or bright pixels are an item.
 ITEM_PIXELS = 10
+#: All the worn slots (amulet, ring, shield and arrows too) from the "Cap:" label's
+#: top-left: left, top, right, bottom, with a few px to spare.
+WORN_BOX = (-86, -128, 32, 24)
+#: Painted over them: no item looks like it.
+HIDDEN = (255, 0, 255)
+
+#: Per thread: the label's reader (it remembers where the label was).
+_LABEL = threading.local()
+
+
+def hide_worn(frame: np.ndarray) -> np.ndarray | None:
+    """A copy of *frame* (RGB) with the worn items painted over, None when the
+    inventory panel is not found: then nothing on it may be moved.
+
+    Every search for an item to drag goes through this. The deposit list held the
+    weapons the hunt drops, and the one in his hand went into the depot (2026-12-31).
+    """
+    reader: CapReader | None = getattr(_LABEL, "reader", None)
+    if reader is None:
+        reader = _LABEL.reader = CapReader(lambda: _LABEL.frame)
+    _LABEL.frame = frame
+    try:
+        spot = reader.spot()
+    finally:
+        del _LABEL.frame
+    if spot is None:
+        return None
+    left, top, right, bottom = WORN_BOX
+    hidden = frame.copy()
+    hidden[
+        max(0, spot[1] + top) : max(0, spot[1] + bottom),
+        max(0, spot[0] + left) : max(0, spot[0] + right),
+    ] = HIDDEN
+    return hidden
 
 
 class GearReader:

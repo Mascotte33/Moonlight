@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from moonlight.perception.gear import SLOTS, GearReader
+from moonlight.perception.gear import SLOTS, GearReader, hide_worn
 
 
 def reader(worn: set[str], label: bool = True) -> GearReader:
@@ -30,3 +30,19 @@ def test_grey_outlines_are_empty_slots() -> None:
 
 def test_no_panel_does_not_read() -> None:
     assert reader(set(SLOTS), label=False).empty() is None
+
+
+def test_worn_items_are_painted_over_and_the_rest_stays() -> None:
+    frame = reader(set(SLOTS))._grab()
+    before = frame.copy()
+    hidden = hide_worn(frame)
+    assert hidden is not None
+    for dx, dy in SLOTS.values():
+        assert (hidden[200 + dy : 234 + dy, 200 + dx : 234 + dx] == (255, 0, 255)).all()
+    assert (hidden[:70] == before[:70]).all() and (hidden[230:] == before[230:]).all()
+    assert (hidden[:, 240:] == before[:, 240:]).all()
+    assert (frame == before).all()  # the bot's own frame is untouched
+
+
+def test_with_no_panel_nothing_may_be_moved() -> None:
+    assert hide_worn(reader(set(SLOTS), label=False)._grab()) is None

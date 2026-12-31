@@ -191,6 +191,7 @@ from moonlight.core.random_delay import random_delay, typing_gap
 from moonlight.core.state import Position, WorldState
 from moonlight.hardware.clicker import ClickController
 from moonlight.hardware.input import ClickSide, InputBackend
+from moonlight.perception import gear
 from moonlight.perception.creatures import PLAYER_SLOT, find_creatures
 from moonlight.perception.gear import MUST_WEAR
 from moonlight.perception.gold import read_gold, read_price
@@ -280,6 +281,8 @@ _FIGHT_TILES_MAX = 2000
 MAX_DEPOSITS = 200
 #: A ``deposit`` stops when the same item at the same spot comes back this many times.
 DEPOSIT_SAME_SPOT_TRIES = 3
+#: Seconds a ``deposit`` waits for the inventory panel, which shows what is worn.
+DEPOSIT_BLIND_SECONDS = 10.0
 #: The longest a ``deposit`` waits for its drop round.
 DROP_BEFORE_DEPOSIT_SECONDS = 60.0
 
@@ -712,6 +715,8 @@ class Cavebot:
         self._deposit_stuck: set[Path] = set()  # items the stash would not take
         #: ``deposit``: the look under way (its frame, pictures, next index, worker job).
         self._deposit_look: _DepositLook | None = None
+        #: Since when the ``deposit`` does not see which items are worn.
+        self._deposit_blind_since: float | None = None
         self._look_pool = ThreadPoolExecutor(1, "deposit-look") if background else None
         #: The refill check read on a worker: (check waypoint, started, its read).
         self._check_pool = ThreadPoolExecutor(1, "refill-check") if background else None
@@ -2764,7 +2769,17 @@ class Cavebot:
         picture took up to 1.7 s, and the whole tick waited for it)."""
         if self._deposit_look is None:
             pictures = self._deposit_pictures() if self._deposit_pictures is not None else []
-            frame = self._screen() if pictures else None
+            screen = self._screen() if pictures else None
+            frame = None if screen is None else gear.hide_worn(screen)
+            if screen is not None and frame is None:
+                now = self._clock()
+                if self._deposit_blind_since is None:
+                    self._deposit_blind_since = now
+                if now - self._deposit_blind_since < DEPOSIT_BLIND_SECONDS:
+                    return True
+                logger.warning("cavebot: deposit: the inventory panel is not on screen")
+                self.notice = "nothing deposited: the inventory panel is not on screen"
+            self._deposit_blind_since = None
             if frame is None or self._stash is None or self._deposits >= MAX_DEPOSITS:
                 logger.info("cavebot: deposit: done, %d stacks in the stash", self._deposits)
                 return False
@@ -3475,6 +3490,7 @@ def _still_at(frame: np.ndarray | None, path: Path, spot: tuple[int, int]) -> bo
     from moonlight.looting.drop_items import SAME_SPOT_PIXELS, _load, find_item
 
     loaded = _load(path)
+    frame = None if frame is None else gear.hide_worn(frame)
     if frame is None or loaded is None:
         return False
     h, w = loaded[0].shape[:2]
