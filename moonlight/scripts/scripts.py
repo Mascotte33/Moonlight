@@ -237,6 +237,50 @@ class Bot:
         send = self._runner.input
         return [functools.partial(send.mouse_to, *point), functools.partial(send.click, side)]
 
+    def drag(self, start: tuple[int, int], end: tuple[int, int]) -> list[Command]:
+        """Drag from client-window pixel *start* to *end* with the left button."""
+        clicker = self._runner.clicker
+        if clicker is None or not clicker.absolute:
+            raise RuntimeError("bot.drag needs the absolute clicker")
+        send = self._runner.input
+        return [
+            functools.partial(send.mouse_to, *clicker.to_wire(start)),
+            functools.partial(send.mouse_down, ClickSide.LEFT),
+            functools.partial(send.mouse_to, *clicker.to_wire(end)),
+            functools.partial(send.mouse_up, ClickSide.LEFT),
+        ]
+
+    def locker(self) -> tuple[int, int] | None:
+        """Client-window pixel of the depot locker he stands at; None anywhere else."""
+        cavebot = self._runner.cavebot
+        return None if cavebot is None else cavebot.locker_pixel()
+
+    def pick_potions(self) -> list[str]:
+        """Change to the potions of his level; the item names of the kind he left behind."""
+        modules = self._runner.modules
+        tier = None if modules is None else modules().potion_tier
+        return [] if tier is None else tier.pick_in_depot()
+
+    def find_in_backpacks(self, item: str) -> list[tuple[int, int]]:
+        """Client-window pixels of every slot in the side panels that holds *item*."""
+        from moonlight.looting.drop_items import find_items, one_look
+        from moonlight.looting.item_catalogue import item_pictures
+
+        grid = self._runner.game_grid
+        if grid is None:
+            raise RuntimeError("bot.find_in_backpacks needs the game_grid region")
+        frame, right = self.grab(), grid[0] + grid[2]
+        sides = [(right, np.ascontiguousarray(frame[:, right:]))]
+        if grid[0] > 0:
+            sides.append((0, np.ascontiguousarray(frame[:, : grid[0]])))
+        with one_look():
+            return [
+                (x + x0, y)
+                for path in item_pictures(item)
+                for x0, side in sides
+                for x, y in find_items(side, path)
+            ]
+
     @property
     def sees_screen(self) -> bool:
         """The bot can capture the client and click in it (:meth:`grab`, :meth:`click`)."""
@@ -795,6 +839,9 @@ class ScriptRunner:
             rotation.stamina_stale = False
             self._stamina_logged_at = None  # read the new character's now
             self.last_stamina_minutes = None
+            tier = self.modules().potion_tier if self.modules is not None else None
+            if tier is not None:
+                tier.forget()  # the potions of the new character
             self.log_stamina()
         return rotation.refill_due(self.last_stamina_minutes)
 

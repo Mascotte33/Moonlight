@@ -1280,6 +1280,32 @@ def _corridor_map(
     return CostMap(tmp_path / "cost")
 
 
+def test_the_walk_key_is_tapped_beside_stairs(tmp_path: Path) -> None:
+    """2026-12-31: a held key walked one tile further, onto the stairs."""
+    costs = _corridor_map(tmp_path, hole=(5, 8))
+    sim = Sim([walk(5, 7)], Position(5, 4, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    sim.step()
+    assert sim.fake.sent_lines == ["D s"]
+    sim.pos = Position(5, 6, 7)
+    sim.bot._target = (5, 7, 7)
+    sim.bot._press_walk_key((0, 1))
+    assert sim.fake.sent_lines[-2:] == ["U s", "K s"]
+
+
+def test_stairs_walked_onto_by_mistake_do_not_close_the_tile_aimed_at(tmp_path: Path) -> None:
+    costs = _corridor_map(tmp_path, hole=(5, 8))
+    sim = Sim([walk(5, 20)], Position(5, 6, 7), walk_keys=True, cost_map=costs)
+    sim.bot.start()
+    change = SimpleNamespace(to=(5, 9, 6))
+    sim.bot._floor_changes = lambda x, y, z: (change,) if (x, y) == (5, 8) else ()  # type: ignore
+    sim.bot._previous_pos, sim.bot._target = Position(5, 7, 7), (6, 8, 7)
+    sim.bot._learn_jump(Position(5, 10, 6))
+    assert (6, 8, 7) not in sim.bot._jumped
+    sim.bot._learn_jump(Position(30, 30, 6))  # nowhere near the stairs' top: the tile did it
+    assert (6, 8, 7) in sim.bot._jumped
+
+
 def test_a_tile_black_on_the_minimap_is_never_walked(tmp_path: Path) -> None:
     costs = _corridor_map(tmp_path)
     colour = cv2.imread(str(tmp_path / "0_0_7.png"))
@@ -2318,7 +2344,7 @@ def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> Non
     full = _shop(monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60})
     run_until(full, 30)
     roomy = _shop(
-        monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60}, free_cap=lambda: 200
+        monkeypatch, lambda buys: 100 + buys, potions_needed={"mana": 60}, free_cap=lambda: 500
     )
     run_until(roomy, 30)
     assert slider(roomy) == pytest.approx(slider(full) / 2, abs=slider(full) * 0.03)
@@ -2328,12 +2354,46 @@ def test_a_trade_keeps_room_for_the_loot(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     run_until(few, 30)
     assert slider(few) == slider(full)
-    # with plenty of room the loot keeps its 100 oz all the same (2026-12-30: 1 oz left)
+    # with plenty of room the loot keeps its 250 oz all the same (2026-12-30: 1 oz left)
     empty = _shop(
-        monkeypatch, lambda buys: 1 + 100 * buys, potions_needed={"mana": 60}, free_cap=lambda: 800
+        monkeypatch, lambda buys: 1 + 100 * buys, potions_needed={"mana": 60}, free_cap=lambda: 1000
     )
     run_until(empty, 30)
-    assert slider(empty) == pytest.approx(slider(full) * 7 / 8, abs=slider(full) * 0.03)
+    assert slider(empty) == pytest.approx(slider(full) * 3 / 4, abs=slider(full) * 0.03)
+
+
+def test_potions_bought_again_for_the_hunt_take_the_loots_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sim = _shop(
+        monkeypatch, lambda buys: 40 + 10 * buys, potions_needed={"mana": 60}, free_cap=lambda: 300
+    )
+    counts: dict[str, int | None] = {"mana": 40}
+    assert sim.bot._with_loot_room(60, counts) == pytest.approx(10)  # 50 of 300 oz to spend
+    sim.bot._shop_redos = 1
+    assert sim.bot._with_loot_room(60, counts) == pytest.approx(40)  # 200 of 300 oz
+    # enough mana: only the health row may take the room
+    sim.bot._potions_needed = {"health": 60, "mana": 60}
+    counts = {"health": 40, "mana": 200}
+    assert sim.bot._with_loot_room(60, counts, "mana") == pytest.approx(10)
+    assert sim.bot._with_loot_room(60, counts, "health") == pytest.approx(40)
+
+
+def test_a_buy_row_knows_its_potion_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(monkeypatch, lambda buys: 100, potions_needed={"mana": 60})
+    sim.bot._talk = [
+        ("count", 80, 0),
+        "enter",
+        ("mana", 0, 0),
+        ("count", 80, 0),
+        ("health", 3, 0),
+        False,
+    ]
+    kinds = []
+    for step in (0, 3):
+        sim.bot._sends_done = step
+        kinds.append(sim.bot._row_kind())
+    assert kinds == ["mana", "health"]
 
 
 def test_the_slider_moves_on_until_the_price_is_the_rows_share(
@@ -3248,6 +3308,37 @@ def test_a_guard_that_does_not_let_the_bot_past_is_asked_again() -> None:
     run_until(sim, 90.0)  # nothing ever moves: refused every time
     assert _typed(sim).count("arena") >= 3
     assert sim.route.current <= 4  # never on to the waypoints behind the gate
+
+
+def test_the_talk_at_a_gate_opens_the_chat_with_its_button(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-31: with the client's Enter hotkey gone, "pass" walked him about."""
+    import moonlight.cavebot.cavebot as cb
+
+    clicker = SteppedClicker()
+    chat_on: list[bool] = []
+
+    def find_chat(_frame: object) -> tuple[bool, tuple[int, int]]:
+        chat_on.append([c[0] for c in clicker.clicks].count((500, 600)) % 2 == 1)
+        return chat_on[-1], (500, 600)
+
+    monkeypatch.setattr(cb, "find_chat", find_chat)
+    route = [
+        Waypoint(100, 100, 7, "stand"),
+        *(Waypoint(0, 0, 0, "say", label=word) for word in ("hi", "pass", "arena")),
+        walk(100, 95),
+    ]
+    frame = np.zeros((10, 10, 3), np.uint8)
+    sim = Sim(route, Position(100, 100, 7), frames=lambda: frame, clicker=clicker)
+    sim.bot.start()
+    while sim.route.current < 4:
+        sim.step()
+        assert sim.now < 60.0
+    keys = [line[2:] for line in sim.fake.sent_lines if line.startswith("K ")]
+    assert keys == ["shift+F11", *"hi", "enter", *"pass", "enter", *"arena", "enter"]
+    assert [c[0] for c in clicker.clicks] == [(500, 600)] * 2  # on once, off once
+    assert not chat_on[-1]
 
 
 def test_let_past_the_guard_the_route_goes_on() -> None:

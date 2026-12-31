@@ -45,18 +45,14 @@ def test_without_both_strong_keys_nothing_changes() -> None:
     assert t.hotkey("health", "F3") == "F3"
 
 
-def test_an_unread_level_keeps_the_last_one_but_not_before_buying() -> None:
-    levels: list[int | None] = [61, None, None, 46]
-    now = [0.0]
-    t = PotionTier(lambda: levels.pop(0), "ctrl+F3", "ctrl+F4", clock=lambda: now[0])
+def test_an_unread_level_in_the_depot_changes_nothing() -> None:
+    levels: list[int | None] = [61, None, 46]
+    t = tier(lambda: levels.pop(0))
     assert t.strong
-    t.refresh()
-    assert t.strong  # one unreadable look
-    t.refresh(forget=True)
-    assert not t.strong  # maybe another account: a normal potion fits every level
-    assert levels == [46]  # not read again at once
-    now[0] = 6.0
-    assert not t.strong and levels == []
+    assert t.pick_in_depot() == []  # strong potions must not go away on a bad look
+    assert t.strong
+    assert t.pick_in_depot() == ["strong health potion", "strong mana potion"]
+    assert not t.strong
 
 
 @pytest.mark.parametrize(
@@ -90,22 +86,55 @@ def test_only_the_potions_of_the_level_are_counted(tmp_path: Path) -> None:
     frame[200:231, 50:85], frame[200:231, 100:135] = slot(1, "105"), slot(2, "88")
     level = [46]
     t = tier(lambda: level[0])
-    counter = PotionCounter(lambda: frame, tmp_path, strong=lambda: t.strong)
+    counter = PotionCounter(lambda: frame, tmp_path, strong=t.strong_for)
     assert counter.counts()["mana"] == 105
     level[0] = 50
-    t.refresh()
+    t.pick_in_depot()
     assert counter.counts()["mana"] == 88
     assert PotionCounter(lambda: frame, tmp_path).counts()["mana"] == 105
 
 
-def test_a_refill_check_reads_the_level_again() -> None:
-    levels = iter([49, 50])
-    t = tier(lambda: next(levels))
+def test_a_level_up_in_a_hunt_changes_nothing_until_the_depot() -> None:
+    """2026-12-30: level 50 between two fights, and the mana potions were gone."""
+    level = [49]
+    t = tier(lambda: level[0])
     low = supplies_low(
         RefillConfig(mana_potions_below=10), lambda: np.zeros((60, 60, 3), np.uint8), lambda: {}, t
     )
-    assert low is not None and not t.strong
+    assert low is not None and t.hotkey("mana", "F4") == "F4"
+    level[0] = 50
     low()
+    assert t.hotkey("mana", "F4") == "F4" and t.hotkey("health", "F3") == "F3"
+    assert t.item("mana potion") == "mana potion"  # nor does a shop
+    assert t.pick_in_depot() == ["health potion", "mana potion"]
+    assert t.hotkey("mana", "F4") == "ctrl+F4" and t.item("mana potion") == "strong mana potion"
+
+
+@pytest.mark.parametrize(
+    ("strong", "normal", "key"),
+    [(0, 70, "F4"), (12, 70, "F4"), (90, 70, "ctrl+F4"), (0, 0, "ctrl+F4"), (None, 70, "ctrl+F4")],
+)
+def test_a_start_picks_the_potions_he_carries(
+    strong: int | None, normal: int | None, key: str
+) -> None:
+    def stock(is_strong: bool) -> dict[str, int | None]:
+        return {"health": 36, "mana": strong if is_strong else normal}
+
+    t = PotionTier(lambda: 50, "ctrl+F3", "ctrl+F4", 50, stock=stock)
+    assert t.hotkey("mana", "F4") == key
+    assert t.hotkey("health", "F3") == "ctrl+F3"
+    assert t.item("mana potion") == ("mana potion" if key == "F4" else "strong mana potion")
+    t.pick_in_depot()
+    assert t.hotkey("mana", "F4") == "ctrl+F4"
+
+
+def test_another_account_is_picked_again() -> None:
+    level = [49]
+    t = tier(lambda: level[0])
+    assert not t.strong
+    level[0] = 66
+    assert not t.strong
+    t.forget()
     assert t.strong
 
 

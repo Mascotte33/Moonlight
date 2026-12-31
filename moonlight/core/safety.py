@@ -148,6 +148,9 @@ class RateLimitedInput(InputBackend):
     False every press, move and click is dropped, heals included.
     """
 
+    #: True while a login or password is typed: the log gets no key names.
+    quiet = False
+
     def __init__(self, backend: InputBackend, limiter: RateLimiter) -> None:
         self.backend = backend
         self.limiter = limiter
@@ -168,8 +171,9 @@ class RateLimitedInput(InputBackend):
         return False
 
     def press_combo(self, combo: str) -> None:
-        if self._pay(f"press_combo {combo}"):
-            logger.debug("key %s", combo)
+        shown = "(hidden)" if self.quiet else combo
+        if self._pay(f"press_combo {shown}"):
+            logger.debug("key %s", shown)
             self.backend.press_combo(combo)
 
     def hold_combo(self, combo: str) -> None:

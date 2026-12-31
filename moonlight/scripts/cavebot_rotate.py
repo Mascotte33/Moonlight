@@ -33,6 +33,9 @@ __all__ = ["decide", "fitting_profiles", "pick_profile", "run"]
 
 log = logging.getLogger(__name__)
 
+#: Seconds the script waits for the window to switch the profile.
+SWITCH_WAIT = 15.0
+
 
 def _why_not(cfg: BotConfig, level: int) -> str | None:
     """Why *cfg* cannot be picked at *level*; None when it can."""
@@ -120,7 +123,13 @@ def _switch(runner: ScriptRunner, choose: Callable[[list[str]], str]) -> bool:
 def run(
     runner: ScriptRunner, choose: Callable[[list[str]], str] = random.choice
 ) -> Generator[object, None, None]:
-    """The ``cavebot_rotate`` script (a generator without waits, like every script)."""
-    if not _switch(runner, choose) and runner.from_start:
+    """The ``cavebot_rotate`` script.
+
+    After asking for another profile it waits: the switch ends this script. Going on,
+    the old route began its depot break and was cut off in the middle (2026-12-31).
+    """
+    if _switch(runner, choose):
+        yield SWITCH_WAIT
+        log.warning("cavebot rotate: the profile did not switch, going on")
+    elif runner.from_start:
         runner.start_route_over()  # a new profile's cavebot starts at 0 itself
-    yield from ()

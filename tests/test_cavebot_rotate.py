@@ -90,6 +90,12 @@ def test_the_script_switches_the_whole_profile(profiles: Path) -> None:
     assert switched == ["Cults"]
 
 
+def test_the_old_route_does_not_go_on_while_the_profile_switches(profiles: Path) -> None:
+    runner, switched = _runner(profiles, 70, "Trolls")
+    script = cavebot_rotate.run(runner)
+    assert next(script) == cavebot_rotate.SWITCH_WAIT and switched == ["Cults"]
+
+
 @pytest.mark.parametrize(("level", "current"), [(30, "Trolls"), (50, "Trolls"), (None, "Trolls")])
 def test_the_script_keeps_the_profile(profiles: Path, level: int | None, current: str) -> None:
     runner, switched = _runner(profiles, level, current)
