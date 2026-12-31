@@ -372,14 +372,22 @@ def start_calibration(
         return fits
 
 
-# doc: docs/prs/auto-calibration.md#side-panel
-def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
-    """Raise when the side-panel readers the bot needs see nothing.
+#: Starts in a row (5 s apart) that wait for the potions to show on the action bar
+#: before the bot starts without them.
+PANEL_TRIES = 3
+_panel_misses = 0
 
-    The potion of each kind a refill threshold watches must be on the action bar
-    (its count may not read). Cap box and Skills window only warn when they do
-    not read.
+
+# doc: docs/prs/auto-calibration.md#side-panel
+def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> str | None:
+    """Raise while the potions a refill threshold watches are not on the action bar.
+
+    From the ``PANEL_TRIES``-th start in a row on it returns what is missing
+    instead, for an alert: a bot that does not start does not heal either
+    (2026-12-31: a knight over a minute among gladiators). A count, the Cap box and
+    the Skills window only warn when they do not read.
     """
+    global _panel_misses
     from moonlight.calibration.auto import CalibrationMissingError, missing_message
     from moonlight.core.potion_tier import PotionTier
     from moonlight.perception.cap import CapReader
@@ -394,8 +402,9 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
         config.strong_health_hotkey,
         config.strong_mana_hotkey,
         config.strong_potion_level,
+        stock=lambda strong: PotionCounter(lambda: shot, strong=lambda _kind: strong).counts(),
     )
-    counter = PotionCounter(lambda: shot, strong=lambda _kind: tier.strong)
+    counter = PotionCounter(lambda: shot, strong=tier.strong_for)
     counts = counter.counts()
     refill = config.refill
     for kind in ("health", "mana"):
@@ -415,8 +424,13 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
         logger.warning("start: the cap does not read (Cap box closed?), cap unknown")
     if level is None:
         logger.warning("start: the level does not read (Skills window closed?), level unknown")
-    if missing:
+    if not missing:
+        _panel_misses = 0
+        return None
+    _panel_misses += 1
+    if _panel_misses < PANEL_TRIES:
         raise CalibrationMissingError(missing_message(missing))
+    return f"{missing_message(missing)}. Started without them"
 
 
 LAYOUT_EVERY = 5.0  # s between layout checks while the bot runs
@@ -628,7 +642,7 @@ def _build_on(
         capture.is_focused,
         force=recalibrate,
     )  # before the Arduino opens
-    require_side_panel(capture.get_frame, real_config)
+    not_shown = require_side_panel(capture.get_frame, real_config)
     backend = backend or make_backend(real_config, hardware)
     providers = capture_providers(capture, profile, real_config)
     watch = watch_layout(
@@ -644,6 +658,10 @@ def _build_on(
         **providers,
     )
     loop.layout_lost_for = watch.lost_for  # the GUI recalibrates on a lasting change
+    if not_shown:
+        logger.warning("start: %s", not_shown)
+        if loop.modules.cavebot is not None:
+            loop.modules.cavebot.notice = not_shown  # alerts the owner once
     return loop
 
 
