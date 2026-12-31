@@ -1948,6 +1948,7 @@ def _deposit_sim(
 
     monkeypatch.setattr(di, "find_item", find_item)
     monkeypatch.setattr(di, "count_items", count_items)
+    monkeypatch.setattr("moonlight.perception.gear.hide_worn", lambda frame: frame)
     frame = np.zeros((10, right + 300, 3), np.uint8)
     pictures = [Path(name) for name in items]
     sim = Sim([Waypoint(0, 0, 0, "deposit"), walk(110, 100)], Position(100, 99, 7),
@@ -2044,6 +2045,25 @@ def test_deposit_stores_every_item_that_does_not_stack(
     assert "done, 5 stacks in the stash" in caplog.text
 
 
+def test_deposit_moves_nothing_while_it_cannot_see_what_is_worn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The panel missing for a moment is waited for; missing for good, he says so and goes on."""
+
+    right = GAME[0] + GAME[2]
+    items = {"mercenary sword.png": [(right + 10, 200)]}
+    sim = _deposit_sim(monkeypatch, {"depot_stash.png": (300, 400)}, items)
+    monkeypatch.setattr("moonlight.perception.gear.hide_worn", lambda _frame: None)
+    for _ in range(10):
+        sim.step(0.5)
+    assert sim.route.current == 0
+    for _ in range(20):
+        sim.step(0.5)
+    assert sim.route.current == 1
+    assert sim.fake.sent_lines.count("H L") == 0
+    assert sim.bot.notice is not None and "inventory panel" in sim.bot.notice
+
+
 def _step_until(sim: Sim, done: Callable[[], bool], ticks: int = 400) -> None:
     """Step (giving the deposit worker a moment each tick) until *done*."""
     for _ in range(ticks):
@@ -2122,6 +2142,7 @@ def test_deposit_looks_again_when_the_item_moved_during_the_look(
 
 
 def test_still_at_finds_the_item_in_place_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("moonlight.perception.gear.hide_worn", lambda frame: frame)
     import moonlight.cavebot.cavebot as cb
     import moonlight.looting.drop_items as di
 

@@ -16,9 +16,18 @@ from moonlight.looting.drop_items import (
     DropItems,
     free_drop_slots,
 )
+from moonlight.perception import gear
+from moonlight.perception.cap import CapReader
 
 GRID = (0, 0, 150, 110)  # 10 px sqm; the backpacks are right of x 150
 BOOTS_AT = (200, 40)  # top-left of the boots in the frame
+
+
+@pytest.fixture(autouse=True)
+def _nothing_worn(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """These small frames have no inventory panel (tests marked by name keep the real one)."""
+    if "worn" not in request.node.name:
+        monkeypatch.setattr(gear, "hide_worn", lambda frame: frame)
 
 
 class Clock:
@@ -484,3 +493,48 @@ def test_a_blank_picture_never_moves_the_mouse(tmp_path: Path) -> None:
     clock.now = 180.0
     run_round(drop, clock, snap())
     assert inp.sent == []
+
+
+def _worn_and_carried(tmp_path: Path, label: bool = True) -> tuple[np.ndarray, tuple[int, int]]:
+    """One item worn in the weapon slot and once more in a backpack under the panel."""
+    picture = boots(tmp_path)
+    frame = np.full((400, 400, 3), 40, np.uint8)
+    if label:
+        cap = CapReader(lambda: frame)._label.astype(np.uint8)
+        frame[150 : 150 + cap.shape[0], 300 : 300 + cap.shape[1]] = cap
+    dx, dy = gear.SLOTS["weapon"]
+    for x, y in ((300 + dx + 9, 150 + dy + 9), (250, 300)):
+        frame[y : y + 16, x : x + 16] = picture
+    return frame, (258, 308)
+
+
+def test_a_worn_item_is_never_dropped(tmp_path: Path) -> None:
+    frame, carried = _worn_and_carried(tmp_path)
+    clock, inp = Clock(), Input()
+    drop = dropper(tmp_path, [frame], clock, inp)
+    assert [at for _, at in drop._find_all_in(frame)] == [carried]
+    drop._dragged = (tmp_path / "leather boots.png", (300 - 81 + 17, 150 - 73 + 17))
+    assert not drop._still_there()  # nor picked up when the look was wrong
+
+
+def test_nothing_is_dropped_when_the_worn_slots_are_not_seen(tmp_path: Path) -> None:
+    frame, _ = _worn_and_carried(tmp_path, label=False)
+    clock, inp = Clock(), Input()
+    drop = dropper(tmp_path, [frame], clock, inp)
+    clock.now = 100.0
+    run_round(drop, clock, snap())
+    assert inp.sent == []
+
+
+def test_a_worn_item_is_never_deposited(tmp_path: Path) -> None:
+    from moonlight.cavebot.cavebot import _DepositLook, _still_at
+
+    frame, carried = _worn_and_carried(tmp_path)
+    path = tmp_path / "leather boots.png"
+    hidden = gear.hide_worn(frame)
+    assert hidden is not None
+    look = _DepositLook(hidden, [path], GRID)
+    assert look.find_from(0, frozenset()) == (0, path, carried)
+    assert look.count(path) == 1
+    assert _still_at(frame, path, carried)
+    assert not _still_at(frame, path, (300 - 81 + 17, 150 - 73 + 17))

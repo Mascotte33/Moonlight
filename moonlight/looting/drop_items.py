@@ -42,6 +42,7 @@ from moonlight.looting.item_catalogue import (
     read_names,
     write_names,
 )
+from moonlight.perception import gear
 from moonlight.perception.corpses import slot_ring
 from moonlight.perception.creatures import PLAYER_SLOT
 
@@ -650,9 +651,9 @@ class DropItems:
         if self._dragged is None:
             return False
         path, (x, y) = self._dragged
-        frame = self._grab()
+        frame = gear.hide_worn(self._grab())
         loaded = _load(path)
-        if loaded is None:
+        if frame is None or loaded is None:
             return False
         h, w = loaded[0].shape[:2]
         pad = SAME_SPOT_PIXELS
@@ -684,8 +685,13 @@ class DropItems:
         Every slot, not the best match per picture: 2026-12-03 with 17 torches,
         the next torch slid into the dragged one's slot, looked like it stayed,
         and after 3 such "tries" the rest were left. Dragged last slot first,
-        no drop moves a slot still queued.
+        no drop moves a slot still queued. The worn items are never looked at.
         """
+        hidden = gear.hide_worn(frame)
+        if hidden is None:
+            log.warning("drop: the inventory panel is not on screen, nothing dropped")
+            return []
+        frame = hidden
         left_end = self._game_region[0]
         right = left_end + self._game_region[2]
         sides = [(np.ascontiguousarray(frame[:, right:]), right)]

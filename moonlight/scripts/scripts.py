@@ -262,14 +262,19 @@ class Bot:
         return [] if tier is None else tier.pick_in_depot()
 
     def find_in_backpacks(self, item: str) -> list[tuple[int, int]]:
-        """Client-window pixels of every slot in the side panels that holds *item*."""
+        """Client-window pixels of every slot in the side panels that holds *item*,
+        never a worn one; none when the inventory panel is not on screen."""
         from moonlight.looting.drop_items import find_items, one_look
         from moonlight.looting.item_catalogue import item_pictures
+        from moonlight.perception import gear
 
         grid = self._runner.game_grid
         if grid is None:
             raise RuntimeError("bot.find_in_backpacks needs the game_grid region")
-        frame, right = self.grab(), grid[0] + grid[2]
+        frame, right = gear.hide_worn(self.grab()), grid[0] + grid[2]
+        if frame is None:
+            log.warning("script: the inventory panel is not on screen, no item looked for")
+            return []
         sides = [(right, np.ascontiguousarray(frame[:, right:]))]
         if grid[0] > 0:
             sides.append((0, np.ascontiguousarray(frame[:, : grid[0]])))
