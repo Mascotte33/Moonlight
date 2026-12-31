@@ -72,8 +72,8 @@ def supplies_low(
     estimate stands. One more than ``DROP_MARGIN`` under the estimate is looked
     at again on the worker, and believed when it stays that low. With no
     estimate yet, an unreadable count refills once.
-    *tier* says whether the strong or the normal potions count; its level is
-    read again at each check.
+    *tier* says whether the strong or the normal potions count; a check never
+    changes that, only the shop does.
     """
     if config is None or grab is None:
         return None
@@ -107,7 +107,7 @@ def supplies_low(
         return grab() if shot is None else shot
 
     reader = CapReader(frame) if config.cap_below > 0 else None
-    strong = None if tier is None else (lambda: tier.strong)
+    strong = None if tier is None else tier.strong_for
     counter = PotionCounter(frame, strong=strong) if len(checks) > (reader is not None) else None
 
     def low(shot: np.ndarray | None = None, unread_low: bool = True) -> bool:
@@ -139,8 +139,6 @@ def supplies_low(
         if reader is not None:
             got["refill.cap_below"] = (reader.cap(), reader.crop)
         if counter is not None:
-            if tier is not None:
-                tier.refresh()
             counts = counter.counts()
             needed = [_kind(field) for field, name, _ in checks if name != "cap"]
             # On the cavebot's worker only (a frame was given): one look that

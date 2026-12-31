@@ -395,7 +395,7 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> None:
         config.strong_mana_hotkey,
         config.strong_potion_level,
     )
-    counter = PotionCounter(lambda: shot, strong=lambda: tier.strong)
+    counter = PotionCounter(lambda: shot, strong=lambda _kind: tier.strong)
     counts = counter.counts()
     refill = config.refill
     for kind in ("health", "mana"):

@@ -803,7 +803,12 @@ def build_modules(
         m.potion_tier = prev.potion_tier  # keeps the level it read
     if m.potion_tier is None:
         from moonlight.core.potion_tier import PotionTier
+        from moonlight.perception.potions import PotionCounter
         from moonlight.perception.stamina import LevelReader
+
+        def stock(strong: bool) -> dict[str, int | None]:
+            assert screen_grab is not None  # without one the level never reads
+            return PotionCounter(screen_grab, strong=lambda _kind: strong).counts()
 
         m.potion_tier = PotionTier(
             None if screen_grab is None else LevelReader(screen_grab).level,
@@ -811,6 +816,7 @@ def build_modules(
             config.strong_mana_hotkey,
             config.strong_potion_level,
             clock=clock or time.monotonic,
+            stock=stock,
         )
     tier = m.potion_tier
     if prev is not None:
@@ -917,7 +923,7 @@ def build_modules(
             from moonlight.perception.stamina import LevelReader, StaminaReader
 
             readers = ScriptReaders(
-                potion_counts=PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
+                potion_counts=PotionCounter(screen_grab, strong=tier.strong_for).counts,
                 stamina=StaminaReader(screen_grab).minutes,
                 level=LevelReader(screen_grab).level,
                 free_cap=CapReader(screen_grab).cap,
@@ -1013,7 +1019,7 @@ def build_modules(
                 ),
                 potion_counts=None
                 if screen_grab is None
-                else PotionCounter(screen_grab, strong=lambda: tier.strong).counts,
+                else PotionCounter(screen_grab, strong=tier.strong_for).counts,
                 potions_needed=None
                 if config.refill is None
                 else {

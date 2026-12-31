@@ -85,10 +85,10 @@ wired into ``loop.py`` as ``move_provider=lambda _s: bot.is_active()`` and
   which the jump clears); otherwise it goes on to the next waypoint. The
   town trip is a section behind a label that ends in a ``goto`` back to
   the hunt.
-* **say / key**: ``say`` presses Enter
-  (opens the chat box), types its label, presses Enter (sends it, closes the
-  box), so the chat stays off for WASD; ``key`` presses its label as a
-  hotkey. One key per tick (a key the wire limiter drops is sent again),
+* **say / key**: ``say`` turns the chat on with its button, types its label,
+  presses Enter and turns the chat off again for WASD (:func:`say_steps`);
+  with no screen to look at, Enter opens the chat. ``key`` presses its label
+  as a hotkey. One key per tick (a key the wire limiter drops is sent again),
   then the route holds 1 s so NPC answers and windows land.
 * **wait**: holds the route for its label's seconds.
 * **finddepo**: once its tile is in view it finds the depot lockers in the
@@ -173,7 +173,7 @@ from moonlight.cavebot.route import (
     npc_talk,
     walked_tiles,
 )
-from moonlight.cavebot.route_plan import TOWN_ACTIONS, FloorMap
+from moonlight.cavebot.route_plan import TOWN_ACTIONS, FloorChange, FloorMap
 from moonlight.cavebot.town import (
     STASH,
     TRADE,
@@ -361,7 +361,9 @@ _SHOP_REDOS = 2
 #: Reads of the potion counts after a ``trade`` (one a second) before it goes on unread.
 _COUNT_READS = 3
 #: Free capacity (oz) a ``trade`` keeps for the loot.
-LOOT_ROOM = 100
+LOOT_ROOM = 250
+#: The same when the potions were too few to hunt with and are bought again.
+_LOOT_ROOM_FEW = 100
 #: Shopping trips the gold must last for, else a warning; the least a trip counts as.
 LOW_GOLD_TRIPS = 5
 MIN_TRIP_COST = 5000
@@ -456,6 +458,19 @@ def talk_steps(npc_tab_hotkey: str, lines: tuple[str, ...]) -> list[TalkStep]:
         steps += say_keys(line)[1:]  # the chat is on: no Enter to open it
         steps.append(random.uniform(*_NPC_PAUSE.get(line, _NPC_PAUSE_OTHER)))
     return [*steps, False]
+
+
+def say_steps(text: str, npc_tab_hotkey: str, *, more: bool) -> list[TalkStep]:
+    """A ``say`` waypoint's talk: the chat on with its button, *text*, the chat off
+    unless a ``say`` follows (*more*). A greeting opens the NPCs tab first.
+
+    Never the Enter key to open it: with that client hotkey gone the letters walked
+    the character about in front of Tony and he heard nothing (2026-12-31).
+    """
+    greets = text.strip().lower() == "hi"
+    steps: list[TalkStep] = [False, npc_tab_hotkey] if greets else []
+    steps += [True, *say_keys(text)[1:], random.uniform(*_NPC_PAUSE.get(text, _NPC_PAUSE_OTHER))]
+    return steps if more else [*steps, False]
 
 
 # doc: docs/prs/depot.md#trade-waypoint
@@ -1803,7 +1818,8 @@ class Cavebot:
                 self._sends_done, self._hand_done_at = 0, None
                 self._advance()
             return
-        if wp.action in ("bank", "trade"):
+        sees = (self._screen_grab or self._frames) is not None
+        if wp.action in ("bank", "trade") or (wp.action == "say" and sees):
             self._talk_step(wp, now)
             return
         if self._hand_done_at is None:
@@ -1849,12 +1865,13 @@ class Cavebot:
             if wp.action == "trade":
                 self._buying = self._buy_list()
                 self._rows_bought, self._bought = set(), None
-            self._talk = (
-                trade_steps(self._buying, self._npc_tab_hotkey)
-                if wp.action == "trade"
-                # doc: docs/prs/random-delays.md#one-bank-round
-                else talk_steps(self._npc_tab_hotkey, ("hi", "deposit all", "yes"))
-            )
+                self._talk = trade_steps(self._buying, self._npc_tab_hotkey)
+            elif wp.action == "say":
+                following = self.route.waypoints[self.route.current + 1 :][:1]
+                more = any(w.action == "say" for w in following)
+                self._talk = say_steps(wp.label, self._npc_tab_hotkey, more=more)
+            else:  # doc: docs/prs/random-delays.md#one-bank-round
+                self._talk = talk_steps(self._npc_tab_hotkey, ("hi", "deposit all", "yes"))
             self._talk_since, self._talk_wait = now, float("-inf")
         if now - self._talk_since >= _TALK_ALARM and self.alarm != wp.action:
             logger.warning("cavebot: %s: no success for 3 min, still trying", wp.action)
@@ -2005,20 +2022,22 @@ class Cavebot:
 
         Buying 80 % and then 50 % of the rest left 30 oz: the bot turned back
         after one round (Forest Fury 2026-12-29 11:32). With too few potions
-        to hunt and little room the row's own percent stands.
+        to hunt and little room the row's own percent stands. 100 oz were full
+        after the first fights (Yalahar Arena 2026-12-31: 6 oz left).
         """
         few = any(
             (n := counts.get(kind)) is None or n <= need
             for kind, need in self._potions_needed.items()
         )
         cap = self._free_cap() if percent and self._free_cap is not None else None
-        if not cap or (few and cap <= 2 * LOOT_ROOM):
+        if not cap or (few and cap <= 2 * _LOOT_ROOM_FEW):
             return percent
-        room = percent * max(0, cap - LOOT_ROOM) / cap
+        keep = _LOOT_ROOM_FEW if few and self._shop_redos else LOOT_ROOM
+        room = percent * max(0, cap - keep) / cap
         if round(room) < percent:
             logger.info(
                 "cavebot: trade: %d oz free, %d kept for loot: %d%% instead of %d%%",
-                cap, LOOT_ROOM, round(room), percent,
+                cap, keep, round(room), percent,
             )  # fmt: skip
         return room
 
@@ -2044,11 +2063,10 @@ class Cavebot:
         return True
 
     def _buy_list(self) -> list[tuple[str, int]]:
-        """The route's buy list with the potions of the character's level."""
+        """The route's buy list with the potions the character drinks now."""
         tier = self._potion_tier
         if tier is None:
             return list(self.route.buy)
-        tier.refresh(forget=True)  # another account may be playing now
         return [(tier.item(item), percent) for item, percent in self.route.buy]
 
     # doc: docs/prs/depot.md#trade-waypoint
@@ -2245,8 +2263,29 @@ class Cavebot:
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
+            if self._took_stairs_beside(old, target, pos):
+                logger.info("cavebot: walked onto the stairs beside %s,%s,%s", *target)
+                return
             logger.info("cavebot: tile %s,%s,%s moved the player, avoiding it", *target)
             self._jumped.add(target)
+
+    def _took_stairs_beside(
+        self, old: Position, target: tuple[int, int, int], pos: Position
+    ) -> bool:
+        """The map's stairs next to *old* lead to *pos*: they moved the player, not *target*.
+
+        2026-12-31: blamed for them, the only gap in a wall was avoided from then on.
+        """
+        cost = self._cost_map
+        if pos.z == old.z or cost is None or cost.empty or cost.floor_change(*target):
+            return False
+        near = range(-_JUMP_TILES, _JUMP_TILES + 1)
+        return any(
+            change.to[2] == pos.z and max(abs(change.to[0] - pos.x), abs(change.to[1] - pos.y)) <= 1
+            for dx in near
+            for dy in near
+            for change in self._floor_changes(old.x + dx, old.y + dy, old.z)
+        )
 
     def _danger_tiles(self) -> set[tuple[int, int, int]]:
         """Tiles that change the floor or teleport: stairs, holes, step targets, learned jumps."""
@@ -2673,6 +2712,15 @@ class Cavebot:
         if locker is not None and pos is not None and locker[2] == pos.z:
             self._clicker.request(self._tile_pixel(locker[:2], pos), side=ClickSide.RIGHT)
 
+    def locker_pixel(self) -> tuple[int, int] | None:
+        """Frame pixel of the locker he stands at; None away from the picked one."""
+        locker, pos = self.depot_locker, self._last_pos
+        if locker is None or pos is None or locker[2] != pos.z:
+            return None
+        if max(abs(locker[0] - pos.x), abs(locker[1] - pos.y)) > 1:
+            return None
+        return self._tile_pixel(locker[:2], pos)
+
     def _next_deposit(self) -> bool:
         """``deposit``: start the drag of the next listed item seen right of the
         game window onto the stash. False when the deposit is done: no item
@@ -3027,13 +3075,15 @@ class Cavebot:
 
     def _floor_ways(self, x: int, y: int, z: int) -> set[int]:
         """Which ways (1 down, -1 up) the map shows the floor change at x,y,z going."""
+        return {(c.to[2] > z) - (c.to[2] < z) for c in self._floor_changes(x, y, z)}
+
+    def _floor_changes(self, x: int, y: int, z: int) -> tuple[FloorChange, ...]:
+        """The floor changes the map shows at x,y,z (needs a cost map)."""
         if self._floor_map is None or self._floor_map.cost is not self._cost_map:
             assert self._cost_map is not None
             known_to = {spot: to_z for (spot, _kind), to_z in load_confirmed().items()}
             self._floor_map = FloorMap(self._cost_map, {}, known_to=known_to)
-        return {
-            (c.to[2] > z) - (c.to[2] < z) for c in self._floor_map.changes_at(x, y, z)
-        }  # fmt: skip
+        return self._floor_map.changes_at(x, y, z)
 
     def _retry_if_idle(self, now: float, command: Callable[[], None]) -> None:
         """Send *command* first time, then only after standing still a while."""
@@ -3264,7 +3314,7 @@ class Cavebot:
         """
         assert self._input is not None  # checked in __init__
         key = WALK_KEYS[step]
-        if self._onto_exact_tile():
+        if self._onto_exact_tile() or self._stairs_after(step):
             # A held key walked one tile past a rope spot and back, and the
             # rope used mid-walk failed (2026-11-26): a tap stops on the tile.
             # A tap mid-step is dropped: the key retry taps again.
@@ -3275,6 +3325,16 @@ class Cavebot:
             self.release_walk_key()
         self._input.hold_combo(key)
         self._held_walk_key = key
+
+    def _stairs_after(self, step: tuple[int, int]) -> bool:
+        """One tile too far with a held key would be onto a floor change (2026-12-31)."""
+        if self._target is None:
+            return False
+        x, y, z = self._target
+        beyond = (x + step[0], y + step[1], z)
+        cost = self._cost_map
+        shown = cost is not None and not cost.empty and cost.floor_change(*beyond)
+        return shown or beyond in self._danger_tiles()
 
     def _onto_exact_tile(self) -> bool:
         """The step under way ends on a waypoint to stop exactly on (stand, rope, stairs...)."""
