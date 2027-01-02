@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from moonlight.core.state import Monster, Position, WorldState
 from moonlight.hardware.input import FakeInput
 from moonlight.targeting.attack_hotkeys import AttackHotkeys, AttackPress, PremiumAttack
@@ -170,6 +172,21 @@ def test_a_spell_waits_out_its_own_cooldown_and_the_next_one_goes() -> None:
     assert after is not None and after.hotkey == "F6"
     again = keys.decide(state, row, 4.5)  # F5 ready again (random spread only longer: < 4.4 s)
     assert again is not None and again.hotkey == "F5"
+
+
+def test_the_area_key_is_never_late_for_its_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-31: two random 2 s waits, the single-target key went with two monsters near."""
+    monkeypatch.setattr("moonlight.core.random_delay.RANDOM_DELAY_SPREAD", 0.1)
+    area = AreaRule("F5", minimum_monsters=2, cooldown_ms=2000)
+    keys = AttackHotkeys(TargetingConfig(area_rules=(area,), attack_cooldown_ms=2000))
+    row, inp = MonsterRow(hotkey="F6", cooldown_ms=2000), FakeInput()
+    for tick in range(4000):
+        now = tick * 0.05
+        if tick % 70 == 0:
+            keys.new_target()
+        if (press := keys.decide(state(AROUND[:2]), row, now)) is not None:
+            keys.send(press.hotkey, inp, now)
+    assert len(inp.sent_lines) > 80 and set(inp.sent_lines) == {"K F5"}
 
 
 def test_a_press_the_rate_limit_drops_starts_no_cooldown() -> None:

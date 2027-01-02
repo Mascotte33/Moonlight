@@ -263,6 +263,33 @@ def test_lone_stuck_target_asks_for_a_pause() -> None:
     assert targeting.decide(s, 4.1) is None  # the watch starts over
 
 
+@pytest.mark.parametrize(
+    ("square", "hps"), [((6, 5), (17.0,)), (None, (19.0,))], ids=["red square", "same hp"]
+)
+def test_a_lone_target_next_to_the_player_is_fought_on(
+    square: tuple[int, int] | None, hps: tuple[float, ...]
+) -> None:
+    """2026-12-31: a few misses on a bat at 17 % turned targeting off for 5 s."""
+    targeting = rows()
+    s = stuck_state(((6, 5),), hp=17.0)
+    s.monsters = s.monsters[:1]
+    s.target_square_slot, s.creature_hp_percents = square, hps
+    targeting.decide(s, 0.0)
+    assert all(targeting.decide(s, t) is None for t in (4.0, 8.0, 19.9))
+    action = targeting.decide(s, 20.0)  # nothing hits it: give it up after all
+    assert action is not None and action.kind == "pause"
+
+
+def test_a_lone_far_target_with_another_creature_beside_still_pauses() -> None:
+    targeting = rows()
+    s = stuck_state(((6, 5), (10, 5)), hp=17.0)
+    s.monsters = s.monsters[:1]
+    s.creature_hp_percents = (100.0, 17.0)
+    targeting.decide(s, 0.0)
+    action = targeting.decide(s, 4.0)
+    assert action is not None and action.kind == "pause"
+
+
 def test_no_creature_slot_means_no_step() -> None:
     targeting = rows()
     for slots in ((), ((7, 4), (8, 5))):  # none, or only adjacent ones

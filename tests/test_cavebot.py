@@ -457,7 +457,7 @@ def test_potions_are_counted_after_a_fight_and_the_bot_leaves_when_low(low: bool
     assert sim.route.current == (4 if low else 2)
 
 
-def test_low_potions_in_an_endless_fight_send_the_bot_past_the_monsters() -> None:
+def test_low_potions_in_an_endless_fight_send_the_bot_home_with_targeting_on() -> None:
     """2026-12-31: 81 health potions down to 6 in one fight, no check on the way."""
     wps = [
         walk(150, 100),
@@ -483,20 +483,14 @@ def test_low_potions_in_an_endless_fight_send_the_bot_past_the_monsters() -> Non
             time.sleep(0.0005)  # the count runs on its worker
 
     fight(30)
-    assert not sim.bot.leaving
+    assert not sim.bot.refill_now
     low[0] = True
     fight(45)
-    assert sim.bot.leaving and sim.bot.refill_now
-    sim.bot.walk_past_monsters = sim.bot.leaving  # as the loop does
-    assert sim.bot.holds_attacks()
-    sim.bot.stuck_on_creatures = True
-    assert not sim.bot.holds_attacks()  # what blocks the way is fought
-    sim.bot.stuck_on_creatures = False
+    assert sim.bot.refill_now
+    assert not sim.bot.holds_attacks()
     sim.pos = Position(150, 100, 7)
     _step_until(sim, lambda: sim.route.current == 4)
-    assert sim.bot.leaving  # past the check too, all the way through the spawn
-    sim.route.current = 5
-    assert not sim.bot.leaving  # the depot
+    assert not sim.bot.holds_attacks()  # past the check too, all the way out
 
 
 def test_label_goto_and_say_with_a_tile_wait_for_the_bot_to_stand_there() -> None:
@@ -724,6 +718,28 @@ def test_a_step_that_teleports_far_re_anchors_the_position_at_the_next_waypoint(
     sim.step(0.6)
     assert sim.route.current == 1
     assert sim.state.position_hint == Position(1600, 900, 7)
+
+
+def test_a_far_teleport_a_step_early_goes_on_at_the_landing() -> None:
+    """Middle Spike 2027-01-02 14:22: the teleporter took the player while the route stood
+    at its step. The count had the old x, y on floor 11, a far later waypoint was near
+    them, and the bot gave the route up and stood at the landing for good."""
+    wps = [
+        Waypoint(100, 101, 8, "stand"),
+        Waypoint(100, 101, 8, "step", "w"),
+        walk(1600, 900, 11),
+        *[walk(1600 + n, 900, 11) for n in range(1, 30)],
+        Waypoint(105, 107, 11, "stairs"),
+        walk(105, 107, 10),
+    ]
+    sim = Sim(wps, Position(100, 101, 8), walk_keys=True)
+    sim.bot.start()
+    sim.step()
+    assert sim.route.current == 1
+    sim.pos = Position(100, 101, 11)
+    sim.step(0.05)
+    assert sim.route.current == 2
+    assert sim.state.position_hint == Position(1600, 900, 11)
 
 
 def test_stairs_before_a_long_walk_keep_the_position() -> None:
@@ -1545,7 +1561,7 @@ _RING = [(6, 4), (7, 4), (8, 4), (6, 5), (8, 5), (6, 6), (7, 6), (8, 6)]
 def _creature_sim(monkeypatch: pytest.MonkeyPatch, slots: list[tuple[int, int]]) -> Sim:
     """Keys mode, waypoint below, *slots* show up after the first step and block it."""
     seen: list[tuple[int, int]] = []
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: seen)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: seen)
     sim = Sim(
         [walk(100, 104)],
         Position(100, 100, 7),
@@ -1570,7 +1586,7 @@ def test_walk_keys_plan_again_when_a_creature_moves_into_the_way(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[tuple[int, int]] = []
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: seen)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: seen)
     sim = Sim(
         [walk(100, 104)],
         Position(100, 100, 7),
@@ -1621,7 +1637,7 @@ def test_walk_keys_stuck_when_creatures_close_every_way(monkeypatch: pytest.Monk
     assert sim.bot.stuck_on_creatures
     assert len(pressed(sim)) == n
     slots = [(6, 5)]  # the others died: the tile below is free again
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: slots)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: slots)
     for _ in range(_BLOCK_STEPS):
         sim.step()
     assert not sim.bot.stuck_on_creatures
@@ -1647,7 +1663,7 @@ def test_walk_keys_fight_through_instead_of_a_long_detour(
     tile[100, 100:121] = tile[100:105, 120] = tile[104, 100:121] = 100  # a long loop around
     cv2.imwrite(str(tmp_path / "0_0_7.png"), tile)
     seen = [(7, 6)]
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: seen)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: seen)
     sim = Sim(
         [walk(100, 104)],
         Position(100, 100, 7),
@@ -1673,7 +1689,7 @@ def test_walk_keys_fight_through_instead_of_a_long_detour(
 
 def _seeing_sim(monkeypatch: pytest.MonkeyPatch, slots: list[tuple[int, int]]) -> Sim:
     """Keys mode, waypoint below, the scan sees *slots* from the first tick, Rats listed."""
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: slots)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: slots)
     sim = Sim(
         [walk(100, 104)],
         Position(100, 100, 7),
@@ -1723,7 +1739,7 @@ def test_walk_keys_ignore_the_scrolling_view_right_after_a_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slots = [(6, 5)]  # a creature left of the player, the waypoint further left
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: slots)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: slots)
     sim = Sim(
         [walk(96, 100)],
         Position(100, 100, 7),
@@ -1863,7 +1879,7 @@ def _depot_sim(monkeypatch: pytest.MonkeyPatch, lockers: set[tuple[int, int]]) -
 
     seen: dict[str, set[tuple[int, int]]] = {"creatures": set()}
     monkeypatch.setattr(cb, "find_lockers", lambda frame, grid: lockers)
-    monkeypatch.setattr(cb, "find_creatures", lambda frame, grid: sorted(seen["creatures"]))
+    monkeypatch.setattr(cb, "find_creatures", lambda frame, grid, *_: sorted(seen["creatures"]))
     frame = np.zeros((10, 10, 3), np.uint8)
     sim = Sim([Waypoint(100, 100, 7, "finddepo"), walk(120, 100)], Position(100, 100, 7),
               frames=lambda: frame)  # fmt: skip
@@ -2442,6 +2458,27 @@ def test_potions_bought_again_for_the_hunt_take_the_loots_room(
     assert sim.bot._with_loot_room(60, counts, "health") == pytest.approx(40)
 
 
+def test_a_route_sets_its_own_loot_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = _shop(
+        monkeypatch, lambda buys: 40 + 10 * buys, potions_needed={"mana": 60}, free_cap=lambda: 500
+    )
+    counts: dict[str, int | None] = {"mana": 200}
+    assert sim.bot._with_loot_room(100, counts) == pytest.approx(50)  # 250 of 500 oz
+    sim.bot.route.loot_room = 100
+    assert sim.bot._with_loot_room(100, counts) == pytest.approx(80)  # 400 of 500 oz
+    sim.bot.route.loot_room, sim.bot._shop_redos = 50, 1
+    assert sim.bot._with_loot_room(100, {"mana": 40}) == pytest.approx(90)  # never more than 50
+
+
+def test_route_file_loot_room() -> None:
+    raw: dict[str, Any] = {"name": "r", "waypoints": [{"x": 1, "y": 1, "z": 7}]}
+    assert RouteFileLoader.parse(raw).loot_room is None
+    assert RouteFileLoader.parse({**raw, "loot_room": 100}).loot_room == 100
+    for bad in (-1, 1.5, True, "100"):
+        with pytest.raises(RouteError, match="loot_room"):
+            RouteFileLoader.parse({**raw, "loot_room": bad})
+
+
 def test_a_buy_row_knows_its_potion_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = _shop(monkeypatch, lambda buys: 100, potions_needed={"mana": 60})
     sim.bot._talk = [
@@ -2613,7 +2650,7 @@ def _echo_sim(
     **kw: Any,
 ) -> Sim:
     """Keys mode at 100,100,7 (slot (7, 5)); the scan sees triggers on *echo_slots*."""
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: [])
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: [])
     monkeypatch.setattr("moonlight.cavebot.echo_raids.find_echo_raids", lambda _f, _g: echo_slots)
     shots = Path(tempfile.mkdtemp()) / "echo_raids"
     monkeypatch.setattr("moonlight.cavebot.echo_raids.ECHO_RAID_SHOTS_DIR", shots)
@@ -2787,7 +2824,7 @@ def test_walked_tiles_with_two_waypoints_on_one_tile() -> None:
 def test_walk_keys_fight_an_ignored_creature_on_the_exact_tile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: [(7, 6)])
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: [(7, 6)])
     sim = Sim(
         [Waypoint(100, 101, 7, "stand")],
         Position(100, 100, 7),
@@ -3520,7 +3557,7 @@ def test_walk_keys_keep_the_way_when_a_creature_moves_off_it(
     # Owner 2026-12-04: in a busy depot every player's step planned the way again
     # and the character went up, down, up between two rows.
     seen: list[tuple[int, int]] = []
-    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g: seen)
+    monkeypatch.setattr("moonlight.cavebot.cavebot.find_creatures", lambda _f, _g, *_: seen)
     sim = Sim(
         [walk(104, 100)],
         Position(100, 100, 7),
@@ -3719,3 +3756,154 @@ def test_no_purchase_when_the_gear_keeps_the_bot_from_hunting(
     sim = _shop(monkeypatch, lambda buys: 100 + buys, empty_slots=lambda: ("weapon",))
     run_until(sim, 40)
     assert sim.bot.leave_game is not None and sim.bot.potions_bought_at is None
+
+
+def _cost_map(tmp_path: Path, wall: set[tuple[int, int]] | None = None) -> CostMap:
+    """Open ground at x, y 0-255 on floor 7, but for *wall*."""
+    image = np.full((256, 256, 3), 120, np.uint8)
+    for x, y in wall or ():
+        image[y, x] = (0, 255, 255)
+    (tmp_path / "cost").mkdir()
+    cv2.imwrite(str(tmp_path / "cost" / "0_0_7.png"), image)
+    return CostMap(tmp_path / "cost")
+
+
+def test_a_turn_walked_past_is_not_walked_back_to(tmp_path: Path) -> None:
+    """Svargrond 2027-01-02 13:21:39: a slow tick carried the player past the turn at a
+    waypoint; the bot stepped back to it and turned again."""
+    wps = [walk(102, 103), walk(102, 90)]
+    sim = Sim(wps, Position(100, 104, 7), walk_keys=True, cost_map=_cost_map(tmp_path))
+    sim.bot.start()
+    sim.step()
+    sim.pos = Position(100, 103, 7)
+    sim.step()
+    sim.pos = Position(100, 102, 7)  # the turn was a tile before
+    sim.step()
+    assert sim.reached == [0] and sim.route.current == 1
+    assert pressed(sim)[-1] != "s"
+
+
+def test_a_waypoint_the_way_leads_back_to_is_still_walked_to(tmp_path: Path) -> None:
+    """Past the gap in the wall, the only way on: no skip, back to the gap."""
+    wall = {(x, 99) for x in range(80, 121) if x != 101}
+    wps = [walk(101, 101), walk(101, 90)]
+    sim = Sim(wps, Position(102, 103, 7), walk_keys=True, cost_map=_cost_map(tmp_path, wall))
+    bot = sim.bot
+    assert not bot._passed(Position(101, 103, 7), 0)
+    assert bot._passed(Position(101, 100, 7), 0)
+
+
+@pytest.mark.parametrize("action", ["stairs", "stand", "check"])
+def test_only_plain_walking_is_skipped_as_passed(tmp_path: Path, action: str) -> None:
+    label = "town" if action == "check" else ""
+    wps = [walk(102, 103), Waypoint(102, 90, 7, action, label), Waypoint(0, 0, 0, "label", "town")]
+    sim = Sim(wps, Position(100, 102, 7), walk_keys=True, cost_map=_cost_map(tmp_path))
+    assert not sim.bot._passed(Position(100, 102, 7), 0)
+
+
+def test_a_restart_does_not_walk_back_to_the_waypoint_it_reached_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each timed recalibration went on from the last waypoint reached, behind him."""
+    monkeypatch.setattr("moonlight.cavebot.cavebot._load_progress", lambda: {"test": 0})
+    wps = [walk(100, 100), walk(110, 100), walk(110, 110)]
+    sim = Sim(wps, Position(103, 100, 7), walk_keys=True, cost_map=_cost_map(tmp_path))
+    sim.bot.start(nearest=True)
+    assert sim.route.current == 1
+
+
+def test_a_late_tick_is_no_teleport() -> None:
+    """2027-01-02 13:24:02: 1.8 s without a tick, the held key walked six tiles on and
+    the floor tile was avoided from then on as a teleport."""
+    sim = Sim([walk(130, 100)], Position(100, 100, 7), walk_keys=True)
+    sim.bot.start()
+    sim.step()
+    sim.pos = Position(106, 100, 7)
+    sim.step(1.8)
+    assert sim.bot._jumped == set()
+    sim.pos = Position(112, 100, 7)  # as far in one short tick: a teleport
+    sim.step()
+    assert sim.bot._jumped == {(107, 100, 7)}
+
+
+def test_a_check_without_a_tile_is_read_on_the_way_and_holds_no_tick() -> None:
+    """Middle Spike 2026-12-31: every check held the tick 0.4 s at its turn, a walk
+    key down. Read before the turn, and waited for when it is not done there."""
+    wps = [
+        walk(120, 100),
+        Waypoint(0, 0, 0, "check", "town"),
+        walk(120, 110),
+        Waypoint(0, 0, 0, "label", "town"),
+        walk(100, 100),
+    ]
+    shot = np.zeros((4, 4, 3), np.uint8)
+    gate, seen = threading.Event(), []
+
+    def low(frame: np.ndarray) -> bool:
+        seen.append(threading.current_thread())
+        gate.wait(5)
+        return True
+
+    sim = Sim(
+        wps, Position(100, 100, 7), supplies_low=low, screen=lambda: shot, background=True,
+        walk_keys=True,
+    )  # fmt: skip
+    sim.bot.start()
+    sim.step()
+    assert seen == []  # still far
+    sim.pos = Position(113, 100, 7)
+    sim.step()
+    sim.pos = Position(119, 100, 7)
+    for _ in range(3):
+        sim.step()
+    assert sim.reached == [0] and sim.route.current == 1  # not read yet: waits
+    gate.set()
+    _step_until(sim, lambda: sim.route.current != 1)
+    assert sim.route.current == 4  # low: to town
+    assert len(seen) == 1 and seen[0] is not threading.main_thread()
+
+
+def test_a_low_read_from_a_passed_check_does_not_count_after_the_shop() -> None:
+    wps = [walk(120, 100), Waypoint(0, 0, 0, "check", "town"), Waypoint(0, 0, 0, "label", "town"),
+           walk(100, 100)]  # fmt: skip
+    shot = np.zeros((4, 4, 3), np.uint8)
+    sim = Sim(
+        wps, Position(115, 100, 7), supplies_low=lambda _f: True, screen=lambda: shot,
+        background=True, walk_keys=True,
+    )  # fmt: skip
+    sim.bot.start()
+    sim.step()
+    assert sim.bot._check_job is not None
+    sim.bot.refill_now = True
+    sim.pos = Position(119, 100, 7)
+    sim.step()
+    assert sim.route.current == 3 and sim.bot._check_job is None
+
+
+def test_a_creature_standing_still_does_not_change_the_way_mid_step() -> None:
+    """2027-01-02 13:26: down, up, down, up beside one standing creature: part of the
+    step was done on screen already, and the creature read a tile off."""
+    _, _, width, height = GAME
+    tw, th = width / 15, height / 11
+    slid = [0.0]
+    sim: Sim
+
+    def frames() -> np.ndarray:
+        out = np.full((GAME[1] + height, GAME[0] + width, 3), 90, np.uint8)
+        assert sim.pos is not None
+        for x, y, part in ((7.0, 5.0, 0.0), (112.0 - sim.pos.x, 106.0 - sim.pos.y, slid[0])):
+            left = GAME[0] + round((x + part) * tw) + 5
+            top = GAME[1] + round(y * th) - 10
+            out[top : top + 4, left : left + 31] = 0
+            out[top + 1 : top + 3, left + 1 : left + 30] = (0, 192, 0)
+        return out
+
+    sim = Sim([walk(110, 100)], Position(100, 100, 7), walk_keys=True, frames=frames)
+    sim.bot.start()
+    sim.step()
+    assert sim.bot._creatures == {(105, 101)}
+    for x, slid[0] in ((101, 0.65), (102, 0.3), (103, 0.05), (104, -0.2)):
+        sim.pos = Position(x, 100, 7)
+        sim.step()
+        assert sim.bot._creatures == {(105, 101)}
+    assert set(pressed(sim)) == {"d"}

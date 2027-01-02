@@ -17,6 +17,7 @@ import pytest
 import moonlight.cavebot.boat as boat
 import moonlight.cavebot.cavebot as cb
 from moonlight.cavebot import travel
+from moonlight.cavebot.npc_places import npc_places
 from moonlight.cavebot.recorder import waypoint_json
 from moonlight.cavebot.route import RouteError, RouteFileLoader, Waypoint
 from moonlight.cavebot.route_map import legs
@@ -421,6 +422,152 @@ def test_an_npc_on_the_other_side_of_a_wall_is_walked_round_to(
         if step.walk is not None:
             at[0] = _one_step(at[0], step.walk, free)
     pytest.fail("never got next to Norf")
+
+
+#: Sigurd's shop, the hall south of it and Etzel's room north of it, from 32618,31914,5.
+_SIGURD_SHOP = """
+..##################
+###..###..#......###
+.######...#.......##
+.##..##............#
+.....##...#........#
+.....###..#........#
+###########..#######
+#.######..#..##...##
+.######...#..##...##
+.######...#..#.....#
+.######......#.###.#
+.#######..#..#.###.#
+############.#######
+#..#######....######
+...##.........######
+..............######
+..............######
+...#..........######
+####################
+""".split()
+_SIGURD_PLACES = ((32629, 31923, 5), (32627, 31928, 5), (32628, 31917, 5))
+
+
+def _find_sigurd(
+    monkeypatch: pytest.MonkeyPatch,
+    sigurd: tuple[int, int, int],
+    places: tuple[tuple[int, int, int], ...],
+    start: tuple[int, int, int] = (32630, 31926, 5),
+) -> tuple[float, Position]:
+    """Seconds until he is talked to, and where the player stands then."""
+
+    def free(x: int, y: int, z: int) -> bool:
+        row, col = y - 31914, x - 32618
+        return z == 5 and 0 <= row < 19 and 0 <= col < 20 and _SIGURD_SHOP[row][col] == "."
+
+    at = [Position(*start)]
+
+    def read(*_: object) -> Future[boat.NameRead | None]:
+        slot = (sigurd[0] - at[0].x + PLAYER_SLOT[0], sigurd[1] - at[0].y + PLAYER_SLOT[1])
+        seen = 0 <= slot[0] <= 2 * PLAYER_SLOT[0] and 0 <= slot[1] <= 2 * PLAYER_SLOT[1]
+        done: Future[boat.NameRead | None] = Future()
+        done.set_result((slot, "Sigurd", 1.0) if seen else None)
+        return done
+
+    monkeypatch.setattr(boat, "read_names_later", read)
+    wp = Waypoint(*start, "trade", "Sigurd")
+    npc = TravelNpc("npc", "", "Sigurd", wp.x, wp.y, wp.z)
+    trip = boat.BoatTrip(npc, "", lines=("hi",), roam=True, places=places)
+    for tick in range(240):
+        step = trip.step(
+            wp, at[0], tick * 0.25,
+            settled=True, screen=lambda: np.zeros((1, 1, 3), np.uint8),
+            region=(0, 0, 1, 1), free=free,
+        )  # fmt: skip
+        assert not step.failed
+        if step.talk:
+            return tick * 0.25, at[0]
+        if step.walk is not None:
+            at[0] = _one_step(at[0], step.walk, free)
+    pytest.fail("Sigurd not found")
+
+
+@pytest.mark.parametrize(
+    "sigurd",
+    [
+        (32627, 31921, 5), (32626, 31924, 5), (32629, 31925, 5),
+        (32623, 31929, 5), (32628, 31931, 5), (32630, 31927, 5),
+        (32625, 31918, 5), (32626, 31919, 5),
+    ],
+)  # fmt: skip
+def test_sigurd_is_found_at_each_of_his_places(
+    monkeypatch: pytest.MonkeyPatch, sigurd: tuple[int, int, int]
+) -> None:
+    # Every sqm he was met on, 2026-12-30 and 31. In Etzel's room he was talked to over
+    # the wall from the shop.
+    took, at = _find_sigurd(monkeypatch, sigurd, _SIGURD_PLACES)
+    assert took <= 10
+    assert max(abs(at.x - sigurd[0]), abs(at.y - sigurd[1])) <= 3
+    assert sigurd[1] > 31919 or at.y <= 31919
+
+
+@pytest.mark.parametrize("sigurd", [(32627, 31921, 5), (32626, 31923, 5), (32620, 31931, 5)])
+def test_a_shop_npc_without_places_is_looked_for_around_the_waypoint(
+    monkeypatch: pytest.MonkeyPatch, sigurd: tuple[int, int, int]
+) -> None:
+    _, at = _find_sigurd(monkeypatch, sigurd, (), start=(32627, 31929, 5))
+    assert max(abs(at.x - sigurd[0]), abs(at.y - sigurd[1])) <= 3
+
+
+def test_a_missing_shop_npc_is_looked_for_at_each_place_in_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nobody: Future[boat.NameRead | None] = Future()
+    nobody.set_result(None)
+    monkeypatch.setattr(boat, "read_names_later", lambda *_: nobody)
+    wp, at = Waypoint(32630, 31926, 5, "trade", "Sigurd"), Position(32630, 31926, 5)
+    npc = TravelNpc("npc", "", "Sigurd", wp.x, wp.y, wp.z)
+    trip = boat.BoatTrip(npc, "", lines=("hi",), roam=True, places=_SIGURD_PLACES)
+    visits: list[tuple[int, int, int]] = []
+    for tick in range(80):
+        step = trip.step(
+            wp, at, tick * 0.25,
+            settled=True, screen=lambda: np.zeros((1, 1, 3), np.uint8),
+            region=(0, 0, 1, 1), free=lambda x, y, z: True,
+        )  # fmt: skip
+        if step.walk is not None:
+            at = Position(step.walk.x, step.walk.y, 5)
+            visits.append((at.x, at.y, at.z))
+    assert set(visits[:3]) == set(visits[3:6]) == set(_SIGURD_PLACES)
+    assert all(a != b for a, b in zip(visits, visits[1:], strict=False))
+
+
+def test_the_places_file_reads(tmp_path: Path) -> None:
+    assert set(npc_places("Sigurd")) == set(_SIGURD_PLACES)
+    assert npc_places("Nobody") == ()
+    broken = tmp_path / "places.csv"
+    broken.write_text("npc,place,x,y,z\nSigurd,shop,here,1,5\n")
+    assert npc_places("Sigurd", broken) == ()
+    assert npc_places("Sigurd", tmp_path / "none.csv") == ()
+
+
+def test_the_search_for_a_shop_npc_moves_on_and_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    nobody: Future[boat.NameRead | None] = Future()
+    nobody.set_result(None)
+    monkeypatch.setattr(boat, "read_names_later", lambda *_: nobody)
+    wp, here = Waypoint(100, 100, 7, "trade", "Sigurd"), Position(100, 100, 7)
+    trip = boat.BoatTrip(TravelNpc("npc", "", "Sigurd", 100, 100, 7), "", lines=("hi",), roam=True)
+    spots, failed_at = set(), None
+    for tick in range(300):  # the way is blocked: he never gets anywhere
+        step = trip.step(
+            wp, here, tick * 0.25,
+            settled=True, screen=lambda: np.zeros((1, 1, 3), np.uint8),
+            region=(0, 0, 1, 1), free=lambda x, y, z: True,
+        )  # fmt: skip
+        if step.failed:
+            failed_at = tick * 0.25
+            break
+        if step.walk is not None:
+            spots.add((step.walk.x, step.walk.y))
+            assert abs(step.walk.x - 100) <= PLAYER_SLOT[0]
+            assert abs(step.walk.y - 100) <= PLAYER_SLOT[1]
+    assert len(spots) >= 3 and failed_at == 60.0
 
 
 def _one_step(pos: Position, to: Waypoint, free: Callable[[int, int, int], bool]) -> Position:

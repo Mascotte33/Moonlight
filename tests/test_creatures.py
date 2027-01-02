@@ -202,3 +202,50 @@ def test_a_bar_at_the_edge_of_the_view_is_no_target(bar: tuple[int, int]) -> Non
     tracker = CreatureTracker()
     tracker.read(frame, VIEW)
     assert tracker.target_slot(frame, VIEW) is None
+
+
+@pytest.mark.parametrize("step", [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1)])
+@pytest.mark.parametrize("bar", [(33, -9), (8, -34)])  # bars sit differently per client size
+def test_a_standing_creature_stays_on_its_tile_through_a_step(
+    step: tuple[int, int], bar: tuple[int, int]
+) -> None:
+    """2027-01-02: it read a tile off in 10 of 13 looks, "moved", and the way flipped
+    between two rows."""
+    still = [(4, 3), (8, 7), (9, 5)]
+    for slid in range(8, 124, 8):  # px of 96 the view has moved: on into the next step
+        frame = _frame()
+        _bar(frame, 7 * 96 + bar[0], 5 * 96 + bar[1])  # the player's own
+        for col, row in ((9, 5), (4, 3), (8, 7)):
+            x, y = col * 96 - slid * step[0], row * 96 - slid * step[1]
+            _bar(frame, x + bar[0], y + bar[1])
+        assert find_creatures(frame, GRID, step, still) == still, slid
+        if slid <= 96:  # first seen in this step
+            assert find_creatures(frame, GRID, step) == still, slid
+
+
+def test_a_creature_that_walked_is_not_kept_on_its_known_tile() -> None:
+    frame = _frame()
+    _bar(frame, 7 * 96 + 33, 5 * 96 - 9)
+    _bar(frame, 10 * 96 + 33 - 48, 3 * 96 - 9)  # half a step right done
+    assert find_creatures(frame, GRID, (1, 0), [(10, 4)]) == [(10, 3)]
+
+
+def test_a_walk_just_begun_leaves_a_creature_on_its_tile() -> None:
+    """The view slides before the minimap shows the step: still "standing" then."""
+    frame = _frame()
+    _bar(frame, 7 * 96 + 8, 5 * 96 - 34)
+    _bar(frame, 9 * 96 + 8 - 34, 5 * 96 - 34)
+    assert find_creatures(frame, GRID) == [(9, 5)]
+
+
+def test_a_creature_sliding_into_the_players_tile_is_not_the_player() -> None:
+    frame = _frame()
+    _bar(frame, 7 * 96 + 8, 5 * 96 - 34)
+    _bar(frame, 8 * 96 + 8 - 60, 5 * 96 - 34)  # the next tile, most of a step right done
+    assert find_creatures(frame, GRID, (1, 0)) == [(8, 5)]
+
+
+def test_without_the_own_bar_a_step_reads_the_tiles_under_the_bars() -> None:
+    frame = _frame()
+    _bar(frame, 3 * 96 + 33, 2 * 96 - 9)
+    assert find_creatures(frame, GRID, (1, 0)) == [(3, 2)]

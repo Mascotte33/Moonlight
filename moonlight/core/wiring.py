@@ -890,6 +890,7 @@ def build_modules(
             clock=clock or time.monotonic,
             stock=stock,
         )
+        m.potion_tier.pick_ahead()
     tier = m.potion_tier
     if prev is not None:
         for name, keys in (

@@ -6,7 +6,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
+import moonlight.perception.corpses as corpses_module
 from moonlight.perception.corpses import Ring, RingWatch
 from tests.loot_ring_pictures import BLUE, paint_ring
 
@@ -99,3 +101,30 @@ def test_live_ring_is_found_and_the_campfire_is_not() -> None:
         frame[0:344, 196:688] = looks_stacked[top : top + 344]
         found = watch.rings(frame, top / 3440)
     assert found == [Ring((344, 147), 4)]
+
+
+def test_only_tiles_in_reach_are_scored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Svargrond 2027-01-02: ice is full of ring-blue specks, all 165 tiles were scored
+    and each look held the tick 60-100 ms: the walk overshot its turns and stepped back."""
+    rng = np.random.default_rng(0)
+    ice = frame()
+    for x, y in zip(rng.integers(0, 1436, 6000), rng.integers(0, 1052, 6000), strict=True):
+        ice[y : y + 2, x : x + 2] = BLUE
+    scored: list[int] = []
+    real = corpses_module.ring_shape
+
+    def counted(specks: np.ndarray, least: float) -> float:
+        scored.append(1)
+        return real(specks, least)
+
+    monkeypatch.setattr(corpses_module, "ring_shape", counted)
+    RingWatch(GRID).rings(ice, 0.0)
+    everywhere = len(scored)
+    scored.clear()
+    RingWatch(GRID, 2).rings(ice, 0.0)
+    assert everywhere > 100 and 0 < len(scored) <= 49
+
+
+def test_a_ring_at_the_edge_of_the_reach_is_found_and_one_beyond_is_not() -> None:
+    assert RingWatch(GRID, 2).rings(frame((480, 480, 0)), 0.0) == [Ring((528, 528), 2)]
+    assert RingWatch(GRID, 2).rings(frame((384, 480, 0)), 0.0) == []

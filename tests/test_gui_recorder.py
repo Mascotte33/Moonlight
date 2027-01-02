@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -203,3 +204,10 @@ def test_every_item_picture_is_offered_by_its_trade_name() -> None:
     names = item_names()
     assert {"mana potion", "strong mana potion", "great mana potion", "health potion"} <= set(names)
     assert all(item_picture(name).exists() for name in names)
+
+
+def test_saving_keeps_the_loot_room_set_in_the_file(tmp_path: Path) -> None:
+    path = save_route(tmp_path, "hunt", [Waypoint(1, 1, 7)])
+    path.write_text(json.dumps({**json.loads(path.read_text()), "loot_room": 100}))
+    save_route(tmp_path, "hunt", [Waypoint(2, 2, 7)])
+    assert RouteFileLoader.load(path).loot_room == 100

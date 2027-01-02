@@ -126,6 +126,11 @@ _KITE_CALM_SECONDS = 3.0
 
 #: Seconds targeting stays off after a lone target's HP stood still.
 PAUSE_SECONDS = 5.0
+#: Seconds of a still HP before a lone target next to the player is given up:
+#: a few misses are no reason to walk off (owner 2026-12-31, a bat at 17 %).
+BESIDE_STUCK_SECONDS = 20.0
+#: The battle list and the bar over a creature may read this many % apart.
+_SAME_HP = 3.0
 
 
 # doc: docs/prs/targeting.md#monster-rows
@@ -321,6 +326,17 @@ class TargetingAction:
     reason: str = ""
     creature_slot: tuple[int, int] = (0, 0)
     creature_tile: tuple[int, int, int] = (0, 0, 0)
+
+
+def _is_beside(state: WorldState, target: Monster) -> bool:
+    """Whether *target* stands next to the player: its red square, or a bar with its HP."""
+    square = state.target_square_slot
+    if square is not None:
+        return _distance(PLAYER_SLOT, square) <= 1
+    return any(
+        _distance(PLAYER_SLOT, slot) <= 1 and abs(hp - target.hp_percent) <= _SAME_HP
+        for slot, hp in zip(state.creature_slots, state.creature_hp_percents, strict=False)
+    )
 
 
 def _step_toward_creature(
@@ -625,10 +641,13 @@ class TargetingDecision:
             return None
         if stuck_for < self.config.unreachable_after_seconds:
             return None
+        alone = all(m.battle_list_row == selected.battle_list_row for m in candidates)
+        if alone and stuck_for < BESIDE_STUCK_SECONDS and _is_beside(state, selected):
+            return None
         self._watched_since = now
         name = selected.name or "?"
         logger.info("targeting: %s hp stuck at %.0f, %s", name, selected.hp_percent, _seen(state))
-        if all(m.battle_list_row == selected.battle_list_row for m in candidates):
+        if alone:
             self._watched = None
             reason = f"{name} hp stuck at {selected.hp_percent:.0f}, nothing else to attack"
             return TargetingAction("pause", selected.battle_list_row, reason=reason)

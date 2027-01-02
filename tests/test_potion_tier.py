@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import cv2
@@ -237,3 +238,32 @@ def test_the_strong_keys_are_offered_for_the_client() -> None:
     assert offered["ctrl+F3"] == "strong health potion"
     assert offered["ctrl+F4"] == "strong mana potion"
     assert "ctrl+F3" not in {k.combo for k in bot_keys(BotConfig.default())}
+
+
+def test_the_pick_at_a_start_runs_beside_the_tick() -> None:
+    """2027-01-02 13:24:01: the first potion held the tick 1.8 s, a walk key down."""
+    threads: list[threading.Thread] = []
+
+    def level() -> int:
+        threads.append(threading.current_thread())
+        return 50
+
+    t = tier(level)
+    t.pick_ahead()
+    t.pick_ahead()
+    assert t.hotkey("mana", "F4") == "ctrl+F4"
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
+def test_a_failed_pick_ahead_is_picked_in_the_tick() -> None:
+    answers: Iterator[Exception | int] = iter([RuntimeError("no screen"), 50])
+
+    def level() -> int:
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    t = tier(level)
+    t.pick_ahead()
+    assert t.hotkey("mana", "F4") == "ctrl+F4"

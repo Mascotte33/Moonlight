@@ -46,6 +46,17 @@ _SEARCH_TIMEOUT = 30.0
 #: The search for the captain waits within this many sqm of his home sqm (he
 #: wanders: at the view's edge he can be out of it, Thais 2026-11-26).
 _NEAR_HOME = 2
+#: A shop NPC walks about: seconds the bot looks from one sqm before it walks to
+#: another, the most it takes to get there, and the whole search (Sigurd stood at
+#: the back of his shop, off the view of the hall, Kazordoon 2026-12-31).
+_LOOK_FROM = 4.0
+_WALK_TO_LOOK = 8.0
+_ROAM_TIMEOUT = 60.0
+#: Seconds at each of his known places, and how near to it counts as in it.
+_LOOK_AT_PLACE = 2.0
+_IN_PLACE = 2
+#: He walks about within this many sqm of the waypoint's sqm.
+_ROAMS = 8
 #: Sqm from the captain's home sqm that count as sailed, wherever the trip landed.
 _SAILED_SQM = 30
 #: An NPC hears a talk from this many sqm: one behind a counter is talked to from
@@ -106,8 +117,26 @@ class BoatTrip:
     """One ``boat`` waypoint: the captain on its sqm, *destination* its label."""
 
     def __init__(
-        self, captain: TravelNpc, destination: str, lines: tuple[str, ...] | None = None
+        self,
+        captain: TravelNpc,
+        destination: str,
+        lines: tuple[str, ...] | None = None,
+        *,
+        roam: bool = False,
+        places: tuple[tuple[int, int, int], ...] = (),
     ) -> None:
+        #: The places he walks between (``data/npc_places.csv``), the ones looked at
+        #: (the latest last), and the one the player went into.
+        self._places = places
+        self._places_seen: list[tuple[int, int, int]] = []
+        self._in_place: tuple[int, int, int] | None = None
+        #: Walk about to look for him (a shop NPC), not wait near his sqm.
+        self._roam = roam
+        #: The sqm looked from so far, the one walked to, and until when it is that one.
+        self._looked_from: list[tuple[int, int, int]] = []
+        self._look_spot: tuple[int, int, int] | None = None
+        self._look_until = 0.0
+        self._look_arrived = False
         self.captain = captain
         self.destination = destination
         #: An ``npc`` waypoint's lines (no sailing after them); a boat says
@@ -176,12 +205,18 @@ class BoatTrip:
                 return BoatStep(failed=why, busy=True)
             return BoatStep(busy=True)
         dx, dy = wp.x - pos.x, wp.y - pos.y
-        if pos.z != wp.z or abs(dx) > PLAYER_SLOT[0] or abs(dy) > PLAYER_SLOT[1]:
+        searching = self._roam and self._since is not None
+        lost = pos.z != wp.z or (self._captain_tile is None and not searching)
+        if lost and (pos.z != wp.z or abs(dx) > PLAYER_SLOT[0] or abs(dy) > PLAYER_SLOT[1]):
             return BoatStep(walk=wp)  # walk until the captain's sqm is in view
         if self._since is None:
             self._since = now
             logger.info("cavebot: boat: looking for %s", self.captain.name)
         self._read(pos, now, settled, screen, region)
+        if self._captain_tile is None and self._roam:
+            if now - self._since >= _ROAM_TIMEOUT:
+                return BoatStep(failed=f"{self.captain.name} not found on screen", busy=True)
+            return BoatStep(walk=self._look_about(wp, pos, now, free), busy=True)
         if self._captain_tile is None:
             near = max(abs(dx), abs(dy)) <= _NEAR_HOME
             if not near and now - self._since < _SEARCH_TIMEOUT:
@@ -193,6 +228,11 @@ class BoatTrip:
             return BoatStep(busy=True)  # looking around is not being stuck
         cx, cy, cz = self._captain_tile
         away = max(abs(cx - pos.x), abs(cy - pos.y))
+        room = self._room_of(self._captain_tile, pos)
+        if room is not None and away > 1:
+            assert self._found_at is not None
+            if now - self._found_at < BOAT_TIMEOUT:
+                return BoatStep(walk=Waypoint(*room, "boat", self.destination))
         stand = self._stand(pos, free) if away > 1 and cz == pos.z else None
         if cz == pos.z and (
             away <= 1 or (stand is None and away <= _HEARS)
@@ -206,6 +246,85 @@ class BoatTrip:
         if stand is None:
             return BoatStep()  # every sqm around him taken: look again
         return BoatStep(walk=Waypoint(*stand, "boat", self.destination))
+
+    def _look_about(
+        self, wp: Waypoint, pos: Position, now: float, free: Callable[[int, int, int], bool]
+    ) -> Waypoint | None:
+        """Where to walk to look for him; None while the bot stands and looks."""
+        here = (pos.x, pos.y, pos.z)
+        if self._look_spot is None:
+            self._look_spot = self._next_place(pos) if self._places else here
+            self._look_until = now + _WALK_TO_LOOK
+        if here == self._look_spot and not self._look_arrived:
+            self._look_arrived = True
+            self._look_until = now + (_LOOK_AT_PLACE if self._places else _LOOK_FROM)
+        if now >= self._look_until:
+            self._looked_from.append(self._look_spot)
+            self._look_spot = (
+                self._next_place(pos) if self._places else self._next_look(wp, pos, free)
+            )
+            self._look_until, self._look_arrived = now + _WALK_TO_LOOK, False
+            logger.info(
+                "cavebot: %s not in view, looking from %s,%s",
+                self.captain.name,
+                *self._look_spot[:2],
+            )
+        return None if here == self._look_spot else Waypoint(*self._look_spot, "boat")
+
+    def _next_place(self, pos: Position) -> tuple[int, int, int]:
+        """His place looked at longest ago; of those not looked at yet, the nearest."""
+        place = min(
+            self._places,
+            key=lambda p: (
+                self._places_seen.index(p) if p in self._places_seen else -1,
+                _apart(p, (pos.x, pos.y, pos.z)),
+                p,
+            ),
+        )
+        if place in self._places_seen:
+            self._places_seen.remove(place)
+        self._places_seen.append(place)
+        return place
+
+    def _room_of(self, tile: tuple[int, int, int], pos: Position) -> tuple[int, int, int] | None:
+        """The place *tile* is at, while the player is not in it yet: seen over a wall he
+        was walked up to on the wrong side of it (Sigurd in Etzel's room, 2026-12-31)."""
+        if not self._places:
+            return None
+        room = min(self._places, key=lambda p: (_apart(p, tile), p))
+        if _apart(room, (pos.x, pos.y, pos.z)) <= _IN_PLACE:
+            self._in_place = room
+        return None if room == self._in_place else room
+
+    def _next_look(
+        self, wp: Waypoint, pos: Position, free: Callable[[int, int, int], bool]
+    ) -> tuple[int, int, int]:
+        """The sqm the player can walk to, *wp* in its view, that shows the most of
+        the floor around *wp* not seen yet, the nearest such; all seen: a new round."""
+        around = [
+            (x, y)
+            for x in range(wp.x - _ROAMS, wp.x + _ROAMS + 1)
+            for y in range(wp.y - _ROAMS, wp.y + _ROAMS + 1)
+            if free(x, y, wp.z)
+        ]
+
+        def shows(spot: tuple[int, int, int], tile: tuple[int, int]) -> bool:
+            dx, dy = abs(spot[0] - tile[0]), abs(spot[1] - tile[1])
+            return dx <= PLAYER_SLOT[0] and dy <= PLAYER_SLOT[1]
+
+        spots = [s for s in _walkable_in_view(pos, pos, free) if shows(s, (wp.x, wp.y))]
+        new = [t for t in around if not any(shows(s, t) for s in self._looked_from)]
+        if not any(shows(s, t) for s in spots for t in new):
+            self._looked_from = [(pos.x, pos.y, pos.z)]
+            new = [t for t in around if not shows(self._looked_from[0], t)]
+        return min(
+            spots,
+            key=lambda s: (
+                -sum(shows(s, t) for t in new),
+                max(abs(s[0] - pos.x), abs(s[1] - pos.y)),
+                s,
+            ),
+        )
 
     def _read(
         self,
@@ -261,6 +380,10 @@ class BoatTrip:
             (s for s, away in near.items() if away == best),
             key=lambda s: (max(abs(s[0] - pos.x), abs(s[1] - pos.y)), s),
         )
+
+
+def _apart(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
 def _walkable_in_view(

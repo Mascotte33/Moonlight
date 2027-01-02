@@ -16,8 +16,8 @@ Else the target row's ``hotkey`` fires, with its own mana minimum.
 
 Every key shares one ``attack_cooldown_ms``; a new target starts it fresh, so
 its first spell goes out as soon as the game takes one (``new_target``). A rule or row may also set
-its own ``cooldown_ms`` (spells differ): that key waits it out, new target or not,
-and the next rule that can fire goes instead. Mana is in points
+its own ``cooldown_ms`` (spells differ): longer than the shared one, that key waits
+it out, new target or not, and the next rule that can fire goes instead. Mana is in points
 (``mp_points``); unknown MP (0) is below any mana minimum.
 
 Hurt, healing comes first: at ``NO_ATTACK_HP`` percent or less no key goes unless
@@ -297,6 +297,8 @@ class AttackHotkeys:
         cooldown_ms = random_delay(self.config.attack_cooldown_ms, only_longer=True)
         self._ready_at, self._sent_at = now + cooldown_ms / 1000, now
         own = self._own_cooldown_ms(hotkey)
-        if own:
+        # Not longer than the shared one: that covers it. Two random waits side by side
+        # sent the single-target key while the area key was late (owner 2026-12-31).
+        if own > self.config.attack_cooldown_ms:
             self._key_ready[hotkey.lower()] = now + random_delay(own, only_longer=True) / 1000
         logger.info("attack hotkey: %s", hotkey)

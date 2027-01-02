@@ -528,3 +528,14 @@ def test_the_newest_pictures_stay_whatever_the_time_of_day(tmp_path: Path) -> No
         os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
     prune_pictures(tmp_path, 2)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["000001_ring.png", "150612_ring.png"]
+
+
+def test_a_flash_seen_once_holds_the_walk_only_a_moment() -> None:
+    """2027-01-02: 20 of 22 stops for a ring on the quest tour had no ring, 1-2 s each."""
+    clock = Clock()
+    looting = make_ring(clock, flash=True)
+    looting.ring_due(NEAR, WS)
+    assert looting.loot_first(WS)  # it may be one: hold
+    clock.t += RING_LOOTED_SECONDS + 0.05
+    looting.ring_due(NEAR, WS)
+    assert not looting.loot_first(WS)

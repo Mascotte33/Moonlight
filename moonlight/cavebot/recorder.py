@@ -169,6 +169,15 @@ def waypoint_json(wp: Waypoint) -> dict[str, object]:
     return {"x": wp.x, "y": wp.y, "z": wp.z, "action": wp.action}
 
 
+def _loot_room_on_disk(path: Path) -> object:
+    """The ``loot_room`` of the route file about to be written over, set by hand; or None."""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return old.get("loot_room") if isinstance(old, dict) else None
+
+
 def save_route(
     routes_dir: Path, name: str, waypoints: list[Waypoint], buy: Sequence[tuple[str, int]] = ()
 ) -> Path:
@@ -178,11 +187,13 @@ def save_route(
         RouteError: For a bad name or a route the bot would refuse.
     """
     path = route_path(routes_dir, name)
-    raw = {
+    raw: dict[str, object] = {
         "name": name,
         "waypoints": [waypoint_json(wp) for wp in waypoints],
         "buy": [{"item": item, "percent": percent} for item, percent in buy],
     }
+    if (room := _loot_room_on_disk(path)) is not None:
+        raw["loot_room"] = room
     RouteFileLoader.parse(raw)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(raw, indent=2), encoding="utf-8")

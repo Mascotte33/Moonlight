@@ -130,16 +130,26 @@ def slot_ring(grid: tuple[int, int, int, int], slot: tuple[int, int]) -> Ring:
 
 
 class RingWatch:
-    """Finds loot rings anywhere on the game grid."""
+    """Finds loot rings on the game grid, up to *farthest* tiles from the player.
 
-    def __init__(self, grid: tuple[int, int, int, int]) -> None:
+    Icy ground is full of ring-blue specks: a look at the whole grid took over
+    0.1 s in Svargrond, so every tick did, and the walk overshot its turns (2027-01-02).
+    """
+
+    def __init__(self, grid: tuple[int, int, int, int], farthest: int = FARTHEST) -> None:
         gx, gy, gw, gh = grid
         self._grid, self._tile_size = grid, (gw / _COLS, gh / _ROWS)
         self._box = (slice(gy, gy + gh), slice(gx, gx + gw))
         self._looked_at = float("-inf")
+        self._farthest = farthest
+        # One tile more is scored: a ring between two tiles belongs to the better one.
+        pc, pr = PLAYER_SLOT
+        near = farthest + 1
+        self._cols = range(max(0, pc - near), min(_COLS, pc + near + 1))
+        self._rows = range(max(0, pr - near), min(_ROWS, pr + near + 1))
 
     def rings(self, frame: np.ndarray, now: float) -> list[Ring]:
-        """Loot rings on the game grid, nearest first (*frame* is RGB)."""
+        """Loot rings in reach of the watch, nearest first (*frame* is RGB)."""
         if now - self._looked_at < GAP:
             return []
         self._looked_at = now
@@ -151,10 +161,10 @@ class RingWatch:
         # specks are matched (16 templates each; 165 tiles took ~30 ms a look).
         sums = cv2.integral(specks.view(np.uint8))
         scores = np.zeros((_ROWS, _COLS))
-        for row in range(_ROWS):
+        for row in self._rows:
             top, bottom = round(row * th), round(row * th + 2 * th)
             bottom = min(bottom, specks.shape[0])
-            for col in range(_COLS):
+            for col in self._cols:
                 left, right = round(col * tw), round(col * tw + 2 * tw)
                 right = min(right, specks.shape[1])
                 if (
@@ -172,4 +182,7 @@ class RingWatch:
             slot_ring(self._grid, (int(col), int(row)))
             for row, col in zip(*np.nonzero(is_ring), strict=True)
         ]
-        return sorted(found, key=lambda ring: ring.tiles_away)
+        return sorted(
+            (ring for ring in found if ring.tiles_away <= self._farthest),
+            key=lambda ring: ring.tiles_away,
+        )

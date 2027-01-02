@@ -48,6 +48,11 @@ LOOT_MARGIN = 10
 DROP_MARGIN = 30
 #: A count that does not read is looked at again this often, this many seconds apart.
 LOOKS_AGAIN = 3
+#: Seconds a count is good for after the bot started again: a timed recalibration
+#: forgot it, the next one did not read and he went home with 213 (2026-12-31 14:38).
+RECENT_SECONDS = 60.0
+#: Potion field -> (count, when), kept while the bot starts again.
+_RECENT: dict[str, tuple[int, float]] = {}
 LOOK_AGAIN_WAIT = 0.7
 
 
@@ -160,6 +165,10 @@ def supplies_low(
             n = got[field][0]
             if field != "refill.cap_below":
                 n = _cross_check(field, name, n, presses, known, refilling[0])
+                if n is None:
+                    n = _recent(field, name, presses)
+                else:
+                    _RECENT[field] = (n, time.monotonic())
             if n is None and field == "refill.cap_below":
                 logger.info("check: %s ? | continue", name)
             elif n is None and not unread_low:
@@ -189,6 +198,16 @@ def supplies_low(
 
 def _kind(field: str) -> str:
     return "health" if "health" in field else "mana"
+
+
+def _recent(field: str, name: str, presses: dict[str, int]) -> int | None:
+    """The count of a moment ago minus the potions drunk since the start, or None."""
+    count, at = _RECENT.get(field, (0, float("-inf")))
+    if time.monotonic() - at > RECENT_SECONDS:
+        return None
+    n = max(0, count - presses.get(_kind(field), 0))
+    logger.warning("check: %s does not read: going by %d, read before the restart", name, n)
+    return n
 
 
 def _cross_check(
