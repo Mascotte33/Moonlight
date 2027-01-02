@@ -1022,8 +1022,7 @@ class GameLoop:
             scripts = self.all_modules.scripts
             if self._state in (BotState.ATTACK, BotState.LOOT):
                 m.cavebot.count_in_fight()
-            off = scripts is not None and scripts.targeting_turned_off
-            inputs.walk_past_monsters = off or m.cavebot.leaving
+            inputs.walk_past_monsters = scripts is not None and scripts.targeting_turned_off
             # doc: docs/prs/near-targeting.md#fight-in-range
             judge = targeting or m.stuck_targeting
             inputs.fight_in_range = (

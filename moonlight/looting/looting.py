@@ -187,7 +187,10 @@ class Looting:
         self._clock = clock
         self._frames = frames
         self._game_region = game_region
-        self._rings = RingWatch(game_region) if game_region is not None else None
+        # A tile past the farthest ring looted or walked to: one seen mid-step.
+        self._rings = (
+            RingWatch(game_region, RING_WALK_TILES + 1) if game_region is not None else None
+        )
         #: The ring around the player seen this tick, not looted yet.
         self._ring: Ring | None = None
         #: A ring by the player was seen lately and is not confirmed yet.
@@ -271,8 +274,10 @@ class Looting:
         # A ring by the player still being confirmed: no new target walks off from it.
         player = slot_ring(self._game_region, PLAYER_SLOT).point
         self._checking = any(
-            self._near(point, player) and point not in creatures
-            for point, _ in self._ring_sightings
+            self._near(point, player)
+            and point not in creatures
+            and now - t < RING_LOOTED_SECONDS  # a flash held the walk 1 s (2027-01-02)
+            for point, t in self._ring_sightings
         )
         walk = range(reach.stop, RING_WALK_TILES + 1)
         self._far_ring = next((r for r in rings if r.tiles_away in walk), None)  # the nearest

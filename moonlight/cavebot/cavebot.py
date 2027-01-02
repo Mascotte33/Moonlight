@@ -161,6 +161,7 @@ import numpy as np
 from moonlight.cavebot.boat import BoatStep, BoatTrip, save_shot
 from moonlight.cavebot.echo_raids import EchoRaids
 from moonlight.cavebot.floor_changes import load_confirmed, record_confirmed
+from moonlight.cavebot.npc_places import npc_places
 from moonlight.cavebot.pathing import CostMap, next_step
 from moonlight.cavebot.route import (
     HAND_ACTIONS,
@@ -322,6 +323,10 @@ _RESYNC_AHEAD = 15
 _EARLY_WAYPOINTS = 4
 #: Seconds a refill check read on the worker still counts for its waypoint.
 _CHECK_FRESH = 10.0
+#: Seconds a read that said low still counts when a fight kept the bot from the check.
+_CHECK_LOW_KEPT = 60.0
+#: Tiles from the waypoint before a ``check`` at which its read starts (it takes ~0.4 s).
+_CHECK_AHEAD_TILES = 8
 #: Seconds between two counts of the potions after a fight.
 _COUNT_EVERY = 10.0
 #: The same during a fight that does not end.
@@ -343,6 +348,10 @@ _SCRIPT_FLOOR_WAIT = 5.0
 _DANGER_ACTIONS = ("stairs", "shovel")
 #: Tiles moved in one position change that count as a teleport, not a step.
 _JUMP_TILES = 2
+#: A tick this late (s) is no proof of a teleport: a held key walks on meanwhile ...
+_LATE_TICK = 0.4
+#: ... at most this many tiles a second.
+_FASTEST_WALK = 10.0
 #: Seconds without moving before an WSAD key is pressed again.
 _KEY_RETRY = 0.7
 #: Outlasts bumping all 8 neighbours (2 presses each); a creature walking off frees its tile.
@@ -674,6 +683,7 @@ class Cavebot:
         self.echo_raids = EchoRaids(
             trigger_echo_raids, clicker, self._screen, self.release_walk_key, self._tile_pixel
         )
+        self._stepped_at = float("-inf")  # the last tick
         self._previous_pos: Position | None = None  # where the view still is right after a step
         #: Bumped tiles a scan saw a creature on: free again once it walks off.
         self._bumped_into_creature: set[tuple[int, int, int]] = set()
@@ -691,7 +701,6 @@ class Cavebot:
         self._supplies_low = supplies_low
         #: Refill now: the next ``check`` jumps to town (cleared by the jump).
         self._refill_now = False
-        self._leaving = False
         self._scripts = scripts
         self._sends_done = 0  # of the current hand action
         self._hand_done_at: float | None = None
@@ -1040,6 +1049,27 @@ class Cavebot:
                 self._target = self._retried_target = None
                 return
 
+    def _passed(self, pos: Position, index: int) -> bool:
+        """True when the walk waypoint *index* lies behind: a few tiles off, and the
+        way over it to the next walk waypoint is longer than the way from here.
+
+        A held walk key can carry the player a tile past a turn; the bot then went
+        back to the waypoint and turned again (2027-01-02: 1 turn in 5 on ice).
+        """
+        wps = self.route.waypoints
+        if index + 1 >= len(wps):
+            return False
+        wp, after = wps[index], wps[index + 1]
+        if any(w.action not in ("walk", "node") or w.z != pos.z for w in (wp, after)):
+            return False
+        if max(abs(wp.x - pos.x), abs(wp.y - pos.y)) > _COVERED_TILES:
+            return False
+        to, on = self._walk_cost(pos, wp), self._walk_cost(pos, after)
+        between = self._walk_cost(Position(wp.x, wp.y, wp.z), after)
+        if to is None or on is None or between is None:
+            return False
+        return to <= _COVERED_WALK_COST and on < to + between
+
     def _walk_cost(self, pos: Position, wp: Waypoint) -> int | None:
         """Path cost to *wp* on the cost map (None: no path), else tiles in a straight line."""
         if self._cost_map is None or self._cost_map.empty:
@@ -1219,6 +1249,7 @@ class Cavebot:
         if not self._active or not self._state.screen_ok:
             return
         now = self._clock()
+        since_tick, self._stepped_at = now - self._stepped_at, now
         pos = self._read_position()
         if self._resume_pending:
             if pos is None:
@@ -1233,7 +1264,7 @@ class Cavebot:
             self._previous_pos, self._last_pos = self._last_pos, pos
             self._last_move = self._moved_at = now
             self._rope_settle = random_delay(_ROPE_SETTLE)  # doc: docs/prs/random-delays.md#spread
-            self._learn_jump(pos)
+            self._learn_jump(pos, since_tick)
             if self._blocked_wait:
                 logger.info("cavebot: the way is free again")
                 self._blocked_wait = False
@@ -1254,6 +1285,7 @@ class Cavebot:
         self._count_after_fight(now)
 
         wp = self.route.waypoints[self.route.current]
+        self._read_check_ahead(wp, pos, now)
         if wp.action != "deposit":
             self._drop_asked_at = None  # the next deposit drops again
         exit_ = self._floor_exit
@@ -1558,6 +1590,8 @@ class Cavebot:
                     and wp.z == pos.z
                     and max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= RESUME_TILES
                 ):
+                    if index == saved and self._passed(pos, saved):
+                        index += 1  # walking back to it is a step back for nothing
                     logger.info("cavebot: going on from waypoint %d, where the bot was", index)
                     return index
         nearest = self._nearest_waypoint()
@@ -1617,7 +1651,13 @@ class Cavebot:
         return self._nearest_waypoint()
 
     def _resolve_jumps(self) -> bool:
-        """Skip labels / follow gotos; False when the route ended or looped."""
+        """Skip labels / follow gotos; False when the route ended or looped, or while
+        a ``check`` without a tile is read on the worker."""
+        check = self._check_at(self.route.current)
+        if check is not None:
+            self.route.current = check
+            if self._check_pending():
+                return False
         index = self._positional_from(self.route.current)
         if index is None:
             if self._active:
@@ -1701,29 +1741,14 @@ class Cavebot:
 
     # doc: docs/prs/refill.md#check-waypoint
     def _refill_due(self) -> bool:
+        self._check_job = None  # answered: a read under way is for a check now behind
         if self.refill_now:
             logger.info("check: Refill now | refill")
             return True
         answer, self._check_answer = self._check_answer, None
         if answer is None:
             answer = self._supplies_low is not None and self._supplies_low()
-        self._leaving = self._leaving or answer
         return answer
-
-    @property
-    def leaving(self) -> bool:
-        """The potions or the cap are low: straight to the depot, past the monsters.
-
-        Only what blocks the way is fought. Ends at the depot, or once the route
-        turns targeting off itself. Owner 2026-12-31: monsters came back as fast as
-        they died, and one fight without an end went from 81 health potions to 6.
-        """
-        if self._leaving:
-            wps, off = self.route.waypoints, self._scripts and self._scripts.targeting_turned_off
-            at = wps[self.route.current].action if self.route.current < len(wps) else ""
-            if off or at in TOWN_ACTIONS:
-                self._leaving = False
-        return self._leaving
 
     def count_in_fight(self) -> None:
         """Count the potions while a fight goes on too: the loop calls it every tick."""
@@ -1737,7 +1762,8 @@ class Cavebot:
 
         2026-12-30: a check passed with 151 mana potions, the next was 100 steps
         on, and nine minutes of fights on the way drank them all. Low: the next
-        check jumps, and the way there goes past the monsters (:attr:`leaving`).
+        check jumps. Targeting stays on all the way out, never past the monsters
+        (owner, 2026-12-30 and 2026-12-31).
         """
         job = self._count_job
         if job is not None:
@@ -1750,8 +1776,8 @@ class Cavebot:
                 logger.exception("cavebot: potion count after a fight failed")
                 return
             if low and self._hunting():
-                logger.info("cavebot: supplies low, leaving past the monsters")
-                self.refill_now = self._leaving = True
+                logger.info("cavebot: supplies low, leaving at the next check, targeting stays on")
+                self.refill_now = True
             return
         if not self._count_wanted or now - self._counted_at < _COUNT_EVERY:
             return
@@ -1767,6 +1793,55 @@ class Cavebot:
         off = self._scripts is not None and self._scripts.targeting_turned_off
         return not off and not self.refill_now and self.check_ahead()
 
+    def _check_at(self, index: int) -> int | None:
+        """The ``check`` without a tile the route comes to at *index*, over labels
+        and gotos; None when something else comes first."""
+        wps = self.route.waypoints
+        for _ in range(len(wps)):
+            if index >= len(wps):
+                if not self.route.loop:
+                    return None
+                index = 0
+            wp = wps[index]
+            if wp.action == "check" and not has_tile(wp):
+                return index
+            if wp.action == "goto":
+                index = next(
+                    i for i, w in enumerate(wps) if w.action == "label" and w.label == wp.label
+                )
+            elif wp.action != "label":
+                return None
+            index += 1
+        return None
+
+    def _read_check_ahead(self, wp: Waypoint, pos: Position, now: float) -> None:
+        """Start the read of a ``check`` right after the walk waypoint *wp* near it.
+
+        Read on arrival it held the tick 0.4 s with a walk key down: the bot ran
+        past the turn and lost a second at every check (Middle Spike 2026-12-31).
+        """
+        if self._check_pool is None or self._supplies_low is None or self.refill_now:
+            return
+        if wp.action not in ("walk", "node") or wp is not self.route.waypoints[self.route.current]:
+            return
+        if max(abs(wp.x - pos.x), abs(wp.y - pos.y)) > _CHECK_AHEAD_TILES:
+            return
+        index, job = self._check_at(self.route.current + 1), self._check_job
+        if index is None:
+            return
+        if job is not None and job[0] == index:
+            fresh = now - job[1] <= _CHECK_FRESH or not job[2].done()
+            if fresh or self._still_low(job):
+                return
+        if (frame := self._screen()) is not None:
+            self._check_job = (index, now, self._check_pool.submit(self._supplies_low, frame))
+
+    def _still_low(self, job: tuple[int, float, Future[bool]]) -> bool:
+        """A read that said low a short while ago: potions only get fewer until the shop."""
+        _, at, answer = job
+        recent = self._clock() - at <= _CHECK_LOW_KEPT
+        return recent and answer.done() and answer.exception() is None and answer.result()
+
     def _check_pending(self) -> bool:
         """True while the refill check of the reached ``check`` waypoint is read on
         the worker: the bot waits on it (its potion search held the tick ~1 s,
@@ -1777,7 +1852,9 @@ class Cavebot:
         index, now = self.route.current, self._clock()
         job = self._check_job
         if job is not None and (job[0] != index or now - job[1] > _CHECK_FRESH):
-            job = self._check_job = None  # left the check meanwhile: read again
+            # Left the check meanwhile: read again. A low answer stays true.
+            if job[0] != index or not self._still_low(job):
+                job = self._check_job = None
         if job is None:
             frame = self._screen()
             if frame is None:
@@ -2056,7 +2133,7 @@ class Cavebot:
     def _with_loot_room(
         self, percent: int, counts: dict[str, int | None], row: str | None = None
     ) -> float:
-        """*percent* of the free capacity above ``LOOT_ROOM``, as a percent of all of it.
+        """*percent* of the free capacity above the loot's room, as a percent of all of it.
 
         Buying 80 % and then 50 % of the rest left 30 oz: the bot turned back
         after one round (Forest Fury 2026-12-29 11:32). With too few potions
@@ -2072,7 +2149,9 @@ class Cavebot:
         cap = self._free_cap() if percent and self._free_cap is not None else None
         if not cap or (few and cap <= 2 * _LOOT_ROOM_FEW):
             return percent
-        keep = _LOOT_ROOM_FEW if few and self._shop_redos else LOOT_ROOM
+        keep = LOOT_ROOM if self.route.loot_room is None else self.route.loot_room
+        if few and self._shop_redos:
+            keep = min(keep, _LOOT_ROOM_FEW)
         room = percent * max(0, cap - keep) / cap
         if round(room) < percent:
             logger.info(
@@ -2292,8 +2371,12 @@ class Cavebot:
         return started
 
     # doc: docs/prs/steps.md#floor-change-tiles
-    def _learn_jump(self, pos: Position) -> None:
-        """Remember the key's target tile when walking onto it moved the player elsewhere."""
+    def _learn_jump(self, pos: Position, since_tick: float = 0.0) -> None:
+        """Remember the key's target tile when walking onto it moved the player elsewhere.
+
+        Not after a late tick with the player as far off as a held key walks in that
+        time: ordinary floor was avoided from then on (2027-01-02, 8 times).
+        """
         old, target = self._previous_pos, self._target
         wp = self.route.waypoints[self.route.current]
         if (
@@ -2303,6 +2386,9 @@ class Cavebot:
         ):
             return
         if pos.z != old.z or max(abs(pos.x - old.x), abs(pos.y - old.y)) > _JUMP_TILES:
+            far = max(abs(pos.x - old.x), abs(pos.y - old.y))
+            if pos.z == old.z and since_tick > _LATE_TICK and far <= since_tick * _FASTEST_WALK:
+                return
             if self._took_stairs_beside(old, target, pos):
                 logger.info("cavebot: walked onto the stairs beside %s,%s,%s", *target)
                 return
@@ -2713,14 +2799,15 @@ class Cavebot:
 
     def _find_shop_npc(self, wp: Waypoint, pos: Position, now: float) -> Waypoint | None:
         """Where a ``bank`` / ``trade`` waypoint with an NPC name walks: up to that
-        NPC, wherever it stands. None while it looks, and once it is there.
+        NPC, wherever it stands; not in view, it walks about to look for it.
+        None while it stands and looks, and once it is there.
 
         Etzel walks about his shop: from the waypoint's own sqm he was 5 sqm
         away and never answered (Kazordoon 2026-12-30).
         """
         if self._boat is None:
             npc = TravelNpc("npc", "", wp.label, wp.x, wp.y, wp.z)
-            self._boat = BoatTrip(npc, "", lines=("hi",))
+            self._boat = BoatTrip(npc, "", lines=("hi",), roam=True, places=npc_places(wp.label))
         step = self._trip_step(self._boat, wp, pos, now)
         if step.failed:
             logger.warning("cavebot: %s: %s, talking from here", wp.action, step.failed)
@@ -2945,6 +3032,7 @@ class Cavebot:
                 z, early - 1,
             )  # fmt: skip
             self._resync_to(early, z, pos)
+            self._hint_far_landing(wps[early - 1])
             return
         for k in range(self.route.current - 1, max(self.route.current - _RESYNC_BACK, -1), -1):
             wp = wps[k]
@@ -3042,7 +3130,11 @@ class Cavebot:
                 return None  # a leg is left on the route's floor
             if wp.action in _FLOOR_CHANGE_ACTIONS and has_tile(nxt) and nxt.z == pos.z:
                 near = max(abs(wp.x - pos.x), abs(wp.y - pos.y)) <= FLOOR_BLIP_TILES
-                return k + 1 if near and self._map_reaches(pos, nxt) else None
+                # A far teleporter: the count still has the old x, y on the new floor, from
+                # where nothing is reached. The route was given up (2027-01-02 14:22).
+                far = max(abs(wp.x - nxt.x), abs(wp.y - nxt.y)) > _FAR_LANDING
+                teleported = far and wp.action == "step" and abs(nxt.z - wp.z) != 1
+                return k + 1 if near and (teleported or self._map_reaches(pos, nxt)) else None
         return None
 
     def _resync_to(self, index: int, z: int, pos: Position) -> None:
@@ -3261,6 +3353,17 @@ class Cavebot:
         else:
             step = path[0]
             self.planned_path = path[2]
+        back, at = self._previous_pos, self.route.current
+        if (
+            back is not None
+            and (pos.x + step[0], pos.y + step[1], pos.z) == (back.x, back.y, back.z)
+            and wp is self.route.waypoints[at]
+            and self._passed(pos, at)
+        ):
+            logger.info("cavebot: waypoint %d passed, not stepping back to it", at)
+            self._advance()
+            self._step_toward(self.route.waypoints[self.route.current], pos, now)
+            return
         self._target = (pos.x + step[0], pos.y + step[1], pos.z)
         self._press_walk_key(step)
 
@@ -3347,10 +3450,16 @@ class Cavebot:
             self._creatures = set()
             self.echo_raids.forget()
             return False
-        # ponytail: the first tick after a step counts as unscrolled; a slow one is a tile off
-        view = self._previous_pos if scrolling and self._previous_pos is not None else pos
+        view, step = pos, (0, 0)
+        if scrolling and self._previous_pos is not None:
+            view = self._previous_pos
+            moved = (pos.x - view.x, pos.y - view.y)
+            if view.z == pos.z and max(map(abs, moved)) == 1:
+                step = moved
         px, py = view.x - PLAYER_SLOT[0], view.y - PLAYER_SLOT[1]
-        self._creatures = {(px + c, py + r) for c, r in find_creatures(frame, self._game_region)}
+        known = {(x - px, y - py) for x, y in self._creatures}
+        found = find_creatures(frame, self._game_region, step, known)
+        self._creatures = {(px + c, py + r) for c, r in found}
         if scrolling and self._previous_pos is not None:
             return True  # echo raids only from a settled view: a tile off read as "gone"
         self.echo_raids.see(frame, self._game_region, px, py, pos, now)

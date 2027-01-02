@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 
 __all__ = ["PotionTier"]
 
@@ -62,6 +63,29 @@ class PotionTier:
         self._stock_at = float("-inf")
         self._level: int | None = None
         self._retry_at = float("-inf")
+        self._picking: Future[None] | None = None
+
+    def pick_ahead(self) -> None:
+        """Pick on a worker now, so the first potion finds it done.
+
+        Picked in the tick it held the first potion after every start, all healing
+        and the walk for 1.5-1.8 s, with a walk key held down (2027-01-02).
+        """
+        if not self.on or self._level is not None or self._picking is not None:
+            return
+        pool = ThreadPoolExecutor(1, "potion-pick")
+        self._picking = pool.submit(self._pick)
+        pool.shutdown(wait=False)
+
+    def _picked_ahead(self) -> None:
+        """Wait for :meth:`pick_ahead`'s worker, when one runs."""
+        job, self._picking = self._picking, None
+        if job is None:
+            return
+        try:
+            job.result()
+        except Exception:  # noqa: BLE001 - picked in the tick instead, as before
+            logger.exception("potions: the pick ahead failed")
 
     @property
     def on(self) -> bool:
@@ -73,6 +97,7 @@ class PotionTier:
         """True when the character's level drinks (and buys) strong potions."""
         if not self.on:
             return False
+        self._picked_ahead()
         if self._level is None and self._clock() >= self._retry_at:
             self._pick()
         return self._level is not None and self._level >= self._strong_from
@@ -86,6 +111,7 @@ class PotionTier:
 
     def forget(self) -> None:
         """Another account logged in: pick again at the next look."""
+        self._picked_ahead()
         self._level, self._only_normal, self._only_strong = None, frozenset(), frozenset()
         self._retry_at = self._stock_at = float("-inf")
 
@@ -94,6 +120,7 @@ class PotionTier:
         any more, to deposit. An unread level changes nothing and names none."""
         if not self.on:
             return []
+        self._picked_ahead()
         assert self._read_level is not None
         level = self._read_level()
         if level is None:

@@ -1,0 +1,5 @@
+# Where a shop NPC that walks about is looked for: one sqm to look from per place, in any order.
+npc,place,x,y,z
+Sigurd,shop,32629,31923,5
+Sigurd,hall,32627,31928,5
+Sigurd,Etzel's room,32628,31917,5

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -251,6 +252,35 @@ def test_a_count_that_grew_with_no_refill_is_a_misread(
     assert not low()
 
 
+def test_a_count_from_before_a_recalibration_stands_in_for_one_minute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-31 14:38: restarted by the clock, one unread count, home with 213 potions."""
+    from moonlight.refill.refill import RefillConfig, supplies_low
+
+    counts: list[dict[str, int | None]] = [{"health": 0, "mana": 213}]
+    now = [1000.0]
+    monkeypatch.setattr(PotionCounter, "counts", lambda _self: counts[0])
+    monkeypatch.setattr("moonlight.refill.refill.time.monotonic", lambda: now[0])
+
+    def started(drunk: int) -> Callable[..., bool]:
+        low = supplies_low(
+            RefillConfig(mana_potions_below=180),
+            lambda: np.zeros((9, 9, 3), np.uint8),
+            lambda: {"mana": drunk},
+        )
+        assert low is not None
+        return low
+
+    assert not started(50)()
+    counts[0] = {"health": 0, "mana": None}
+    now[0] += 8
+    assert not started(3)()  # 210 left
+    assert started(40)()  # 173 left
+    now[0] += 61
+    assert started(3)()  # too old to go by
+
+
 def test_a_slot_two_pictures_know_counts_once(tmp_path: Path) -> None:
     # 2026-12-29 23:30: no mana potions, 180 bought, "mana 360": the slot's
     # "empty" picture, found before the shop, read the new count a second time.
@@ -287,6 +317,7 @@ def test_a_check_on_the_worker_looks_again_before_it_goes_to_town(
     low = supplies_low(RefillConfig(mana_potions_below=60), lambda: shot, dict, sleep=waits.append)
     assert low is not None
     assert not low(shot) and len(waits) == 2
+    monkeypatch.setattr("moonlight.refill.refill._RECENT", {})  # another day
     reads[:] = [None] * (1 + LOOKS_AGAIN)
     low = supplies_low(RefillConfig(mana_potions_below=60), lambda: shot, dict, sleep=waits.append)
     assert low is not None and low(shot) and not reads

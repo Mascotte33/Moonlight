@@ -16,6 +16,9 @@ its bar's fill (docs/prs/near-targeting.md#pick-on-screen).
 
 from __future__ import annotations
 
+import math
+from collections.abc import Collection
+
 import cv2
 import numpy as np
 
@@ -41,6 +44,11 @@ PLAYER_SLOT = (7, 5)
 _RUN_KERNEL = np.ones((1, BAR_W), np.uint8)
 
 
+def _tile_under(x: float, y: float, tw: float, th: float) -> tuple[int, int]:
+    """Slot under a bar with its top-left at ``(x, y)``."""
+    return int((x + BAR_W / 2) // tw), int((y + th / 2) // th)
+
+
 def _runs(mask: np.ndarray) -> np.ndarray:
     """True at ``[y, x]`` when ``mask[y, x:x+BAR_W]`` is all True."""
     # An erosion with a 1xBAR_W kernel anchored left is "all True from x on".
@@ -49,12 +57,65 @@ def _runs(mask: np.ndarray) -> np.ndarray:
     return out
 
 
-def find_creatures(frame: np.ndarray, grid: tuple[int, int, int, int]) -> list[tuple[int, int]]:
+#: Part of a step the view has slid at least when the minimap shows the new tile ...
+_SLID_LEAST = 0.05
+#: ... and the most a late look finds a creature that stood still off by: the next step
+#: slides the view on before the minimap shows it.
+_SLID_KNOWN = (-0.1, 1.35)
+
+
+def find_creatures(
+    frame: np.ndarray,
+    grid: tuple[int, int, int, int],
+    step: tuple[int, int] = (0, 0),
+    known: Collection[tuple[int, int]] = (),
+) -> list[tuple[int, int]]:
     """Slots ``(col, row)`` of the creatures in the game grid, sorted.
 
-    *frame* is a BGR screenshot, *grid* the calibrated ``(x, y, w, h)``.
+    *frame* is a BGR screenshot, *grid* the calibrated ``(x, y, w, h)``. *step* is the
+    step the player is on: the slots returned are those of the view before it, and a
+    bar the slide explains stays on its *known* slot.
+
+    Measured from the player's own bar, which stays where it is. The view has slid a
+    third to three quarters of the step when the minimap shows it, all of it 60-150 ms
+    later. Read by the tile under the bar, a creature standing still was a tile off in
+    10 of 13 looks (2027-01-02): it "moved", and the way flipped between two rows.
     """
-    return sorted(creature_bars(frame, grid))
+    tops = _bar_tops(frame, grid)
+    tw, th = grid[2] / GRID_COLUMNS, grid[3] / GRID_ROWS
+    own = [(x, y) for x, y, _ in tops if _tile_under(x, y, tw, th) == PLAYER_SLOT]
+    if not own:
+        return sorted(_slots(tops, grid, []))
+    # A creature sliding into the player's slot comes from ahead: the own bar is behind it.
+    ox, oy = min(own, key=lambda top: top[0] * step[0] + top[1] * step[1])
+    slots = {
+        _slot_before(PLAYER_SLOT[0] + (x - ox) / tw, PLAYER_SLOT[1] + (y - oy) / th, step, known)
+        for x, y, _ in tops
+        if (x, y) != (ox, oy)
+    }
+    return sorted(
+        (c, r) for c, r in slots - {PLAYER_SLOT} if 0 <= c < GRID_COLUMNS and 0 <= r < GRID_ROWS
+    )
+
+
+def _slot_before(
+    col: float, row: float, step: tuple[int, int], known: Collection[tuple[int, int]]
+) -> tuple[int, int]:
+    """Slot before *step* of a creature seen at ``(col, row)`` somewhere in it."""
+
+    def explains(slot: int, at: float, way: int) -> bool:
+        if way == 0:
+            return abs(slot - at) < 0.5
+        return _SLID_KNOWN[0] <= (slot - at) * way <= _SLID_KNOWN[1]
+
+    def tile(at: float, way: int) -> int:
+        return math.floor(at + {0: 0.5, 1: 1 + _SLID_LEAST, -1: -_SLID_LEAST}[way])
+
+    if step != (0, 0):
+        stood = [k for k in known if explains(k[0], col, step[0]) and explains(k[1], row, step[1])]
+        if stood:
+            return min(stood, key=lambda k: abs(k[0] - col) + abs(k[1] - row))
+    return tile(col, step[0]), tile(row, step[1])
 
 
 def creature_bars(

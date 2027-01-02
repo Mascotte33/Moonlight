@@ -83,6 +83,8 @@ class Route:
     # doc: docs/prs/depot.md#trade-waypoint
     #: What a ``trade`` buys, in order: (item name, slider percent 0..100).
     buy: list[tuple[str, int]] = field(default_factory=list)
+    #: Free capacity (oz) a ``trade`` keeps for the loot; None: the cavebot's own.
+    loot_room: int | None = None
     #: Where the bot is on the route, not part of the route itself.
     current: int = field(default=0, compare=False)
 
@@ -142,7 +144,16 @@ class RouteFileLoader:
             if wp.action in ("goto", "check") and wp.label not in labels:
                 raise RouteError(f"waypoint {i}: {wp.action} target {wp.label!r} has no label")
         return Route(name=name, description=description, waypoints=waypoints,
-                     buy=RouteFileLoader._buy(raw.get("buy", [])))  # fmt: skip
+                     buy=RouteFileLoader._buy(raw.get("buy", [])),
+                     loot_room=RouteFileLoader._loot_room(raw.get("loot_room")))  # fmt: skip
+
+    @staticmethod
+    def _loot_room(value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise RouteError("route 'loot_room' must be 0 or more oz")
+        return value
 
     @staticmethod
     def _buy(items: object) -> list[tuple[str, int]]:
