@@ -98,6 +98,12 @@ class WorldState:
     # Safety flags (the loop must not send input unless both are True).
     client_focused: bool = False
     screen_ok: bool = False
+    #: HP and MP were read this tick, the client in front. Without ``screen_ok`` (the
+    #: layout does not fit) healing goes on by it, and nothing else does.
+    bars_ok: bool = False
+    #: The battle list was read this tick, found again where it is now: without
+    #: ``screen_ok`` the attack keys go on by it, never a click or a step.
+    battle_ok: bool = False
     # A window (e.g. a tutorial hint) covers the HP bar or the game view.
     popup_open: bool = False
     #: Frame centre of the popup's button (Ok / Journey on) when one was found.

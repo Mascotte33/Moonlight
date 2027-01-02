@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import heapq
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,7 +32,7 @@ import numpy as np
 
 from moonlight.cavebot.floor_changes import load_confirmed
 
-__all__ = ["DIAGONAL_STEP_COST", "WALK_STEPS", "CostMap", "next_step"]
+__all__ = ["DIAGONAL_STEP_COST", "WALK_STEPS", "CostMap", "next_step", "while_searching"]
 
 _TILE = 256
 _NAME = re.compile(r"^(\d+)_(\d+)_(\d+)$")
@@ -44,6 +45,20 @@ WALK_STEPS = (
     ((-1, -1), DIAGONAL_STEP_COST), ((1, -1), DIAGONAL_STEP_COST),
     ((-1, 1), DIAGONAL_STEP_COST), ((1, 1), DIAGONAL_STEP_COST),
 )  # fmt: skip
+
+
+#: Tiles looked at between two calls of the ``while_searching`` callback (a few ms).
+_CALL_EVERY = 64
+_meanwhile = threading.local()
+
+
+def while_searching(call: Callable[[], None] | None) -> None:
+    """Have this thread's searches call *call* every few ms.
+
+    Looking for a way past creatures took up to 22 s (2026-12-29), and the loop that
+    waits for it heals nobody.
+    """
+    _meanwhile.call = call
 
 
 class CostMap:
@@ -147,7 +162,11 @@ def next_step(
     best_cost = {(sx, sy): 0}
     came_from: dict[tuple[int, int], tuple[int, int] | None] = {(sx, sy): None}
     queue: list[tuple[int, int, int]] = [(0, sx, sy)]
+    meanwhile, looked = getattr(_meanwhile, "call", None), 0
     while queue:
+        looked += 1
+        if meanwhile is not None and looked % _CALL_EVERY == 0:
+            meanwhile()
         cost, x, y = heapq.heappop(queue)
         if (x, y) == (gx, gy):
             tiles: list[tuple[int, int]] = []

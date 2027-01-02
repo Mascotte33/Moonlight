@@ -24,14 +24,19 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
 
 from moonlight import x11
 from moonlight.calibration import autofind
 from moonlight.calibration.calibrate import CALIBRATION_FILE, REGIONS, data_dir
 from moonlight.cavebot.route import Waypoint
 from moonlight.core.config import DEFAULT_CONFIG_FILE, PROFILES_DIR, BotConfig, ConfigError
+from moonlight.core.pictures import prune_pictures
 from moonlight.core.state import WorldState
 from moonlight.core.wiring import build_loop, capture_providers, make_perceive
 from moonlight.hardware.input import ClickSide, FakeInput, InputBackend
@@ -269,14 +274,25 @@ WINDOW_SLACK = 2
 GRID_SLACK = 2  # px the game view may differ before it counts as moved
 
 
+class LayoutChangedError(ValueError):
+    """The client no longer fits the calibration. *sure*: one look is enough."""
+
+    def __init__(self, why: str, sure: bool = False) -> None:
+        super().__init__(LAYOUT_CHANGED)
+        self.why, self.sure = why, sure
+
+
 # doc: docs/prs/gui-calibration.md#layout-check
 def check_layout(
     profile: CalibrationProfile,
     frame: Callable[[], Any],
     log: Callable[[str], None],
     grid: bool = True,
-) -> None:
+) -> bool:
     """Raise ``ValueError(LAYOUT_CHANGED)`` when the client no longer fits *profile*.
+
+    False when the game view or the battle list was looked for and not seen: no
+    proof that it moved, nor that it fits.
 
     *frame* returns the client as RGB. It is called only when a check runs:
     profiles without ``window_size`` skip the size check, and a missing
@@ -289,35 +305,39 @@ def check_layout(
     grid_check = grid and "game_grid" in profile.regions
     battle_check = grid and "battle_list" in profile.regions
     if profile.window_size is None and not stop_check and not grid_check and not battle_check:
-        return
+        return True
+    seen = True
     rgb = frame()
     h, w = rgb.shape[:2]
     if profile.window_size is not None:
         cw, ch = profile.window_size
         if max(abs(cw - w), abs(ch - h)) > WINDOW_SLACK:
-            raise ValueError(LAYOUT_CHANGED)
+            raise LayoutChangedError(f"window {cw}x{ch} -> {w}x{h}", sure=True)
     if stop_check:
         at = autofind.find_stop_button(rgb[..., ::-1], profile.ui_scale)
         lx, ly = profile.landmark
         if at is None or max(abs(at[0] - lx), abs(at[1] - ly)) > LANDMARK_SLACK:
-            raise ValueError(LAYOUT_CHANGED)
+            raise LayoutChangedError(f"Stop button at {at}, was at {(lx, ly)}")
     if grid_check:
         # 2026-11-29: the game view shrank in a window of the same size (64 ->
         # 58.7 px tiles); every tile click (rope, ladder) landed a tile off.
         found = autofind.find_game_grid(rgb[..., ::-1])
+        seen = found is not None
         saved = profile.get_region("game_grid").to_tuple
         off = None if found is None else max(abs(a - b) for a, b in zip(found, saved, strict=True))
         if off is not None and off > GRID_SLACK:
             log(f"game view moved: {saved} -> {found}")
-            raise ValueError(LAYOUT_CHANGED)
+            raise LayoutChangedError(f"game view {saved} -> {found}")
     if battle_check:
         # 2026-12-07: the battle list moved; its old place showed a backpack,
         # no monster was ever read and the bot walked past them.
         box = autofind.find_battle_list(rgb[..., ::-1])
+        seen = seen and box is not None
         bx, by = profile.get_region("battle_list").to_tuple[:2]
         if box is not None and max(abs(box[0] - bx), abs(box[1] - by)) > GRID_SLACK:
             log(f"battle list moved: {(bx, by)} -> {box[:2]}")
-            raise ValueError(LAYOUT_CHANGED)
+            raise LayoutChangedError(f"battle list {(bx, by)} -> {box[:2]}")
+    return seen
 
 
 def start_calibration(
@@ -435,6 +455,14 @@ def require_side_panel(frame: Callable[[], Any], config: BotConfig) -> str | Non
 
 LAYOUT_EVERY = 5.0  # s between layout checks while the bot runs
 GRID_EVERY = 6  # layout checks between game view checks (a look takes ~0.1 s)
+#: A picture search that failed is looked at again this soon, and pauses the bot only
+#: after this many misses in a row. One miss used to pause it, healing included, for
+#: 5 s: he stood among seven monsters and died (2026-12-31 15:06).
+LAYOUT_AGAIN = 0.4
+LAYOUT_MISSES = 3
+#: What the client looked like at each miss that could pause the bot.
+LAYOUT_SHOTS_DIR = Path("logs") / "layout_misses"
+KEEP_LAYOUT_SHOTS = 40
 RAISE_WAIT = 0.5  # s for the window manager to draw the client on top
 
 
@@ -443,7 +471,8 @@ class LayoutWatch:
     """The loop's focus check: False while the layout no longer fits *profile*.
 
     The loop pauses while this is False, so a changed layout pauses the bot
-    and it resumes when the layout fits again. Checks every ``LAYOUT_EVERY`` s.
+    and it resumes when the layout fits again. Checks every ``LAYOUT_EVERY`` s,
+    after a miss every ``LAYOUT_AGAIN`` s.
     Window focus is not checked: the bot keeps running in the background.
     :meth:`lost_for` tells the GUI how long it has not fit (it recalibrates).
     """
@@ -464,7 +493,8 @@ class LayoutWatch:
         self._ok, self._next_at, self._checks = True, clock() + LAYOUT_EVERY, 0
         self._lost_at: float | None = None
         self._pool = ThreadPoolExecutor(1, "layout-check") if background else None
-        self._job: Future[bool] | None = None
+        self._job: Future[LayoutChangedError | bool] | None = None
+        self._misses = 0
 
     def __call__(self) -> bool:
         now = self._clock()
@@ -474,22 +504,57 @@ class LayoutWatch:
         if now >= self._next_at and self._job is None:
             self._next_at = now + LAYOUT_EVERY
             self._checks += 1
-            grid = self._checks % GRID_EVERY == 0
+            # After a miss every part is looked at: the one that missed must fit again.
+            grid = self._misses > 0 or self._checks % GRID_EVERY == 0
             if self._pool is None:
-                self._take(self._fits(self._frame, grid), now)
+                self._take(self._miss(self._frame, grid), now)
             else:
                 rgb = self._frame()
-                self._job = self._pool.submit(self._fits, lambda: rgb, grid)
+                self._job = self._pool.submit(self._miss, lambda: rgb, grid)
         return self._ok
 
-    def _fits(self, frame: Callable[[], Any], grid: bool) -> bool:
-        try:
-            check_layout(self._profile, frame, lambda _: None, grid=grid)
-        except ValueError:
-            return False
-        return True
+    def _miss(self, frame: Callable[[], Any], grid: bool) -> LayoutChangedError | bool:
+        """The miss, or :func:`check_layout`'s answer."""
+        seen: list[Any] = []
 
-    def _take(self, fits: bool, now: float) -> None:
+        def look() -> Any:
+            seen.append(frame())
+            return seen[-1]
+
+        try:
+            return check_layout(self._profile, look, lambda _: None, grid=grid)
+        except LayoutChangedError as miss:
+            if self._ok:  # not every 0.4 s of a long pause: the first ones tell why
+                self._save_shot(seen[-1])
+            return miss
+
+    def _save_shot(self, rgb: Any) -> None:
+        """Save the picture that missed to ``LAYOUT_SHOTS_DIR``; never raises."""
+        try:
+            LAYOUT_SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+            path = LAYOUT_SHOTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S.%f}.png"
+            if not cv2.imwrite(str(path), np.ascontiguousarray(rgb[..., ::-1])):
+                raise OSError(f"could not write {path}")
+            logger.info("layout check: screenshot: %s", path)
+            prune_pictures(LAYOUT_SHOTS_DIR, KEEP_LAYOUT_SHOTS)
+        except (OSError, cv2.error):
+            logger.exception("layout check: screenshot failed")
+
+    def _take(self, answer: LayoutChangedError | bool, now: float) -> None:
+        if answer is False and not self._ok:
+            # Paused, and not seen this time: a grab mid-redraw (1 in 20 live) is no
+            # proof it fits again; it resumed on the wrong layout (2027-01-02).
+            self._next_at = now + LAYOUT_AGAIN
+            return
+        miss = answer if isinstance(answer, LayoutChangedError) else None
+        self._misses = 0 if miss is None else self._misses + 1
+        if miss is not None:
+            self._next_at = now + LAYOUT_AGAIN
+            if self._ok:
+                logger.warning("layout check: miss %d: %s", self._misses, miss.why)
+            if self._ok and not miss.sure and self._misses < LAYOUT_MISSES:
+                return
+        fits = miss is None
         if fits != self._ok:
             fit_msg = "Layout fits again, resuming"
             self._log(fit_msg if fits else f"{LAYOUT_CHANGED}, bot paused")
@@ -588,7 +653,11 @@ def build_gui_loop(
     from moonlight.perception.capture import ScreenCapture, default_backend
 
     # dxcam's camera is one per screen and shared, so only the bot uses it.
-    capture = ScreenCapture(backend=default_backend(), window_title=real_config.window_title)
+    capture = ScreenCapture(
+        backend=default_backend(),
+        window_title=real_config.window_title,
+        own_picture=sys.platform == "linux",
+    )
     try:
         loop = _build_on(
             capture,

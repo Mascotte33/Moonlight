@@ -1026,6 +1026,10 @@ class TargetingDecision:
             if not m.is_player and not self.row_for(m).ignore and not self.is_unreachable(m)
         ]
 
+    def first_to_attack(self, state: WorldState) -> Monster | None:
+        """The highest battle-list monster to attack, or None."""
+        return min(self._attackable(state), key=lambda m: m.battle_list_row, default=None)
+
     def monsters_in_reach(self, state: WorldState) -> int:
         """How many monsters to attack have a way to them within ``chase_steps``.
 

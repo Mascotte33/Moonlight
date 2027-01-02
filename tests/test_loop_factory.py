@@ -231,7 +231,10 @@ def test_start_captures_any_tibia_client(
 
     class SpyCapture(capture.ScreenCapture):
         def __init__(
-            self, backend: str = "mss", window_title: str = capture.TIBIA_WINDOW_TITLE
+            self,
+            backend: str = "mss",
+            window_title: str = capture.TIBIA_WINDOW_TITLE,
+            **_: object,
         ) -> None:
             seen.append(window_title)
             super().__init__(window_title=window_title)
@@ -400,6 +403,64 @@ def test_watch_layout_in_the_background_takes_the_same_answer_a_tick_later(
     assert logged == ["Layout changed, recalibrate, bot paused"]
 
 
+def test_one_missed_picture_does_not_pause_but_a_lasting_one_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-31 15:06: one miss, 5 s without healing among seven monsters, dead."""
+    import moonlight.calibration.autofind as autofind
+    from moonlight.gui import loop_factory
+    from moonlight.gui.loop_factory import (
+        GRID_EVERY,
+        LAYOUT_AGAIN,
+        LAYOUT_EVERY,
+        LAYOUT_MISSES,
+        watch_layout,
+    )
+
+    there, moved = (0, 0, 10, 10), (40, 0, 8, 8)
+    found: list[tuple[int, int, int, int] | None] = [there]
+    monkeypatch.setattr(autofind, "find_game_grid", lambda shot: found[0])
+    profile = CalibrationProfile()
+    profile.set_region("game_grid", Region(0, 0, 10, 10))
+    now = [0.0]
+    frame = np.zeros((6, 8, 3), np.uint8)
+    watch = watch_layout(profile, lambda: frame, lambda _: None, lambda: now[0])
+    for n in range(1, GRID_EVERY):
+        now[0] = n * LAYOUT_EVERY
+        assert watch()
+    found[0] = moved
+    now[0] = GRID_EVERY * LAYOUT_EVERY
+    assert watch()  # one miss
+    found[0] = there
+    now[0] += LAYOUT_AGAIN
+    assert watch() and watch._misses == 0
+    assert len(list(loop_factory.LAYOUT_SHOTS_DIR.glob("*.png"))) == 1  # what it looked like
+
+    for _ in range(GRID_EVERY - 2):
+        now[0] += LAYOUT_EVERY
+        assert watch()
+    found[0] = moved
+    while watch._misses == 0:
+        now[0] += LAYOUT_EVERY
+        assert watch()
+    for _ in range(LAYOUT_MISSES - 2):
+        now[0] += LAYOUT_AGAIN
+        assert watch()
+    now[0] += LAYOUT_AGAIN
+    assert not watch()  # really moved
+    now[0] += LAYOUT_AGAIN
+    assert not watch()  # and stays paused while it is
+    shots = list(loop_factory.LAYOUT_SHOTS_DIR.glob("*.png"))
+    assert len(shots) == 1 + LAYOUT_MISSES  # none of the misses once paused
+    lost = watch.lost_for()
+    found[0] = None
+    now[0] += LAYOUT_AGAIN
+    assert not watch() and watch.lost_for() > lost  # not seen is not "fits again"
+    found[0] = there
+    now[0] += LAYOUT_AGAIN
+    assert watch()  # walking again within half a second
+
+
 def test_watch_layout_counts_how_long_the_layout_does_not_fit(anchors: Path) -> None:
     from moonlight.gui.loop_factory import LAYOUT_EVERY, watch_layout
 
@@ -430,6 +491,7 @@ def _app_with(
     action: str = "walk",
     paused: bool = False,
     focused: bool = True,
+    bars_ok: bool = False,
 ) -> Any:
     from types import SimpleNamespace
 
@@ -447,7 +509,9 @@ def _app_with(
     loop = SimpleNamespace(
         kill_switch_active=False,
         died=False,
-        modules=SimpleNamespace(scripts=scripts, cavebot=SimpleNamespace(route=route)),
+        modules=SimpleNamespace(
+            scripts=scripts, cavebot=SimpleNamespace(route=route), healing=object()
+        ),
         layout_lost_for=lambda: lost_for,
         paused=paused,
         stopped=False,
@@ -464,7 +528,9 @@ def _app_with(
             controller=ctrl,
             bot_running=lambda: running[0],
             state=SimpleNamespace(
-                snapshot=lambda: SimpleNamespace(monsters=list(monsters), client_focused=focused)
+                snapshot=lambda: SimpleNamespace(
+                    monsters=list(monsters), client_focused=focused, bars_ok=bars_ok
+                )
             ),
         ),
         log=SimpleNamespace(info=lambda _: None),
@@ -473,6 +539,7 @@ def _app_with(
         _standby=None,
         _held=False,
         _layout_lost=GuiApp._layout_lost,
+        _fight_waits=GuiApp._fight_waits,
         _calibrated_at=time.monotonic() - calibrated_ago,
         _recalibrate=False,
         start_bot=lambda resume: starts.append(resume),
@@ -489,6 +556,19 @@ def test_a_lasting_layout_change_restarts_the_bot_to_calibrate_again() -> None:
 
     app = _app_with(RECALIBRATE_AFTER_S)
     assert app.stops == ["layout changed"] and app.starts == [True]
+
+
+def test_no_calibration_among_monsters_while_healing_goes_on() -> None:
+    from moonlight.gui.app import RECALIBRATE_AFTER_S, RECALIBRATE_IN_FIGHT_S
+
+    near: Any = ("rat",)
+    assert _app_with(RECALIBRATE_AFTER_S, monsters=near, bars_ok=True).stops == []
+    for app in (
+        _app_with(RECALIBRATE_AFTER_S, monsters=near),  # no healing: a restart is better
+        _app_with(RECALIBRATE_AFTER_S, bars_ok=True),  # nobody near
+        _app_with(RECALIBRATE_IN_FIGHT_S, monsters=near, bars_ok=True),  # not for ever
+    ):
+        assert app.stops == ["layout changed"]
 
 
 def test_a_short_layout_change_or_an_account_switch_only_pauses() -> None:

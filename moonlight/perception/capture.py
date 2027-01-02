@@ -33,6 +33,7 @@ import cv2
 import mss
 import numpy as np
 
+from moonlight.perception.window_picture import WindowPicture
 from moonlight.window import WINDOWS, focus_window
 
 __all__ = [
@@ -154,6 +155,7 @@ class ScreenCapture:
         backend: str = "mss",
         window_title: str = TIBIA_WINDOW_TITLE,
         device_idx: int = 0,
+        own_picture: bool = False,
     ) -> None:
         """Create a capture source.
 
@@ -161,6 +163,9 @@ class ScreenCapture:
             backend: ``"mss"`` (default) or ``"dxcam"`` (Windows only).
             window_title: Client window title to locate (exact-or-prefix).
             device_idx: DXGI adapter index (dxcam only).
+            own_picture: Read the client's own picture while it is the window in front
+                (Linux, :mod:`moonlight.perception.window_picture`), else the screen: a
+                window over the client must still be seen, the keys would go to it.
 
         Raises:
             CaptureError: If an unknown backend is requested, or ``dxcam`` is
@@ -176,6 +181,7 @@ class ScreenCapture:
         self._hwnd: int | None = None
         self._device_idx = device_idx
 
+        self._picture = WindowPicture() if own_picture else None
         self._sct: mss.MSS | None = None
         # dxcam has no type stubs and is loaded via importlib, so it is Any.
         self._dxcam_mod: Any = None
@@ -210,6 +216,8 @@ class ScreenCapture:
         if self._closed:
             return
         self._closed = True
+        if self._picture is not None:
+            self._picture.close()
         if self._sct is not None:
             try:
                 self._sct.close()
@@ -287,6 +295,12 @@ class ScreenCapture:
         sct = self._ensure_mss()
         region = {"left": x, "top": y, "width": width, "height": height}
         return np.asarray(sct.grab(region))  # (H, W, 3 or 4); BGR or BGRA from mss
+
+    def _own_picture(self, x: int, y: int, width: int, height: int) -> np.ndarray | None:
+        """BGRA part of the client's own picture, or None: grab the screen."""
+        if self._picture is None or self._hwnd is None or not self.is_focused():
+            return None
+        return self._picture.grab(self._hwnd, x, y, width, height)
 
     def _grab_dxcam(self, rect: tuple[int, int, int, int]) -> tuple[np.ndarray, bool]:
         """Grab one frame via dxcam; return ``(frame, is_new)``.
@@ -419,7 +433,12 @@ class ScreenCapture:
             frame = self._grab_regions(rect, regions)
             self._new_frames += 1
         else:
-            frame = self.capture_region(*rect)
+            own = self._own_picture(0, 0, rect[2], rect[3])
+            frame = (
+                self.capture_region(*rect)
+                if own is None
+                else np.asarray(cv2.cvtColor(own, cv2.COLOR_BGRA2RGB))
+            )
             self._new_frames += 1
             self._last_frame = frame
 
@@ -464,7 +483,9 @@ class ScreenCapture:
         frame[y0:y1, :x0], frame[y0:y1, x1:] = 0, 0
         # Convert straight into the frame: OpenCV writes the RGB pixels in place,
         # 1 ms where numpy's copy of a channel-reversed view took 11 ms (1680x978).
-        raw = self._grab_raw(left + x0, top + y0, x1 - x0, y1 - y0)
+        raw = self._own_picture(x0, y0, x1 - x0, y1 - y0)
+        if raw is None:
+            raw = self._grab_raw(left + x0, top + y0, x1 - x0, y1 - y0)
         box = frame[y0:y1, x0:x1]
         out = cv2.cvtColor(raw, _TO_RGB[raw.shape[2]], dst=box)
         if not np.shares_memory(out, box):  # OpenCV wrote elsewhere: copy it in

@@ -181,6 +181,36 @@ class TestGameLoopSafety:
         assert inp.sent_lines == ["X"]  # only the release on entering PAUSED
         assert not gl.stop_requested
 
+    def test_a_layout_pause_heals_and_does_nothing_else(self) -> None:
+        """2026-12-31 15:06: 5 s of layout pause among seven monsters, no heal, dead."""
+        ws = make_state(screen_ok=False, focused=False, hp=20.0, target=True)
+        with ws.lock():
+            ws.bars_ok = True
+        inp = FakeInput()
+        gl, clock = make_loop(ws, inp)
+        gl.tick()
+        assert gl.current_state is BotState.PAUSED
+        assert inp.sent_lines[0] == "X"  # everything let go first
+        assert set(inp.sent_lines[1:]) == {"K F2", "K F1", "K F3"}
+        before = len(inp.sent_lines)
+        clock.advance(1.5)
+        gl.tick()
+        assert len(inp.sent_lines) > before and inp.sent_lines.count("X") == 1
+
+    @pytest.mark.parametrize("hold", ["stopped", "kill"])
+    def test_a_layout_pause_heals_nobody_who_is_stopped(self, hold: str) -> None:
+        ws = make_state(screen_ok=False, focused=False, hp=20.0)
+        with ws.lock():
+            ws.bars_ok = True
+        inp = FakeInput()
+        gl, _ = make_loop(ws, inp)
+        if hold == "stopped":
+            gl.stopped = True
+        else:
+            gl.kill()
+        gl.tick()
+        assert not [line for line in inp.sent_lines if line.startswith("K")]
+
     def test_pause_resumes_when_screen_ok_again(self) -> None:
         ws = make_state(screen_ok=False, hp=100.0, target=True)
         inp = FakeInput()
@@ -2036,3 +2066,81 @@ class TestServerSaveRelogin:
 def keys(inp: FakeInput) -> list[str]:
     """The keys sent (not the releases)."""
     return [line for line in inp.sent_lines if line.startswith("K ")]
+
+
+class TestLayoutPauseFight:
+    """Owner 2027-01-02: attacking does not stop in a layout pause; by keys alone."""
+
+    def _loop(self, *monsters: Monster, selected: Monster | None = None) -> tuple[GameLoop, Any]:
+        ws = make_state(screen_ok=False, focused=False)
+        with ws.lock():
+            ws.bars_ok = ws.battle_ok = True
+            ws.monsters, ws.selected_target, ws.mp_points = list(monsters), selected, 500
+        inp = FakeInput()
+        row = MonsterRow("", hotkey="F8")
+        config = TargetingConfig(default_monster=row, next_target_hotkey="space")
+        gl, self.clock = make_targeting_loop(ws, inp, config)
+        return gl, inp
+
+    def test_it_picks_the_next_target_and_presses_the_attack_key(self) -> None:
+        wolf = Monster(name="Wolf", battle_list_row=0, hp_percent=100.0)
+        gl, inp = self._loop(wolf)
+        ticks(gl, self.clock, 3)
+        assert gl.current_state is BotState.PAUSED
+        assert inp.sent_lines == ["X", "K space"]  # once, until the list can show it
+        with gl.state.lock():
+            gl.state.selected_target = wolf
+        gl.tick()
+        assert inp.sent_lines[-1] == "K F8"
+        assert not [line for line in inp.sent_lines if line[0] in "ACM"]  # no mouse
+
+    def test_it_stops_picking_when_the_list_never_shows_a_selection(self) -> None:
+        gl, inp = self._loop(Monster(name="Wolf", battle_list_row=0, hp_percent=100.0))
+        ticks(gl, self.clock, 400)
+        assert 2 <= inp.sent_lines.count("K space") <= 4
+
+    def test_it_never_picks_a_player_on_top_or_without_the_list(self) -> None:
+        player = Monster(name="", battle_list_row=0, hp_percent=100.0, is_player=True)
+        wolf = Monster(name="Wolf", battle_list_row=1, hp_percent=100.0)
+        gl, inp = self._loop(player, wolf)
+        ticks(gl, self.clock, 3)
+        assert inp.sent_lines == ["X"]
+        gl, inp = self._loop(Monster(name="Wolf", battle_list_row=0, hp_percent=100.0))
+        with gl.state.lock():
+            gl.state.battle_ok = False
+        ticks(gl, self.clock, 3)
+        assert inp.sent_lines == ["X"]
+
+
+def test_a_long_search_for_a_way_heals_meanwhile() -> None:
+    """2026-12-29: no way past creatures, 22 s of searching in one tick, no heal."""
+    from moonlight.cavebot.pathing import next_step
+
+    ws, inp, clock = make_state(hp=100.0), FakeInput(), FakeClock()
+
+    def refresh() -> bool:
+        with ws.lock():
+            ws.hp_percent = 20.0
+        return True
+
+    def perceive() -> None:
+        pass
+
+    perceive.refresh_bars = refresh  # type: ignore[attr-defined]
+
+    def walkable(x: int, y: int, _z: int) -> bool:
+        clock.advance(0.001)
+        return abs(x) < 20 and abs(y) < 20
+
+    def search() -> None:
+        next_step((0, 0, 7), (40, 0, 7), walkable)
+
+    gl, _ = make_loop(
+        ws, inp, clock=clock, perceive=perceive, move_provider=lambda _s: True, move_action=search
+    )
+    gl.tick()
+    assert inp.sent_lines.count("K F2") >= 2
+    gl.stopped = True
+    before = len(inp.sent_lines)
+    search()
+    assert len(inp.sent_lines) == before

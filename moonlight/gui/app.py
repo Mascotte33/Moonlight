@@ -78,6 +78,9 @@ POLL_MS = 100
 RETRY_S = 5.0  # seconds between tries to start a bot that is down
 ARDUINO_RETRY_S = 30.0  # seconds between tries while no Arduino answers
 RECALIBRATE_AFTER_S = 15.0  # s a changed layout pauses the bot before it calibrates again
+#: The same with monsters near while healing goes on: the restart does not heal (~3 s).
+#: Not for ever: until it calibrates again the bot does not fight back.
+RECALIBRATE_IN_FIGHT_S = 60.0
 #: s between timed recalibrations, done at a calm moment (owner 2026-12-09)
 RECALIBRATE_EVERY_S = 300.0
 WATCH_S = 0.2  # seconds between position reads while the bot is stopped
@@ -757,7 +760,12 @@ class GuiApp:
             self._held = True  # restart reading only; Start hunts again
         if ctrl is not None and self.ctx.bot_running() and ctrl.loop.paused:
             self.ctx.paused = True  # stuck: the loop paused itself
-        if ctrl is not None and self.ctx.bot_running() and self._layout_lost(ctrl.loop):
+        if (
+            ctrl is not None
+            and self.ctx.bot_running()
+            and self._layout_lost(ctrl.loop)
+            and not self._fight_waits(ctrl.loop, self.ctx.state.snapshot())
+        ):
             # A start calibrates again when the client no longer fits the saved one.
             self.log.info("layout changed, calibrating again")
             ctrl.stop("layout changed")
@@ -805,6 +813,12 @@ class GuiApp:
         if scripts is not None and scripts.switching_account:
             return False
         return bool(loop.layout_lost_for() >= RECALIBRATE_AFTER_S)
+
+    @staticmethod
+    def _fight_waits(loop: Any, snap: Any) -> bool:
+        """Monsters were near when the layout was lost and healing goes on: not now."""
+        healing = snap.bars_ok and loop.modules.healing is not None
+        return bool(healing and snap.monsters and loop.layout_lost_for() < RECALIBRATE_IN_FIGHT_S)
 
     def _watch_position(self) -> None:
         """Keep reading the position while the bot is stopped (screen only)."""

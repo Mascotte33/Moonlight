@@ -28,7 +28,7 @@ from moonlight.core.config import MODULES, BotConfig, LiveConfig
 from moonlight.core.death_recovery import DeathRecovery
 from moonlight.core.loop import DecisionModules, GameLoop
 from moonlight.core.safety import RateLimitedInput, beep_alert
-from moonlight.core.state import Position, WorldState
+from moonlight.core.state import Monster, Position, WorldState
 from moonlight.hardware.input import InputBackend
 from moonlight.perception.status_icons import CONDITION_TEMPLATES_DIR
 from moonlight.refill.refill import supplies_low
@@ -96,6 +96,8 @@ _PERCEIVE_REGIONS = (
 
 #: Grabs tried per tick while the bars read as hidden (a mid-redraw grab).
 REDRAW_GRABS = 3
+#: s between looks for the battle list while the layout does not fit (a look takes ~40 ms).
+MOVED_LIST_SECONDS = 0.5
 
 
 def capture_regions(profile: CalibrationProfile, config: BotConfig) -> list[Rect] | None:
@@ -287,7 +289,12 @@ def make_perceive(
     *creature_grid* (the ``game_grid`` region) the creature slots are scanned
     into ``creature_slots``.
     """
-    from moonlight.calibration.autofind import ANCHORS_DIR, PLAYERS_HEADER, PlayerListFollower
+    from moonlight.calibration.autofind import (
+        ANCHORS_DIR,
+        PLAYERS_HEADER,
+        PlayerListFollower,
+        find_battle_list,
+    )
     from moonlight.perception.attack_square import attacked_by_player
     from moonlight.perception.battle import BattleReader, entries_to_state
     from moonlight.perception.chase_mode import read_chase_mode
@@ -362,6 +369,59 @@ def make_perceive(
     names: list[BattleEntry] = []
     conditions: frozenset[str] = frozenset()
 
+    def read_bars() -> tuple[float, float, np.ndarray] | None:
+        """HP and MP while the layout does not fit, or None: not in front or not readable.
+
+        2026-12-31 15:06: a layout pause stopped healing too, and he died in it.
+        """
+        if client_is_foreground is not None and not client_is_foreground():
+            return None  # the keys would go to another window
+        for _ in range(REDRAW_GRABS):
+            try:
+                frame = frame_provider()
+                hp, mp = vitals.read_vitals(frame)
+            except BarHiddenError:
+                continue
+            except Exception:  # noqa: BLE001 - no bars, no healing: the pause stays a pause
+                return None
+            return (float(hp), float(mp), frame) if hp > 0.0 else None
+        return None
+
+    def set_bars(hp: float, mp: float) -> None:
+        state.hp_percent, state.mp_percent = hp, mp
+        state.mp_points = round(mp * max_mp / 100) if max_mp else 0
+
+    def refresh_bars() -> bool:
+        """Only HP and MP, for a heal in the middle of a long tick; False when not read."""
+        try:
+            hp, mp = vitals.read_vitals(frame_provider())
+        except Exception:  # noqa: BLE001 - the next tick reads everything again
+            return False
+        if hp <= 0.0:
+            return False
+        with state.lock():
+            set_bars(float(hp), float(mp))
+        return True
+
+    moved_list: Rect | None = None
+    moved_list_looked_at = float("-inf")
+
+    def read_moved_battle_list(
+        frame: np.ndarray,
+    ) -> tuple[list[Monster], Monster | None, int] | None:
+        """The battle list wherever it is now, or None when it is not seen."""
+        nonlocal moved_list, moved_list_looked_at
+        try:
+            if time.monotonic() - moved_list_looked_at >= MOVED_LIST_SECONDS:
+                moved_list_looked_at = time.monotonic()
+                moved_list = find_battle_list(frame[..., ::-1])
+            if moved_list is None:
+                return None
+            return entries_to_state(battle.read_battle_list(frame, moved_list))
+        except Exception:  # noqa: BLE001 - no list, no attack: healing goes on
+            logger.exception("battle list not read in a layout pause")
+            return None
+
     def perceive() -> None:
         nonlocal player_box, ticks_until_slow_read, names, conditions, last_failure
         nonlocal attacked, attack_looked_at
@@ -369,7 +429,7 @@ def make_perceive(
         focused = focus_check() if focus_check is not None else True
         try:
             if not focused:
-                raise RuntimeError("client not focused")
+                raise RuntimeError("the client does not fit the calibration, or is not in front")
             # doc: docs/prs/covered-hp-bar.md#covered-bar
             # A grab mid-redraw misses the client's top strip (bars included);
             # grab again rather than pause, which drops the target being picked.
@@ -458,9 +518,20 @@ def make_perceive(
             if str(error) != last_failure:
                 logger.warning("perception failed: %s", error)
                 last_failure = str(error)
+            vital_bars = None if focused else read_bars()
+            fight = None if vital_bars is None else read_moved_battle_list(vital_bars[2])
             with state.lock():
                 state.client_focused = focused
                 state.screen_ok = False
+                state.bars_ok = vital_bars is not None
+                state.battle_ok = fight is not None
+                if vital_bars is not None:
+                    set_bars(*vital_bars[:2])
+                if fight is not None:
+                    state.monsters, state.selected_target, state.players_on_screen = fight
+                    # Read by their place in the client, which is not known now.
+                    state.creature_slots, state.creature_hp_percents = (), ()
+                    state.target_square_slot = state.chase_mode = None
                 popup = isinstance(error, (HpBarCoveredError, PopupOpenError))
                 # Only Tibia's own popup: the bot's Esc goes to the window in front
                 # (owner 2026-12-14: it closed the GUI's route list).
@@ -474,7 +545,7 @@ def make_perceive(
         last_failure = ""
         with state.lock():
             state.client_focused = True
-            state.screen_ok = True
+            state.screen_ok = state.bars_ok = state.battle_ok = True
             state.popup_open = False
             state.popup_button = None
             state.hp_percent = float(hp) if hp is not None else 0.0
@@ -504,6 +575,7 @@ def make_perceive(
                     state.position = replace(state.position, z=int(z))
             state.last_update = time.monotonic()
 
+    perceive.refresh_bars = refresh_bars  # type: ignore[attr-defined]
     return perceive
 
 
