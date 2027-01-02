@@ -354,3 +354,54 @@ def test_focus_window_is_false_when_the_window_is_not_there() -> None:
     from moonlight.perception.capture import focus_window
 
     assert focus_window("no such window 4c1d") is False
+
+
+class TestOwnPicture:
+    """2027-01-02: 14 of 485 screen grabs caught the desktop mid-redraw, the own picture none."""
+
+    def _cap(self, monkeypatch: pytest.MonkeyPatch, in_front: bool, own: object) -> ScreenCapture:
+        cap = ScreenCapture(own_picture=True)
+        monkeypatch.setattr(cap, "get_window_rect", lambda: (100, 200, 80, 60))
+        monkeypatch.setattr(cap, "is_focused", lambda: in_front)
+        monkeypatch.setattr(cap, "_grab_raw", lambda x, y, w, h: np.full((h, w, 4), 9, np.uint8))
+        monkeypatch.setattr(cap._picture, "grab", own)
+        cap._hwnd = 7
+        return cap
+
+    @pytest.mark.parametrize("regions", [None, [(5, 10, 20, 4)]])
+    @pytest.mark.parametrize(
+        ("in_front", "readable", "seen"), [(True, True, 3), (False, True, 9), (True, False, 9)]
+    )
+    def test_it_is_read_in_front_and_the_screen_otherwise(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        regions: list[tuple[int, int, int, int]] | None,
+        in_front: bool,
+        readable: bool,
+        seen: int,
+    ) -> None:
+        def own(wid: int, x: int, y: int, w: int, h: int) -> np.ndarray | None:
+            assert wid == 7 and (x, y) == ((0, 0) if regions is None else (5, 10))
+            return np.full((h, w, 4), 3, np.uint8) if readable else None
+
+        frame = self._cap(monkeypatch, in_front, own).get_frame(regions)
+        assert frame.shape == (60, 80, 3) and frame[11, 6].tolist() == [seen] * 3
+
+    def test_a_failed_picture_waits_before_it_is_tried_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from moonlight.perception import window_picture
+
+        now, tries = [0.0], []
+        monkeypatch.setattr("moonlight.perception.window_picture.time.monotonic", lambda: now[0])
+        picture = window_picture.WindowPicture()
+
+        def fail(*_: int) -> np.ndarray:
+            tries.append(now[0])
+            raise RuntimeError("gone")
+
+        monkeypatch.setattr(picture, "_grab", fail)
+        assert picture.grab(1, 0, 0, 5, 5) is None and picture.grab(1, 0, 0, 5, 5) is None
+        now[0] = window_picture.RETRY_SECONDS
+        assert picture.grab(1, 0, 0, 5, 5) is None
+        assert tries == [0.0, window_picture.RETRY_SECONDS]

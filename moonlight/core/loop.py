@@ -112,6 +112,7 @@ from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from moonlight.cavebot.pathing import while_searching
 from moonlight.cavebot.route import WALK_KEYS
 from moonlight.chat.panel import LOCAL
 from moonlight.chat.tabs import TabClicks
@@ -178,6 +179,8 @@ _SCREEN_OUTLINE_WAIT = 0.3
 # next press, and the presses tried (beyond the battle list's length)
 # before falling back to a click.
 _NEXT_TARGET_WAIT = 0.4
+#: s between looks at HP in the middle of a long tick.
+HEAL_MEANWHILE_SECONDS = 0.15
 _NEXT_TARGET_EXTRA_PRESSES = 1
 # Owner 2026-12-07 ("fighting 2 walking scripts"): after a fight the route
 # walked off toward its waypoint while the next monster was still coming,
@@ -368,6 +371,10 @@ class GameLoop:
         self.on_shutdown: list[Callable[[], object]] = []
         #: s the client layout has not fit the calibration (the GUI recalibrates)
         self.layout_lost_for: Callable[[], float] = lambda: 0.0
+        self._in_place = False  # attacking by keys alone in a layout pause
+        self._next_pick_at = float("-inf")
+        self._picks_in_place = 0  # next-target presses since a selection was last seen
+        self._healed_meanwhile_at = float("-inf")
         #: Grabs the client window for the death screenshot (set by ``build_loop``).
         self.screen_grab: Callable[[], Any] | None = None
         self._hp_empty_since: float | None = None
@@ -657,6 +664,8 @@ class GameLoop:
         if self._perceive is not None:
             self._perceive()
             self._perceive_time = self._clock() - t0
+        self._healed_meanwhile_at = self._clock()
+        while_searching(self._heal_meanwhile)
         snap = self.state.snapshot()
 
         recovery = self.death_recovery
@@ -691,9 +700,14 @@ class GameLoop:
         if not snap.screen_ok:
             self._pause("screen not ok (client unfocused or perception failed)")
             self._close_covering_popup(snap)
+            if snap.bars_ok and self.modules.healing is not None:
+                self._heal(snap)
+            if snap.battle_ok:
+                self._fight_in_place(snap)
             self._record_tick_time(t0)
             return
 
+        self._picks_in_place = 0
         self._observe(snap)
         new_state = self._decide_state(snap)
         if new_state is not self._state:
@@ -1303,6 +1317,8 @@ class GameLoop:
         Non-*heal* actions leave one token in reserve so heals never wait
         behind them. A *login_screen* action (the account switch) needs only
         ``client_focused``: the login screen never reads as ``screen_ok``.
+        A *heal* needs only ``bars_ok``, :meth:`_fight_in_place` only ``battle_ok``:
+        they go on while the layout does not fit.
         *in_front* (the client window in front) replaces ``client_focused``
         when given.
         An *action* returning ``False`` (a module declined to send) or
@@ -1311,7 +1327,8 @@ class GameLoop:
         if self._kill_event.is_set() or self._held_back(heal):
             return False
         focused = snap.client_focused if in_front is None else in_front
-        if not (focused and (snap.screen_ok or login_screen)):
+        off_layout = (heal and snap.bars_ok) or (self._in_place and snap.battle_ok)
+        if not (focused and (snap.screen_ok or login_screen)) and not off_layout:
             self._actions_dropped_unfocused += 1
             return False
         wire = self.input
@@ -1352,6 +1369,48 @@ class GameLoop:
             if self._send(snap, partial(healing.send, action, self.input), heal=True):
                 sent = True
         return sent
+
+    def _heal_meanwhile(self) -> None:
+        """A heal in the middle of a long tick (a search for a way), by a fresh look."""
+        now = self._clock()
+        if now - self._healed_meanwhile_at < HEAL_MEANWHILE_SECONDS or self.stopped:
+            return
+        self._healed_meanwhile_at = now
+        refresh = getattr(self._perceive, "refresh_bars", None)
+        if refresh is None or self.modules.healing is None or not self.state.snapshot().screen_ok:
+            return
+        if refresh():
+            self._heal(self.state.snapshot())
+
+    def _fight_in_place(self, snap: WorldState) -> None:
+        """Attack by keys alone while the layout does not fit: no click and no step.
+
+        Owner 2027-01-02: attacking should not stop either. The client goes on hitting
+        the selected monster; this adds the spells and the next target.
+        """
+        targeting, now = self._targeting(), self._clock()
+        if targeting is None or self.hand.holds_attacks() or self._targeting_paused(now):
+            return
+        self._in_place = True
+        try:
+            if snap.selected_target is not None:
+                self._picks_in_place = 0
+                self._press_attack_hotkey(snap, targeting, now)
+                return
+            if self._picks_in_place > len(snap.monsters) + _NEXT_TARGET_EXTRA_PRESSES:
+                return  # no outline seen after all these: another press only switches targets
+            first = targeting.first_to_attack(snap)
+            key = targeting.config.next_target_hotkey
+            # The key takes the top row: never one that is ignored or a player.
+            if not key or first is None or first.battle_list_row != 0 or now < self._next_pick_at:
+                return
+            if self._send(snap, lambda: self.input.press_combo(key)):
+                self._next_pick_at = now + random_delay(_NEXT_TARGET_WAIT)
+                self._picks_in_place += 1
+                if self.modules.attack_hotkeys is not None:
+                    self.modules.attack_hotkeys.new_target()
+        finally:
+            self._in_place = False
 
     def _extra(self, snap: WorldState, only_haste: bool = False) -> bool:
         """Extras: press the due hotkey (food, ring, amulet, haste, buff); True when sent."""
@@ -1564,6 +1623,8 @@ class GameLoop:
             self._send(snap, cast)
             return
         clicker = self.modules.clicker
+        if self._in_place:
+            return  # aimed with the mouse: not on a layout that does not fit
         if clicker is None or not clicker.absolute:
             raise RuntimeError("on-a-tile attacks need the absolute clicker to aim the mouse")
         if snap.game_view_sliding:

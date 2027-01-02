@@ -21,6 +21,9 @@ def _empty_data_dir(
     monkeypatch.setattr(
         "moonlight.looting.looting.LOOT_SHOTS_DIR", tmp_path_factory.mktemp("loot_rings")
     )
+    monkeypatch.setattr(
+        "moonlight.gui.loop_factory.LAYOUT_SHOTS_DIR", tmp_path_factory.mktemp("layout_misses")
+    )
 
 
 @pytest.fixture(autouse=True)

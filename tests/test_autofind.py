@@ -160,3 +160,16 @@ def test_a_picture_cut_on_this_os_wins(tmp_path: Path) -> None:
     (tmp_path / sys.platform).mkdir()
     (tmp_path / sys.platform / "stop_button.png").write_bytes(b"x")
     assert for_this_os(shared) == tmp_path / sys.platform / "stop_button.png"
+
+
+@pytest.mark.skipif(not ANCHORS.is_dir(), reason="reference images not present")
+@pytest.mark.parametrize(
+    ("picture", "top"),
+    [("filters", 52), ("no_filters", 4), ("covered", None)],
+)
+def test_a_covered_filter_line_is_no_moved_battle_list(picture: str, top: int | None) -> None:
+    """2026-12-31: a grab mid-redraw hid the line, the list read 48 px higher: a pause, dead."""
+    shot = cv2.imread(str(Path(__file__).parent / f"battle_list_{picture}.png"))
+    assert shot is not None
+    box = dict(FINDERS)["battle_list"](shot)
+    assert (box and box[1]) == top

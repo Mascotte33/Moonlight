@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -513,3 +515,16 @@ def test_once_a_kill_is_looted_the_next_attack_needs_no_more_wait() -> None:
     looting.press_ring()
     clock.t += 0.1  # the wait passed, no ring around: looted
     assert not looting.loot_first(_at(100))
+
+
+def test_the_newest_pictures_stay_whatever_the_time_of_day(tmp_path: Path) -> None:
+    """2026-12-31: last week's 23:59 pictures stayed, the ones of a death were deleted."""
+    import os
+
+    from moonlight.core.pictures import prune_pictures
+
+    for age, name in enumerate(("150612_ring.png", "000001_ring.png", "235959_ring.png")):
+        (tmp_path / name).write_bytes(b"")
+        os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
+    prune_pictures(tmp_path, 2)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["000001_ring.png", "150612_ring.png"]

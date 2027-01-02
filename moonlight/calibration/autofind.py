@@ -110,12 +110,30 @@ def _match(screenshot: np.ndarray, name: str) -> tuple[int, int] | None:
 # in the same kind of row 60 px below the header; the list then starts under it.
 BATTLE_TOP, BATTLE_W = 13, 156
 FILTER_LINE = 60
+SCROLLBAR_X, SCROLLBAR_ROWS = 157, 8  # its left edge from the header's, and how far to look
 GRIP_W = 12  # the resize grip in the bottom-left corner breaks the grey row
 
 
 def find_battle_list(screenshot: np.ndarray) -> Rect | None:
+    """The battle list's box; None when it is not there or its top cannot be told.
+
+    A grab mid-redraw covered the line under the filter buttons, the list read as
+    48 px higher and the bot paused among monsters (2026-12-31). So without that
+    line the scrollbar must start right under the header, as with hidden buttons.
+    """
     hit = _match(screenshot, "battle_list_header")
-    return None if hit is None else _list_below(screenshot, hit)
+    box = None if hit is None else _list_below(screenshot, hit)
+    if hit is None or box is None:
+        return None
+    no_filter_line = box[1] == hit[1] + BATTLE_TOP - TOP_PADDING
+    return None if no_filter_line and not _scrollbar_under(screenshot, hit) else box
+
+
+def _scrollbar_under(screenshot: np.ndarray, header: Point) -> bool:
+    """The list's scrollbar starts right under *header*: its light left edge is there."""
+    x, y = header[0] + SCROLLBAR_X, header[1] + BATTLE_TOP + 1
+    edge = screenshot[y : y + SCROLLBAR_ROWS, x].astype(np.int16)
+    return bool(edge.size and edge.min() >= 100 and np.ptp(edge, axis=1).max() <= 12)
 
 
 def _list_below(screenshot: np.ndarray, header: Point) -> Rect | None:

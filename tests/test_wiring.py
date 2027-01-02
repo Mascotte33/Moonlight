@@ -597,3 +597,51 @@ def test_the_start_position_hint_is_read_once(tmp_path: Path) -> None:
     hint.write_text("33493,32744,7\n", encoding="utf-8")
     assert read_position_hint(hint) == Position(33493, 32744, 7)
     assert not hint.exists() and read_position_hint(hint) is None
+
+
+@pytest.mark.parametrize(
+    ("in_front", "hidden", "read"),
+    [(True, False, True), (False, False, False), (True, True, False)],
+)
+def test_the_bars_are_read_while_the_layout_does_not_fit(
+    in_front: bool, hidden: bool, read: bool
+) -> None:
+    """2026-12-31 15:06: healing goes on in a layout pause, never blind or into another window."""
+    profile = make_profile()
+    frame = np.zeros((600, 800, 3), dtype=np.uint8) if hidden else blank_screen()
+    x, y, _w, h = profile.get_region("hp_bar").to_tuple
+    frame[y : y + h, x : x + 6] = (0, 181, 0)  # 6 of 30 px
+    state = WorldState()
+    fits = [False]
+    perceive = wiring.make_perceive(
+        state, profile, lambda: frame, lambda: fits[0], client_is_foreground=lambda: in_front
+    )
+    perceive()
+    assert not state.screen_ok and not state.client_focused
+    assert state.bars_ok is read
+    assert state.hp_percent == (pytest.approx(20.0) if read else 0.0)
+
+
+def test_the_moved_battle_list_is_read_in_a_layout_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner 2027-01-02: attacking goes on, so the list is looked for where it is now."""
+    from moonlight.perception.battle import BattleReader
+
+    boxes: list[object] = []
+
+    def read(_self: object, _frame: np.ndarray, box: object = None) -> list[object]:
+        boxes.append(box)
+        return []
+
+    monkeypatch.setattr(BattleReader, "read_battle_list", read)
+    found: list[tuple[int, int, int, int] | None] = [(50, 60, 156, 90)]
+    monkeypatch.setattr("moonlight.calibration.autofind.find_battle_list", lambda _shot: found[0])
+    profile, frame, state = make_profile(), blank_screen(), WorldState()
+    x, y, _w, h = profile.get_region("hp_bar").to_tuple
+    frame[y : y + h, x : x + 6] = (0, 181, 0)
+    state.creature_slots, state.chase_mode = ((1, 1),), "chase"
+    wiring.make_perceive(state, profile, lambda: frame, lambda: False)()
+    assert state.battle_ok and boxes == [(50, 60, 156, 90)]
+    assert not state.creature_slots and state.chase_mode is None  # their place is not known
+    found[0] = None
+    wiring.make_perceive(state, profile, lambda: frame, lambda: False)()
+    assert state.bars_ok and not state.battle_ok

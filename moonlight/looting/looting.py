@@ -42,6 +42,7 @@ import numpy as np
 
 from moonlight.cavebot.pathing import next_step
 from moonlight.cavebot.route import WALK_KEYS
+from moonlight.core.pictures import prune_pictures
 from moonlight.core.random_delay import random_delay, random_reaction
 from moonlight.core.state import Position, WorldState
 from moonlight.hardware.input import InputBackend
@@ -398,8 +399,7 @@ class Looting:
         if not cv2.imwrite(str(path), picture):
             raise OSError(f"could not save the loot screenshot {path}")
         log.info("looting: screenshot: %s", path)
-        for old in sorted(LOOT_SHOTS_DIR.glob("*.png"))[:-KEEP_LOOT_SHOTS]:
-            old.unlink()
+        prune_pictures(LOOT_SHOTS_DIR, KEEP_LOOT_SHOTS)
 
     def should_loot(self, snap: WorldState) -> bool:
         """True while a ring waits for HP, a press's loot lands, or a far ring waits."""
